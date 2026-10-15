@@ -4,7 +4,7 @@
 
 import type { RenderedInstance } from '../types.js'
 import { type CatalogFeatures, collectSlot, CURRENT_CATALOG, refusalShim, indentText, unwrapInitBody } from '../generator-common.js'
-import type { FrameworkGlue, GeneratedFile } from './glue.js'
+import type { FrameworkGlue } from './glue.js'
 
 export function genAppRainmakerCpp(rendered: RenderedInstance[], features: CatalogFeatures = CURRENT_CATALOG): string {
   // Mirror of genAppMatterCpp: each device-type instance's
@@ -26,6 +26,7 @@ export function genAppRainmakerCpp(rendered: RenderedInstance[], features: Catal
 #include "app_driver.h"
 #include "app_config.h"
 
+#include <string.h>
 #include <esp_log.h>
 #include <esp_event.h>
 #include <esp_rmaker_core.h>
@@ -35,11 +36,52 @@ export function genAppRainmakerCpp(rendered: RenderedInstance[], features: Catal
 #include <esp_rmaker_common_events.h>
 #include <app_network.h>
 #include <network_provisioning/manager.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/task.h>
 ${collectSlot(rendered, 'rainmaker_includes')}
 
 static const char *TAG = "app_rainmaker";
 ${refusalShim(features)}
 static app_driver_handle_t s_handle = 0;
+
+/* The provisioning payload (see rainmaker_prov_event_cb below). */
+static char s_prov_payload[192];
+static volatile bool s_prov_pending = false;
+static portMUX_TYPE s_prov_lock = portMUX_INITIALIZER_UNLOCKED;
+
+/* The provisioning payload (what the phone app scans), from the node's own
+ * APP_NETWORK_EVENT_QR_DISPLAY — registered before app_network_start(), so the
+ * first one is caught — until provisioning ends or the claim succeeds. Written
+ * on the event task, read by a screen: a spinlock. */
+
+static void rainmaker_prov_event_cb(
+    void *arg, esp_event_base_t event_base, int32_t event_id, void *event_data)
+{
+    (void)arg;
+    if (event_base == APP_NETWORK_EVENT && event_id == APP_NETWORK_EVENT_QR_DISPLAY && event_data) {
+        taskENTER_CRITICAL(&s_prov_lock);
+        strlcpy(s_prov_payload, (const char *)event_data, sizeof(s_prov_payload));
+        s_prov_pending = true;
+        taskEXIT_CRITICAL(&s_prov_lock);
+    } else if ((event_base == NETWORK_PROV_EVENT && event_id == NETWORK_PROV_END) ||
+               (event_base == RMAKER_EVENT && event_id == RMAKER_EVENT_CLAIM_SUCCESSFUL)) {
+        s_prov_pending = false;
+    }
+}
+
+bool app_rainmaker_prov_payload(char *out, size_t len)
+{
+    if (out == NULL || len == 0 || !s_prov_pending) {
+        return false;
+    }
+    taskENTER_CRITICAL(&s_prov_lock);
+    const bool fits = strlen(s_prov_payload) < len;
+    if (fits) {
+        strcpy(out, s_prov_payload);
+    }
+    taskEXIT_CRITICAL(&s_prov_lock);
+    return fits;
+}
 
 ${collectSlot(rendered, 'rainmaker_statics')}
 
@@ -117,6 +159,12 @@ esp_err_t app_rainmaker_init(void)
      * esp_rmaker_node_init (self-claiming reads the MAC). */
     app_network_init();
 
+    /* After app_network_init, which creates the default event loop: a handler
+     * registered before it is refused (ESP_ERR_INVALID_STATE). */
+    ESP_ERROR_CHECK(esp_event_handler_register(APP_NETWORK_EVENT, APP_NETWORK_EVENT_QR_DISPLAY, rainmaker_prov_event_cb, NULL));
+    ESP_ERROR_CHECK(esp_event_handler_register(NETWORK_PROV_EVENT, NETWORK_PROV_END, rainmaker_prov_event_cb, NULL));
+    ESP_ERROR_CHECK(esp_event_handler_register(RMAKER_EVENT, RMAKER_EVENT_CLAIM_SUCCESSFUL, rainmaker_prov_event_cb, NULL));
+
     /* RainMaker's own SNTP client: wall-clock time for anything the product
      * keys on it (schedules, daily budgets, night windows, timestamps).
      * Without it time() sits at the 1970 epoch and every such feature
@@ -158,17 +206,7 @@ ${collectSlot(rendered, 'rainmaker_node_init', 4)}
 export const rainmakerGlue: FrameworkGlue = {
   id: 'rainmaker',
   files(ctx) {
-    const { rendered, features, hasDeviceTypes } = ctx
-    const out: GeneratedFile[] = []
-    out.push({ path: 'components/app_rainmaker/app_rainmaker.cpp', content: genAppRainmakerCpp(rendered, features) })
-    if (hasDeviceTypes) {
-      out.push({ path: 'components/app_rainmaker/CMakeLists.txt', content: `idf_component_register(
-    SRCS "app_rainmaker.cpp"
-    INCLUDE_DIRS "include"
-    PRIV_REQUIRES espressif__esp_rainmaker espressif__rmaker_app_network espressif__network_provisioning esp_event app_driver app_config
-)
-` })
-    }
-    return out
+    const { rendered, features } = ctx
+    return [{ path: 'components/app_rainmaker/app_rainmaker.cpp', content: genAppRainmakerCpp(rendered, features) }]
   },
 }

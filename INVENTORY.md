@@ -607,6 +607,17 @@ its product-specific drivers/device types:
 - `behaviors/factory_reset_long_press` (where button exists) — long-hold reset
 - `behaviors/nvs_persist_<type>` per stateful actuator param
 
+**RainMaker console** (`behaviors/console_rainmaker`, a default of every RainMaker product)
+- `wifi-reset` — clears Wi-Fi credentials only; claim data and node identity
+  survive, so no re-claim is needed
+- `get-node-id` — prints the node ID
+
+The factory reset is base_firmware's `factory_reset`.
+
+Registered via `app_console_register_cmd()` from a `rainmaker_node_init` slot,
+**not** `esp_rmaker_console_init()` — that would stand up a second esp_console
+REPL competing with base_firmware's for stdin.
+
 **Console diagnostics** (5 universal + per-param set/get)
 - `behaviors/console_uptime` — `uptime`
 - `behaviors/console_chip_info` — `chip` (model, revision, MAC, features)

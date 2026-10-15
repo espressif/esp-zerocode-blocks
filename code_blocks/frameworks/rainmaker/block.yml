@@ -8,6 +8,9 @@ chips: [esp32, esp32c3, esp32c5, esp32c6, esp32s3, esp32s31]
 # ESP-Hosted; a product with no radio framework gets no hosted stack at all.
 radio: true
 provides_internet: true
+# Behaviors every RainMaker product gets unless it lists or excludes them.
+defaults:
+  - behaviors/console_rainmaker
 
 # This is a "framework" block. The generator processes product.frameworks:
 # [rainmaker, ...] by loading it, copying its components/ subtree into the
