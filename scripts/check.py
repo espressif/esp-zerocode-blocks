@@ -306,6 +306,15 @@ for bj in sorted(ROOT.glob('code_blocks/*/*/block.yml')):
                 if not pb:
                     err(bid, 'bmgr.device_param needs bmgr.provided_by — a board device '
                              'is matched by TYPE and only then fetched by name')
+            facts = bmgr.get('device_facts')
+            if facts is not None:
+                # Copied from the BOUND device: without device_param there is
+                # none, and the engine would skip them without a word.
+                if dp is None:
+                    err(bid, 'bmgr.device_facts needs bmgr.device_param — the facts '
+                             'are read from the board device it names')
+                if not isinstance(facts, dict) or any(k not in (d.get('params') or {}) for k in facts):
+                    err(bid, f'bmgr.device_facts must map params keys to device config keys (got {facts!r})')
             for g in bmgr.get('requires') or []:
                 if not isinstance(g, dict) or {'cfg', 'equals', 'reason'} - set(g):
                     err(bid, f'bmgr.requires entry needs cfg/equals/reason: {g!r}')

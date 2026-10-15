@@ -755,6 +755,20 @@ async function renderInstances(
       }
       const req = block.bmgr?.device_requires
       const dev = boardFacts.devices.find(dv => dv.name === want && dv.type === type)!
+      for (const [param, key] of Object.entries(block.bmgr?.device_facts ?? {})) {
+        if (inst.cfg?.[param] !== undefined) continue
+        const v = deviceConfigValue(dev, key)
+        if (v === undefined) continue
+        // The board's value is pasted into C like the product's own: it
+        // meets the same pattern.
+        const pattern = block.params?.[param]?.pattern
+        if (pattern && !new RegExp(pattern).test(String(v))) {
+          throw new Error(
+            `${where}: board '${bmgrBoard}' gives '${want}' ${key}='${v}', which does not match ` +
+            `cfg.${param}'s pattern ${pattern} — set cfg.${param} in the product`)
+        }
+        cfg[param] = v
+      }
       const misses = deviceRequirementMisses(dev, req)
       if (misses.length) {
         const ok = boardFacts.devices.filter(dv => dv.type === type && !deviceRequirementMisses(dv, req).length).map(dv => `'${dv.name}'`)
@@ -1402,6 +1416,16 @@ export interface BoardFacts {
   keys: Set<string>
   /** The devices the board definition declares, in file order. */
   devices: BoardDevice[]
+}
+
+/** A value from a device's `config:`, by dotted key. */
+function deviceConfigValue(dev: BoardDevice, key: string): unknown {
+  let cur: unknown = dev.config
+  for (const part of key.split('.')) {
+    if (!cur || typeof cur !== 'object') return undefined
+    cur = (cur as Record<string, unknown>)[part]
+  }
+  return cur
 }
 
 /** The board's first device of `type`, or null. First rather than "the one":

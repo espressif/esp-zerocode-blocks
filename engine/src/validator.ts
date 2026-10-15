@@ -687,6 +687,31 @@ export function validateProduct(
     warnings.push({ level: 'warning', ...ctx, message: `'${key}:' is not a product key and is ignored${near ? ` — did you mean '${near}:'?` : ''} (known: ${PRODUCT_KEYS.join(', ')})` })
   }
 
+  // extra_sdkconfig is a MAP of Kconfig symbol to value. Checked on the product
+  // as written, before framework rules merge into it: a YAML list would be
+  // spread into numbered keys and rendered as `0=CONFIG_X=…`, a line Kconfig
+  // silently ignores.
+  const extra = (given as { extra_sdkconfig?: unknown }).extra_sdkconfig
+  if (extra !== undefined && (extra === null || typeof extra !== 'object' || Array.isArray(extra))) {
+    errors.push({
+      level: 'error',
+      ...ctx,
+      message: 'extra_sdkconfig must be a map of Kconfig symbol to value, e.g.\n' +
+        '  extra_sdkconfig:\n    CONFIG_ESP_MAIN_TASK_STACK_SIZE: 12288\n' +
+        `got ${Array.isArray(extra) ? 'a list' : typeof extra}`,
+    })
+  } else if (extra) {
+    for (const key of Object.keys(extra as Record<string, unknown>)) {
+      if (!/^CONFIG_[A-Za-z0-9_]+$/.test(key)) {
+        errors.push({
+          level: 'error',
+          ...ctx,
+          message: `extra_sdkconfig key '${key}' is not a Kconfig symbol — keys are CONFIG_… names, values go after the colon`,
+        })
+      }
+    }
+  }
+
   const frameworkBlocks = new Map<string, Block>()
   for (const name of given.frameworks ?? []) {
     const fw = blocks.get(`frameworks/${name}`)
