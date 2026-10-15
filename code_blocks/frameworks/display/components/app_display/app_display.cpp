@@ -20,3 +20,20 @@ esp_err_t app_display_init(void)
     ESP_LOGI(TAG, "Display framework: stub (not active)");
     return ESP_OK;
 }
+
+esp_err_t app_display_wait_ready(uint32_t timeout_ms)
+{
+    (void)timeout_ms;
+    return ESP_ERR_NOT_SUPPORTED;
+}
+
+bool app_display_lock(uint32_t timeout_ms)
+{
+    (void)timeout_ms;
+    return false;
+}
+
+void app_display_unlock(void)
+{
+}
+

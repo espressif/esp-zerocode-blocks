@@ -71,6 +71,37 @@ static void zc_display_touch_cb(lv_event_t *e)
     app_display_on_touch();
 }
 
+/* Set once the cards exist: app_display_wait_ready() releases product code.
+ * s_failed: the setup gave up (no LVGL port, no panel), so it never will. */
+static volatile bool s_ready = false;
+static volatile bool s_failed = false;
+
+esp_err_t app_display_wait_ready(uint32_t timeout_ms)
+{
+    const TickType_t start = xTaskGetTickCount();
+    while (!s_ready) {
+        if (s_failed) {
+            return ESP_ERR_NOT_SUPPORTED;
+        }
+        if (timeout_ms != UINT32_MAX &&
+            (xTaskGetTickCount() - start) >= pdMS_TO_TICKS(timeout_ms)) {
+            return ESP_ERR_TIMEOUT;
+        }
+        vTaskDelay(pdMS_TO_TICKS(20));
+    }
+    return ESP_OK;
+}
+
+bool app_display_lock(uint32_t timeout_ms)
+{
+    return lvgl_port_lock(timeout_ms);
+}
+
+void app_display_unlock(void)
+{
+    lvgl_port_unlock();
+}
+
 ${collectSlot(rendered, 'display_statics')}
 
 /* Hardware/param bus -> widgets. Runs OFF the LVGL task, so the whole
@@ -109,6 +140,7 @@ static void display_setup_task(void *arg)
     const lvgl_port_cfg_t port_cfg = ESP_LVGL_PORT_INIT_CONFIG();
     if (lvgl_port_init(&port_cfg) != ESP_OK) {
         ESP_LOGE(TAG, "lvgl_port_init failed — display disabled");
+        s_failed = true;
         vTaskDelete(NULL);
         return;
     }
@@ -119,6 +151,7 @@ ${collectSlot(rendered, 'display_node_init', 4)}
 
     if (s_disp == NULL) {
         ESP_LOGE(TAG, "no display panel block in this product — add drivers/display_ili9341_spi");
+        s_failed = true;
         vTaskDelete(NULL);
         return;
     }
@@ -158,6 +191,7 @@ ${cardCalls.join('\n')}
 `}
     /* Register only once widgets exist — driver_cb cases null-check anyway. */
     s_handle = app_driver_register_solution("display", display_driver_cb, NULL);
+    s_ready = true;
 
     ESP_LOGI(TAG, "Display initialized");
     vTaskDelete(NULL);
