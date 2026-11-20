@@ -108,6 +108,24 @@ int main(void)
     CHECK(tg_idx_trim(&q, 2) == 2);
     CHECK(strcmp(order(&q), "-,-") == 0);
 
+    /* A key that fits is stored as given; a longer one is folded, the same
+       way every time, and two long keys with one beginning stay apart. */
+    char k1[TELEGRAM_NOTIFY_MAX_KEY + 1], k2[TELEGRAM_NOTIFY_MAX_KEY + 1], k3[TELEGRAM_NOTIFY_MAX_KEY + 1];
+    tg_key_fit("remind", k1);
+    CHECK(strcmp(k1, "remind") == 0);
+    tg_key_fit("exactly15bytes!", k1);
+    CHECK(strcmp(k1, "exactly15bytes!") == 0);
+    tg_key_fit("laundry-reminder", k1);
+    tg_key_fit("laundry-reminder", k2);
+    tg_key_fit("laundry-reminded", k3);
+    CHECK(strlen(k1) == TELEGRAM_NOTIFY_MAX_KEY && strncmp(k1, "laundr~", 7) == 0);
+    CHECK(strcmp(k1, k2) == 0 && strcmp(k1, k3) != 0);
+    memset(&q, 0, sizeof(q));
+    tg_idx_push(&q, 4, "");
+    tg_idx_push(&q, 4, k1);
+    tg_push_t lk = tg_idx_push(&q, 4, k2);
+    CHECK(lk.replaced && q.n == 2);
+
     /* An index read back from flash is checked. */
     memset(&q, 0, sizeof(q));
     q.n = TG_QCAP + 1;

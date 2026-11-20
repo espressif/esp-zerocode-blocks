@@ -131,6 +131,27 @@ static bool tg_have_token(void)
 /* tg-queue: begin */
 #define TG_QCAP 32 /* ceiling of max_pending */
 
+/* The key a message is stored under. A key of up to TELEGRAM_NOTIFY_MAX_KEY
+ * bytes is kept as it is; a longer one is folded to its first bytes, '~' and
+ * a 32-bit hash of the whole key, so the same long key always folds to the
+ * same stored key and still replaces its own waiting copy. */
+static void tg_key_fit(const char *key, char out[TELEGRAM_NOTIFY_MAX_KEY + 1])
+{
+    memset(out, 0, TELEGRAM_NOTIFY_MAX_KEY + 1);
+    size_t n = strlen(key);
+    if (n <= TELEGRAM_NOTIFY_MAX_KEY) {
+        memcpy(out, key, n);
+        return;
+    }
+    uint32_t h = 2166136261u; /* FNV-1a */
+    for (size_t i = 0; i < n; i++) h = (h ^ (unsigned char)key[i]) * 16777619u;
+    static const char hex[] = "0123456789abcdef";
+    size_t head = TELEGRAM_NOTIFY_MAX_KEY - 9;
+    memcpy(out, key, head);
+    out[head] = '~';
+    for (int i = 0; i < 8; i++) out[head + 1 + i] = hex[(h >> (28 - 4 * i)) & 0xF];
+}
+
 typedef struct {
     uint8_t n;                                       /* messages waiting */
     uint8_t slot[TG_QCAP];                           /* NVS slot of each, oldest first */
@@ -833,7 +854,7 @@ static esp_err_t tg_enqueue(const char *key, const char *text)
     }
     char *m = (char *)calloc(1, TG_KEY_BYTES + n + 1);
     if (m == NULL) return ESP_ERR_NO_MEM;
-    memcpy(m, key, strlen(key));
+    tg_key_fit(key, m);
     memcpy(m + TG_KEY_BYTES, text, n);
     if (xQueueSend(s_tg_in, &m, 0) != pdTRUE) {
         free(m);
@@ -851,7 +872,7 @@ esp_err_t telegram_notify_send(const char *text)
 
 esp_err_t telegram_notify_send_keyed(const char *key, const char *text)
 {
-    if (key == NULL || key[0] == 0 || strlen(key) > TELEGRAM_NOTIFY_MAX_KEY) return ESP_ERR_INVALID_ARG;
+    if (key == NULL || key[0] == 0) return ESP_ERR_INVALID_ARG;
     return tg_enqueue(key, text);
 }
 

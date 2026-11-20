@@ -7,7 +7,8 @@
 #define {{prefix}}_TG_TRIGGER     "{{cfg.trigger_text}}"
 /* Longest message kept and sent, in bytes. */
 #define TELEGRAM_NOTIFY_MAX_TEXT  1000
-/* Longest key telegram_notify_send_keyed takes, in bytes. */
+/* Longest key stored as given, in bytes; telegram_notify_send_keyed takes a
+   longer one and stores it shortened. */
 #define TELEGRAM_NOTIFY_MAX_KEY   15
 
 #ifdef __cplusplus
