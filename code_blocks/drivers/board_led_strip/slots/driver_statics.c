@@ -53,12 +53,16 @@ static void {{prefix_lc}}_board_strip_render(void)
         return;
     }
     /* With a colour or brightness param bound, the product steers the LED
-       through those; an on/off param nothing has ever written does not hold
-       it dark, so a product that only sets a colour and brightness sees it.
-       Once anything writes the on/off param, it gates as before. */
+       through those: once one of them has been written, an on/off param
+       nothing has ever written does not hold it dark. Before any of them is
+       written the LED stays dark. Once anything writes the on/off param, it
+       gates as before. */
     bool lit = s_{{prefix_lc}}_on;
-{{#if cfg.hue_param}}    if (!app_driver_param_seen({{cfg.param_id}})) lit = true;
-{{/if}}{{#if cfg.brightness_param}}    if (!app_driver_param_seen({{cfg.param_id}})) lit = true;
+{{#if cfg.hue_param}}    if (!app_driver_param_seen({{cfg.param_id}}) && app_driver_param_seen({{cfg.hue_param}})) lit = true;
+{{/if}}{{#if cfg.saturation_param}}#ifdef {{prefix}}_COLOUR_MODE
+    if (!app_driver_param_seen({{cfg.param_id}}) && app_driver_param_seen({{cfg.saturation_param}})) lit = true;
+#endif
+{{/if}}{{#if cfg.brightness_param}}    if (!app_driver_param_seen({{cfg.param_id}}) && app_driver_param_seen({{cfg.brightness_param}})) lit = true;
 {{/if}}    if (!lit) {
         led_strip_clear(s_{{prefix_lc}}_strip);
         return;
