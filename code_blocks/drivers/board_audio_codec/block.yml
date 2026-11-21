@@ -89,7 +89,7 @@ driver_params:
     type: u8
     required: false
     default: ""
-    description: (Optional) playback volume 0-100. Empty disables — level stays at 50%.
+    description: (Optional) playback volume 0-100, applied on top of codec_volume (the two multiply). Empty disables — the waveform stays at 50%.
   mute_param:
     type: bool
     required: false
@@ -98,3 +98,6 @@ driver_params:
 
 reacts:
   driver: "A change of {{cfg.tone_param}} sets the frequency of the square-wave tone the block streams to the board codec (0 = silence), scaled by the optional volume param and silenced by the optional mute param; product code only writes these params and never opens or writes the codec itself."
+
+facts:
+  loudness: "How loud a tone plays is codec_volume scaled by the volume param: two percentages multiplied, so codec_volume 70 with the volume param at 70 plays at about half. For one fixed loudness set codec_volume to it and write the volume param 100; with no volume param bound the tone plays at half of codec_volume."
