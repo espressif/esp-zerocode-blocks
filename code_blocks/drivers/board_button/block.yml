@@ -73,10 +73,7 @@ params:
   long_press_ms:
     type: int
     default: 2000
-    description: >-
-      Hold time that fires the long-press hook, shorter or longer than the
-      board's own long-press time. It is also where a press stops being a
-      click: a press held this long is a long press, never a single click.
+    description: Hold time that fires the long-press hook.
   factory_reset_ms:
     type: int
     default: 0
@@ -107,8 +104,8 @@ params:
       the reset hold toggles target_param exactly once (and calls
       <prefix>_on_single_click) — a click at the end of the click, a longer
       press at its release — and a press that reaches the reset does not.
-      Without it the toggle is the click alone, which ends at long_press_ms,
-      so a 3 s press toggles nothing. A double
+      Without it the toggle was the click alone, which ends at the board's
+      long-press time (1.5-2 s), so a 3 s press toggled nothing. A double
       press stays a double click, and a long press the product's
       <prefix>_on_long_press override handles is that gesture, not a toggle
       (an unhandled one still toggles). false keeps the click-only toggle.
