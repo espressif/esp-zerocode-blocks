@@ -36,6 +36,14 @@ test('a scene button sends a keyboard key through a keyboard report', async (t) 
   const kb = cpp.slice(cpp.indexOf('/* Usage (Keyboard) */'), cpp.indexOf('/* End Collection */', cpp.indexOf('/* Usage (Keyboard) */')))
   assert.match(kb, /0x26, 0xFF, 0x00,/)
   assert.doesNotMatch(kb, /0x25, 0x[89A-F]/i)
+  // The pedal button reports a completed click unless asked for every press.
+  const control = readFileSync(join(outDir, 'components/app_logic/control.cpp'), 'utf8')
+  assert.match(readFileSync(join(outDir, 'components/app_config/include/app_config.h'), 'utf8'), /#define NEXTB_BUTTON_ON_PRESS_DOWN \(false\)/)
+  assert.match(control, /NEXTB_BUTTON_ON_PRESS_DOWN \? BUTTON_PRESS_DOWN : BUTTON_SINGLE_CLICK/)
+  const outDir2 = outDir + '-down'
+  product.instances[0].cfg.on_press_down = true
+  await eng.generate({ templatesDir: tpl, baseFirmwareDir: join(ROOT, 'base_firmware') }, { product, board: null, outDir: outDir2, chip: 'esp32c3' })
+  assert.match(readFileSync(join(outDir2, 'components/app_config/include/app_config.h'), 'utf8'), /#define NEXTB_BUTTON_ON_PRESS_DOWN \(true\)/)
   assert.match(cpp, /void zc_ble_hid_send_key\(uint8_t keycode, uint8_t modifiers\)/)
   assert.match(cpp, /esp_hidd_dev_input_set\(s_hid_dev, 0, 2, report, 8\)/)
   assert.match(cpp, /if \(79 != 0\) \{\s*zc_ble_hid_send_key\(\(uint8_t\)79, 0\);/)
