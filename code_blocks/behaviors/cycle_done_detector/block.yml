@@ -114,6 +114,15 @@ params:
       second, that end it: done arrives exactly this long after the
       vibration stops. Must exceed the machine's longest mid-cycle
       pause (washer fill/soak/drain 2-15 min); 5 is enough for a dryer.
+  stale_seconds:
+    type: int
+    default: 10
+    description: >-
+      Seconds without a new activity reading (the sensor stopped answering)
+      after which the detector holds: nothing counts as quiet or as running,
+      a run in progress neither ends nor grows, and the idle level is not
+      learned, until readings return. 0 = never hold. Keep it well above the
+      activity driver's own reporting interval.
   resume_after_reboot:
     type: bool
     default: false
@@ -148,4 +157,5 @@ facts:
   activity_unit: "Its levels (min_level, margin, idle_level) are in the activity source's unit, checked once a second: mg RMS from drivers/mpu6050, pulses per minute from drivers/vibration_switch, so a requirement of N vibration pulses per second is a min_level of N x 60."
   reboot: "A cycle running when the device loses power or restarts is dropped by default, with no done for it, because a power cut usually stops the machine too; resume_after_reboot: true carries it on to done instead, for a device that can restart while the machine keeps running."
   running: "busy_active_seconds is how many vibrating seconds the window must hold for the run to count as still going: an owner's \"running while any second of the last N minutes had vibration\" is busy_active_seconds: 1 with window_seconds N x 60; a larger value ends a run during quiet phases (a soak) that still vibrate now and then."
+  missing_readings: "While the activity sensor gives no new reading for stale_seconds the detector holds instead of reading the last value again: no run ends and none starts, so a sensor that stops answering never produces a finished cycle; it logs once when readings stop and once when they return."
   timing: "quiet_minutes N means done exactly N minutes after the last second the vibration reached the threshold, and min_run_minutes M means a run whose vibration lasted less than M minutes (first to last vibrating second) never reports done, so an owner's \"finished after N minutes with no vibration\" and \"a run shorter than M minutes never counts\" are those two params as stated."

@@ -45,11 +45,15 @@ typedef union { bool b; uint8_t u8; uint16_t u16; int16_t i16; uint32_t u32; } a
 #define APP_DRIVER_SOURCE_LOCAL 0
 static app_driver_param_val_t g_param[PARAM_MAX];
 static bool g_seen[PARAM_MAX];
+static int64_t g_now_us = 0;
+static int64_t g_written_us[PARAM_MAX];
+static int64_t app_driver_param_written_us(int id) { return g_written_us[id]; }
 static int g_writes[PARAM_MAX];
 static esp_err_t app_driver_set_param(int id, app_driver_param_val_t v, int src)
 {
     (void)src;
     g_param[id] = v; g_seen[id] = true; g_writes[id]++;
+    g_written_us[id] = g_now_us;
     return ESP_OK;
 }
 static esp_err_t app_driver_get_param(int id, app_driver_param_val_t *v) { *v = g_param[id]; return ESP_OK; }
@@ -61,7 +65,6 @@ typedef void *esp_timer_handle_t;
 static void (*g_timer_cb)(void *) = NULL;
 static esp_err_t esp_timer_create(const esp_timer_create_args_t *a, esp_timer_handle_t *h) { g_timer_cb = a->callback; *h = (void *)1; return ESP_OK; }
 static esp_err_t esp_timer_start_periodic(esp_timer_handle_t, uint64_t) { return ESP_OK; }
-static int64_t g_now_us = 0;
 static int64_t esp_timer_get_time(void) { return g_now_us; }
 `
 
@@ -183,7 +186,7 @@ static esp_err_t app_driver_poll_every(void (*cb)(void *), void *, uint32_t) { g
 function cycProgram(resume) {
   const cfg = {
     min_level: 15, margin: 10, idle_level: 0, window_seconds: 60, start_active_seconds: 20, busy_active_seconds: 5,
-    min_run_minutes: 1, quiet_minutes: 2, nvs_namespace: 'app', nvs_key: 'cycle_run', resume_after_reboot: resume,
+    min_run_minutes: 1, quiet_minutes: 2, nvs_namespace: 'app', nvs_key: 'cycle_run', resume_after_reboot: resume, stale_seconds: 10,
     activity_param: 'PARAM_ACTIVITY', running_param: 'PARAM_RUNNING', done_param: 'PARAM_DONE',
   }
   const defs = slots('behaviors/cycle_done_detector', ['config_defines.h'], cfg)
@@ -246,7 +249,7 @@ test('cycle_done_detector: resume_after_reboot defaults to false', () => {
 function cycTimingProgram(over, body) {
   const cfg = {
     min_level: 15, margin: 10, idle_level: 0, window_seconds: 60, start_active_seconds: 20, busy_active_seconds: 5,
-    min_run_minutes: 1, quiet_minutes: 2, nvs_namespace: 'app', nvs_key: 'cycle_run', resume_after_reboot: false,
+    min_run_minutes: 1, quiet_minutes: 2, nvs_namespace: 'app', nvs_key: 'cycle_run', resume_after_reboot: false, stale_seconds: 10,
     activity_param: 'PARAM_ACTIVITY', running_param: 'PARAM_RUNNING', done_param: 'PARAM_DONE', ...over,
   }
   const defs = slots('behaviors/cycle_done_detector', ['config_defines.h'], cfg)
@@ -263,7 +266,13 @@ static void seconds(int n, uint16_t level)
         app_driver_set_param(PARAM_ACTIVITY, v, 0);
         g_timer_cb(NULL);
         g_s++;
+        g_now_us += 1000000;
     }
+}
+/* Seconds in which the sensor writes nothing: its last value stays on the bus. */
+static void silent(int n)
+{
+    for (int i = 0; i < n; i++) { g_timer_cb(NULL); g_s++; g_now_us += 1000000; }
 }
 /* Seconds until done turns true (or -1 within limit). */
 static int until_done(int limit)
@@ -295,6 +304,28 @@ test('cycle_done_detector: done arrives exactly quiet_minutes after the last act
     /* The 120th quiet second after the last active one, not a window later. */
     CHECK(until_done(10 * 60) == 2 * 60);
     CHECK(!g_param[PARAM_RUNNING].b);
+`)
+})
+
+test('cycle_done_detector: a sensor that stops answering never ends a run or lengthens it', { skip: !haveCxx && 'no host C++ compiler' }, (t) => {
+  runCyc(t, 'cyc-stale', { stale_seconds: 10 }, String.raw`
+    seconds(10, 0);
+    seconds(5 * 60, 200);
+    seconds(30, 0);                       /* a pause: the last value on the bus is a quiet one */
+    silent(20 * 60);                      /* the sensor stops answering for 20 minutes */
+    CHECK(g_param[PARAM_RUNNING].b);      /* still running: silence is not quiet time */
+    CHECK(!g_param[PARAM_DONE].b);
+    /* Readings return quiet: the quiet time carries on from where it stood: the 30 s pause plus the
+       10 s the last value still counted as a reading. */
+    CHECK(until_done(10 * 60) == 2 * 60 - 30 - 10);
+
+    /* A short burst, then a long silence, then quiet: still shorter than min_run, so no done. */
+    seconds(70, 0);
+    seconds(30, 200);
+    silent(10 * 60);
+    seconds(5 * 60, 0);
+    CHECK(!g_param[PARAM_RUNNING].b);
+    CHECK(!g_param[PARAM_DONE].b);
 `)
 })
 

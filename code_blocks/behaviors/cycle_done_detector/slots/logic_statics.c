@@ -72,6 +72,9 @@ static int64_t {{prefix_lc}}_cyc_first_active(int64_t now_s)
     return now_s;
 }
 
+static bool s_{{prefix_lc}}_cyc_fresh = false;      /* a reading arrived within the stale time */
+static bool s_{{prefix_lc}}_cyc_was_fresh = false;  /* one has arrived since boot */
+
 static uint32_t {{prefix_lc}}_cyc_threshold(void)
 {
     int32_t idle = {{prefix}}_CYC_IDLE_LEVEL >= 0 ? {{prefix}}_CYC_IDLE_LEVEL
@@ -86,9 +89,25 @@ static void {{prefix_lc}}_cyc_tick_cb(void *arg)
     int64_t now_s = ++s_{{prefix_lc}}_cyc_uptime_s;
     app_driver_param_val_t av = {};
     uint32_t level = 0;
+    /* A reading counts only while the driver is still writing it. A sensor
+     * that stops answering leaves its last value on the bus; read as a fresh
+     * sample every second, a low one would count as quiet time and end a run
+     * nobody saw end. */
+    bool fresh = false;
     if (app_driver_param_seen({{cfg.activity_param}}) &&
         app_driver_get_param({{cfg.activity_param}}, &av) == ESP_OK) {
-        level = av.u16;
+        int64_t age_us = esp_timer_get_time() - app_driver_param_written_us({{cfg.activity_param}});
+        fresh = {{prefix}}_CYC_STALE_S <= 0 || age_us <= (int64_t){{prefix}}_CYC_STALE_S * 1000000LL;
+        if (fresh) level = av.u16;
+    }
+    if (fresh != s_{{prefix_lc}}_cyc_fresh) {
+        if (!fresh) {
+            ESP_LOGW(TAG, "{{prefix_lc}}: no activity reading for %d s - holding until it returns", {{prefix}}_CYC_STALE_S);
+        } else if (s_{{prefix_lc}}_cyc_was_fresh) {
+            ESP_LOGI(TAG, "{{prefix_lc}}: activity readings are back");
+        }
+        s_{{prefix_lc}}_cyc_fresh = fresh;
+        if (fresh) s_{{prefix_lc}}_cyc_was_fresh = true;
     }
     uint32_t thr = {{prefix_lc}}_cyc_threshold();
     uint8_t active = level >= thr ? 1 : 0;
@@ -101,7 +120,7 @@ static void {{prefix_lc}}_cyc_tick_cb(void *arg)
 
     if (!s_{{prefix_lc}}_cyc_running) {
         /* Learn idle only from a still window, never in the first one. */
-        if ({{prefix}}_CYC_IDLE_LEVEL < 0 && now_s > {{prefix}}_CYC_WINDOW_S &&
+        if (fresh && {{prefix}}_CYC_IDLE_LEVEL < 0 && now_s > {{prefix}}_CYC_WINDOW_S &&
             s_{{prefix_lc}}_cyc_active == 0) {
             uint32_t cap = 4U * {{prefix}}_CYC_MIN_LEVEL;
             uint32_t sample = level > cap ? cap : level;
@@ -119,6 +138,14 @@ static void {{prefix_lc}}_cyc_tick_cb(void *arg)
         return;
     }
 
+    /* A second with no reading is neither quiet nor running: the run's start
+     * and its last active second move with it, so the quiet time and the run
+     * length both stand still until readings return. */
+    if (!fresh) {
+        s_{{prefix_lc}}_cyc_start_s++;
+        s_{{prefix_lc}}_cyc_busy_s++;
+        return;
+    }
     /* The run's last active second moves only while the window is busy, so a
      * lone knock during the quiet time does not hold a finished cycle open. */
     if (s_{{prefix_lc}}_cyc_active >= {{prefix}}_CYC_BUSY_S) {
