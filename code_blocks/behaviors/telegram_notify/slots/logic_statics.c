@@ -515,9 +515,11 @@ static void tg_note_error(const char *what, const tg_resp_t *r, const char *buf,
 }
 
 /* 0 sent, > 0 retry after that many seconds, -1 failed (retry with the
- * backoff), -2 refused for good (drop it). server_fails: answered failures of
- * this same message so far. */
-static int tg_send_one(const char *text, int server_fails)
+ * backoff), -2 refused for good (drop it). *server_fails: server errors
+ * Telegram ANSWERED for this same message so far; it is counted here, so a
+ * send that never reached Telegram (no Wi-Fi, no route, TLS failure) and a
+ * 429 never bring a waiting message closer to being dropped. */
+static int tg_send_one(const char *text, int *server_fails)
 {
     int64_t chat = 0;
     if (!tg_get_chat(&chat)) return -1;
@@ -541,7 +543,8 @@ static int tg_send_one(const char *text, int server_fails)
         snprintf(last, sizeof(last), "could not reach Telegram (%s)", esp_err_to_name(err));
         tg_set_last(last);
     } else {
-        tg_verdict_t v = tg_send_verdict(r.status, resp, server_fails);
+        tg_verdict_t v = tg_send_verdict(r.status, resp, *server_fails);
+        if (v == TG_RETRY && r.status != 429) (*server_fails)++;
         if (v == TG_SENT) {
             rc = 0;
             xSemaphoreTake(s_tg_lock, portMAX_DELAY);
@@ -757,7 +760,7 @@ static void tg_task(void *arg)
     (void)arg;
     char *text = (char *)malloc(TELEGRAM_NOTIFY_MAX_TEXT + 1);
     uint32_t send_backoff = 0, poll_backoff = 0;
-    int head_fails = 0;  /* failed sends of the message at the head */
+    int head_fails = 0;  /* server errors Telegram answered for the message at the head */
     int head_slot = -1;  /* which message that is */
     int64_t next_send_us = 0, next_poll_us = 0;
     for (;;) {
@@ -804,14 +807,13 @@ static void tg_task(void *arg)
                 head_slot = s_tg_q.slot[0];
                 head_fails = 0;
             }
-            int rc = tg_send_one(text, head_fails);
+            int rc = tg_send_one(text, &head_fails);
             if (rc == 0 || rc == -2) {
                 tg_store_pop();
                 head_fails = 0;
                 send_backoff = 0;
                 next_send_us = 0;
             } else {
-                head_fails++;
                 send_backoff = rc > 0 ? (uint32_t)rc : tg_next_backoff(send_backoff);
                 next_send_us = esp_timer_get_time() + (int64_t)send_backoff * 1000000LL;
                 ESP_LOGW(TAG, "telegram: %u message(s) waiting, next try in %u s",

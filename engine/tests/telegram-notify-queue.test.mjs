@@ -174,6 +174,9 @@ test('the keyed queue replaces, drops keyed first and keeps the one-off; a refus
   const m = src.match(/\/\* tg-queue: begin \*\/\n([\s\S]*?)\/\* tg-queue: end \*\//)
   assert.ok(m, 'tg-queue markers in logic_statics.c')
   assert.doesNotMatch(m[1], /\{\{|nvs_|ESP_LOG/, 'the marked section is pure: no template variables, NVS or logging')
+  // Only an answered server error counts toward dropping a message: an outage must never use the count up.
+  assert.match(src, /if \(v == TG_RETRY && r\.status != 429\) \(\*server_fails\)\+\+;/)
+  assert.doesNotMatch(src, /head_fails\+\+/, 'a failed send that got no answer does not count')
   const dir = mkdtempSync(join(tmpdir(), 'zc-tgq-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   writeFileSync(join(dir, 'queue.inc'), m[1])
