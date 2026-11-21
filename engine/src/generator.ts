@@ -1070,6 +1070,7 @@ int app_button_reset_hold_ms(button_handle_t handle);
 
 const BUTTON_REGISTRY_SOURCE = `#include "app_button_registry.h"
 #include <esp_log.h>
+#include <stdint.h>
 
 static const char *TAG = "button_registry";
 
@@ -1079,6 +1080,7 @@ typedef struct {
     int gpio_num;
     button_handle_t handle;
     int reset_hold_ms;
+    int long_press_ms;  /* the device's long-press time; 0 = the component default */
 } app_button_entry_t;
 
 static app_button_entry_t s_buttons[APP_BUTTON_REGISTRY_MAX];
@@ -1088,6 +1090,15 @@ button_handle_t app_button_get_or_create(int gpio_num, int active_level, int lon
 {
     for (int i = 0; i < s_button_count; i++) {
         if (s_buttons[i].gpio_num == gpio_num) {
+            /* The device fires no long press shorter than its own long-press
+               time, whatever a callback asks for. A later caller that needs a
+               shorter hold lowers it; a longer hold keeps its own time per
+               callback. */
+            int have = s_buttons[i].long_press_ms > 0 ? s_buttons[i].long_press_ms : CONFIG_BUTTON_LONG_PRESS_TIME_MS;
+            if (long_press_ms > 0 && long_press_ms < have) {
+                iot_button_set_param(s_buttons[i].handle, BUTTON_LONG_PRESS_TIME_MS, (void *)(intptr_t)long_press_ms);
+                s_buttons[i].long_press_ms = long_press_ms;
+            }
             return s_buttons[i].handle;
         }
     }
@@ -1113,6 +1124,7 @@ button_handle_t app_button_get_or_create(int gpio_num, int active_level, int lon
     s_buttons[s_button_count].gpio_num = gpio_num;
     s_buttons[s_button_count].handle = handle;
     s_buttons[s_button_count].reset_hold_ms = 0;
+    s_buttons[s_button_count].long_press_ms = long_press_ms;
     s_button_count++;
     ESP_LOGI(TAG, "created shared button device on GPIO %d", gpio_num);
     return handle;

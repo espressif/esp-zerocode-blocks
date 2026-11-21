@@ -84,6 +84,7 @@ static int64_t esp_timer_get_time(void) { return g_now_ms * 1000; }
 /* Simulated iot_button: one device per pin. */
 typedef enum { BUTTON_PRESS_DOWN, BUTTON_PRESS_UP, BUTTON_SINGLE_CLICK, BUTTON_DOUBLE_CLICK, BUTTON_LONG_PRESS_START, BUTTON_PRESS_END, BUTTON_EVENT_MAX } button_event_t;
 #define BUTTON_SHORT_PRESS_TIME_MS 1
+#define BUTTON_LONG_PRESS_TIME_MS 2
 typedef void (*button_cb_t)(void *, void *);
 typedef struct { struct { uint16_t press_time; } long_press; } button_event_args_t;
 struct sim_cb { button_event_t ev; int press_time; button_cb_t cb; };
@@ -97,7 +98,7 @@ static esp_err_t iot_button_register_cb(button_handle_t b, button_event_t ev, bu
     b->cbs[b->n++] = { ev, pt, cb };
     return ESP_OK;
 }
-static esp_err_t iot_button_set_param(button_handle_t b, int param, void *v) { if (param == BUTTON_SHORT_PRESS_TIME_MS) b->window_ms = (int)(intptr_t)v; return ESP_OK; }
+static esp_err_t iot_button_set_param(button_handle_t b, int param, void *v) { if (param == BUTTON_SHORT_PRESS_TIME_MS) b->window_ms = (int)(intptr_t)v; if (param == BUTTON_LONG_PRESS_TIME_MS) b->long_press_ms = (int)(intptr_t)v; return ESP_OK; }
 static void fire(button_event_t ev) { for (int i = 0; i < g_button.n; i++) if (g_button.cbs[i].ev == ev) g_button.cbs[i].cb(&g_button, NULL); }
 static button_handle_t app_button_get_or_create(int, int, int long_press_ms)
 {
@@ -245,8 +246,8 @@ test('board_button: an explicit reset_cue_ms before the long press', { skip }, (
   const cfg = { device: 'boot_button', double_click_ms: 0, long_press_ms: 2000, factory_reset_ms: 5000, reset_cue_ms: 1600, toggle_before_reset: false, target_param: 'PARAM_POWER' }
   const pre = '#define ACTIVE_A 0\n#define ACTIVE_B 0\n#define BOARD_LONG_PRESS_MS 1500\n'
   const body = String.raw`
-    hold(1550);  EXPECT("before the cue (toggle_before_reset off): nothing", "");
-    hold(1700);  EXPECT("past the cue, released: started, cancelled", "SC");
+    hold(1550);  EXPECT("before the cue, shorter than long_press_ms: still a click", "K");
+    hold(1700);  EXPECT("past the cue, released before long_press_ms: started, cancelled, a click", "SCK");
     hold(3000);  EXPECT("toggle_before_reset off: a long press does not toggle", "SLC");
     hold(100);   EXPECT("toggle_before_reset off: a click still toggles", "K");
 `

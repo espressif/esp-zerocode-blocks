@@ -40,6 +40,10 @@ test('a scene button sends a keyboard key through a keyboard report', async (t) 
   const control = readFileSync(join(outDir, 'components/app_logic/control.cpp'), 'utf8')
   assert.match(readFileSync(join(outDir, 'components/app_config/include/app_config.h'), 'utf8'), /#define NEXTB_BUTTON_ON_PRESS_DOWN \(false\)/)
   assert.match(control, /NEXTB_BUTTON_ON_PRESS_DOWN \? BUTTON_PRESS_DOWN : BUTTON_SINGLE_CLICK/)
+  // The shared button registry lowers a device's long-press time for a later caller that needs a shorter hold.
+  const reg = readFileSync(join(outDir, 'components/app_logic/button_registry.cpp'), 'utf8')
+  assert.match(reg, /if \(long_press_ms > 0 && long_press_ms < have\) \{\s+iot_button_set_param\(s_buttons\[i\]\.handle, BUTTON_LONG_PRESS_TIME_MS/)
+  assert.match(reg, /s_buttons\[s_button_count\]\.long_press_ms = long_press_ms;/)
   const outDir2 = outDir + '-down'
   product.instances[0].cfg.on_press_down = true
   await eng.generate({ templatesDir: tpl, baseFirmwareDir: join(ROOT, 'base_firmware') }, { product, board: null, outDir: outDir2, chip: 'esp32c3' })

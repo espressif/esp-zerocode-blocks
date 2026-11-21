@@ -196,6 +196,19 @@ test('board_button as it was (single-click toggle): no timing override, no reset
   assert.match(control, /app_driver_set_param\(APP_DRIVER_PARAM_POWER, val, APP_DRIVER_SOURCE_LOCAL\);\s*btn_on_single_click\(\);/)
 })
 
+test('board_button makes the device fire a long press as short as the product asks', async (t) => {
+  const { gen } = setup(t)
+  const read = await gen(demo([
+    { block: 'drivers/board_button', prefix: 'KEY', cfg: { device: 'boot_button', long_press_ms: 400, factory_reset_ms: 5000 } },
+  ]), { board: true })
+  const control = read('components/app_logic/control.cpp')
+  // the device-wide time is set before the per-callback registrations, to the shortest hold
+  const set = control.indexOf('iot_button_set_param(key_btn, BUTTON_LONG_PRESS_TIME_MS, (void *)(intptr_t)key_dev_lp);')
+  const reg = control.indexOf('iot_button_register_cb(key_btn, BUTTON_LONG_PRESS_START')
+  assert.ok(set > 0 && reg > set, 'device long-press time set before the callbacks are registered')
+  assert.match(control, /int key_dev_lp = 400;\s+if \(5000 > 0 && 5000 < key_dev_lp\) key_dev_lp = 5000;/)
+})
+
 test('board_button with no target param leaves every gesture to the product', async (t) => {
   const { gen } = setup(t)
   const read = await gen(demo([

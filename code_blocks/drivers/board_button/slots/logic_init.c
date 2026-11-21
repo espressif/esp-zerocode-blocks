@@ -35,6 +35,16 @@
                 ESP_LOGE(TAG, "{{prefix_lc}}: double click not bound — check the button timings (a hold must be longer than the double-click window)");
                 {{prefix_lc}}_bound = false;
             }
+            /* The button fires no long press shorter than the DEVICE's own
+               long-press time (the board's, 1.5-2 s), whatever a callback asks
+               for. So the device's time becomes the shortest hold this block
+               registers; a longer hold keeps its own time per callback. It is
+               also where a press stops being a click. */
+            {
+                int {{prefix_lc}}_dev_lp = {{cfg.long_press_ms}};
+                if ({{cfg.factory_reset_ms}} > 0 && {{cfg.factory_reset_ms}} < {{prefix_lc}}_dev_lp) {{prefix_lc}}_dev_lp = {{cfg.factory_reset_ms}};
+                iot_button_set_param({{prefix_lc}}_btn, BUTTON_LONG_PRESS_TIME_MS, (void *)(intptr_t){{prefix_lc}}_dev_lp);
+            }
             /* Long-press thresholds are PER CALLBACK (event_args), so the hook
                and the factory reset each keep their own hold time. */
             button_event_args_t {{prefix_lc}}_lp = {};
