@@ -139,11 +139,13 @@ static void {{prefix_lc}}_cyc_tick_cb(void *arg)
     }
 
     /* A second with no reading is neither quiet nor running: the run's start
-     * and its last active second move with it, so the quiet time and the run
-     * length both stand still until readings return. */
+     * and both last-active marks move with it, so the quiet time and the run
+     * length stand still until readings return (the window may still be busy
+     * on the first reading back, which copies the last active second). */
     if (!fresh) {
         s_{{prefix_lc}}_cyc_start_s++;
         s_{{prefix_lc}}_cyc_busy_s++;
+        s_{{prefix_lc}}_cyc_last_active_s++;
         return;
     }
     /* The run's last active second moves only while the window is busy, so a
