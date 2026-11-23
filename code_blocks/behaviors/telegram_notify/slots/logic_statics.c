@@ -131,6 +131,27 @@ static bool tg_have_token(void)
 /* tg-queue: begin */
 #define TG_QCAP 32 /* ceiling of max_pending */
 
+/* The key a message is stored under. A key of up to TELEGRAM_NOTIFY_MAX_KEY
+ * bytes is kept as it is; a longer one is folded to its first bytes, '~' and
+ * a 32-bit hash of the whole key, so the same long key always folds to the
+ * same stored key and still replaces its own waiting copy. */
+static void tg_key_fit(const char *key, char out[TELEGRAM_NOTIFY_MAX_KEY + 1])
+{
+    memset(out, 0, TELEGRAM_NOTIFY_MAX_KEY + 1);
+    size_t n = strlen(key);
+    if (n <= TELEGRAM_NOTIFY_MAX_KEY) {
+        memcpy(out, key, n);
+        return;
+    }
+    uint32_t h = 2166136261u; /* FNV-1a */
+    for (size_t i = 0; i < n; i++) h = (h ^ (unsigned char)key[i]) * 16777619u;
+    static const char hex[] = "0123456789abcdef";
+    size_t head = TELEGRAM_NOTIFY_MAX_KEY - 9;
+    memcpy(out, key, head);
+    out[head] = '~';
+    for (int i = 0; i < 8; i++) out[head + 1 + i] = hex[(h >> (28 - 4 * i)) & 0xF];
+}
+
 typedef struct {
     uint8_t n;                                       /* messages waiting */
     uint8_t slot[TG_QCAP];                           /* NVS slot of each, oldest first */
@@ -494,9 +515,11 @@ static void tg_note_error(const char *what, const tg_resp_t *r, const char *buf,
 }
 
 /* 0 sent, > 0 retry after that many seconds, -1 failed (retry with the
- * backoff), -2 refused for good (drop it). server_fails: answered failures of
- * this same message so far. */
-static int tg_send_one(const char *text, int server_fails)
+ * backoff), -2 refused for good (drop it). *server_fails: server errors
+ * Telegram ANSWERED for this same message so far; it is counted here, so a
+ * send that never reached Telegram (no Wi-Fi, no route, TLS failure) and a
+ * 429 never bring a waiting message closer to being dropped. */
+static int tg_send_one(const char *text, int *server_fails)
 {
     int64_t chat = 0;
     if (!tg_get_chat(&chat)) return -1;
@@ -520,7 +543,8 @@ static int tg_send_one(const char *text, int server_fails)
         snprintf(last, sizeof(last), "could not reach Telegram (%s)", esp_err_to_name(err));
         tg_set_last(last);
     } else {
-        tg_verdict_t v = tg_send_verdict(r.status, resp, server_fails);
+        tg_verdict_t v = tg_send_verdict(r.status, resp, *server_fails);
+        if (v == TG_RETRY && r.status != 429) (*server_fails)++;
         if (v == TG_SENT) {
             rc = 0;
             xSemaphoreTake(s_tg_lock, portMAX_DELAY);
@@ -736,7 +760,7 @@ static void tg_task(void *arg)
     (void)arg;
     char *text = (char *)malloc(TELEGRAM_NOTIFY_MAX_TEXT + 1);
     uint32_t send_backoff = 0, poll_backoff = 0;
-    int head_fails = 0;  /* failed sends of the message at the head */
+    int head_fails = 0;  /* server errors Telegram answered for the message at the head */
     int head_slot = -1;  /* which message that is */
     int64_t next_send_us = 0, next_poll_us = 0;
     for (;;) {
@@ -783,14 +807,13 @@ static void tg_task(void *arg)
                 head_slot = s_tg_q.slot[0];
                 head_fails = 0;
             }
-            int rc = tg_send_one(text, head_fails);
+            int rc = tg_send_one(text, &head_fails);
             if (rc == 0 || rc == -2) {
                 tg_store_pop();
                 head_fails = 0;
                 send_backoff = 0;
                 next_send_us = 0;
             } else {
-                head_fails++;
                 send_backoff = rc > 0 ? (uint32_t)rc : tg_next_backoff(send_backoff);
                 next_send_us = esp_timer_get_time() + (int64_t)send_backoff * 1000000LL;
                 ESP_LOGW(TAG, "telegram: %u message(s) waiting, next try in %u s",
@@ -833,7 +856,7 @@ static esp_err_t tg_enqueue(const char *key, const char *text)
     }
     char *m = (char *)calloc(1, TG_KEY_BYTES + n + 1);
     if (m == NULL) return ESP_ERR_NO_MEM;
-    memcpy(m, key, strlen(key));
+    tg_key_fit(key, m);
     memcpy(m + TG_KEY_BYTES, text, n);
     if (xQueueSend(s_tg_in, &m, 0) != pdTRUE) {
         free(m);
@@ -851,7 +874,7 @@ esp_err_t telegram_notify_send(const char *text)
 
 esp_err_t telegram_notify_send_keyed(const char *key, const char *text)
 {
-    if (key == NULL || key[0] == 0 || strlen(key) > TELEGRAM_NOTIFY_MAX_KEY) return ESP_ERR_INVALID_ARG;
+    if (key == NULL || key[0] == 0) return ESP_ERR_INVALID_ARG;
     return tg_enqueue(key, text);
 }
 

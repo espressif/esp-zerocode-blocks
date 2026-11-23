@@ -16,6 +16,14 @@ params:
   active_level:
     type: int
     default: 0
+  on_press_down:
+    type: bool
+    default: false
+    description: >-
+      false (default): reports a completed single click, on release. true:
+      reports every press at the moment the button goes down — a held press
+      is one report and two quick presses are two. Use true for a pedal, a
+      doorbell or any input where each press must count.
 
 driver_params:
   position_param:
@@ -25,3 +33,6 @@ driver_params:
       OPTIONAL. Driver param ID fired with value 1 on every single click
       (an event, never deduplicated), e.g. APP_DRIVER_PARAM_SWITCH_POSITION
       wired to device_types/scene_button. Leave empty for a hook-only button.
+
+facts:
+  click_or_press: "By default a press is reported as a completed single click: on release, about 0.2 s later, nothing for a press held longer than 1.5 s and nothing for two presses in quick succession (that is a double click). With on_press_down true every press is reported the moment the button goes down, once per press however long it is held."

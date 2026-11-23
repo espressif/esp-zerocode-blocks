@@ -21,7 +21,7 @@ const SLOTS = join(ROOT, 'code_blocks/behaviors/cycle_done_detector/slots')
 const cfg = {
   activity_param: 'APP_DRIVER_PARAM_LEVEL', running_param: 'APP_DRIVER_PARAM_POWER', done_param: 'APP_DRIVER_PARAM_LED_PATTERN',
   min_level: 10, margin: 5, idle_level: 0, window_seconds: 10, start_active_seconds: 3, busy_active_seconds: 2,
-  min_run_minutes: 0, quiet_minutes: 1, nvs_namespace: 'app', nvs_key: 'cyc', resume_after_reboot: 'false',
+  min_run_minutes: 0, quiet_minutes: 1, nvs_namespace: 'app', nvs_key: 'cyc', resume_after_reboot: 'false', stale_seconds: 0,
 }
 const fill = (f) => eng.__substituteForTest(readFileSync(join(SLOTS, f), 'utf8'), { prefix: 'CY', prefix_lc: 'cy', cfg })
 

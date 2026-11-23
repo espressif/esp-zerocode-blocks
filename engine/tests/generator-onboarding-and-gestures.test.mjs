@@ -224,6 +224,19 @@ test('board_led_strip renders HSV from the bus when hue is bound', async (t) => 
   assert.match(read('components/app_driver/include/app_driver_types.h'), /APP_DRIVER_PARAM_HUE,/)
 })
 
+test('board_led_strip in colour mode is dark until a colour, brightness or on/off write', async (t) => {
+  const { gen, catalog } = setup(t)
+  const read = await gen(await catalog('aws-iot-board-light'), { board: true })
+  const drv = read('components/app_driver/app_driver.cpp')
+  // an on/off param nobody wrote lights the LED only once a colour param was written
+  assert.ok(!/if \(!app_driver_param_seen\(APP_DRIVER_PARAM_POWER\)\) lit = true;/.test(drv), 'never lit on defaults alone')
+  for (const p of ['HUE', 'BRIGHTNESS']) {
+    assert.match(drv, new RegExp(`if \\(!app_driver_param_seen\\(APP_DRIVER_PARAM_POWER\\) && app_driver_param_seen\\(APP_DRIVER_PARAM_${p}\\)\\) lit = true;`))
+  }
+  // values restored before init are shown by init itself
+  assert.match(drv, /\(void\)led_v;\n\s+led_board_strip_render\(\);/)
+})
+
 test('board_led_strip without hue stays the on/off fixed-colour indicator', async (t) => {
   const { gen } = setup(t)
   const read = await gen(demo([

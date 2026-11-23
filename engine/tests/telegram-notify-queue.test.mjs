@@ -108,6 +108,24 @@ int main(void)
     CHECK(tg_idx_trim(&q, 2) == 2);
     CHECK(strcmp(order(&q), "-,-") == 0);
 
+    /* A key that fits is stored as given; a longer one is folded, the same
+       way every time, and two long keys with one beginning stay apart. */
+    char k1[TELEGRAM_NOTIFY_MAX_KEY + 1], k2[TELEGRAM_NOTIFY_MAX_KEY + 1], k3[TELEGRAM_NOTIFY_MAX_KEY + 1];
+    tg_key_fit("remind", k1);
+    CHECK(strcmp(k1, "remind") == 0);
+    tg_key_fit("exactly15bytes!", k1);
+    CHECK(strcmp(k1, "exactly15bytes!") == 0);
+    tg_key_fit("laundry-reminder", k1);
+    tg_key_fit("laundry-reminder", k2);
+    tg_key_fit("laundry-reminded", k3);
+    CHECK(strlen(k1) == TELEGRAM_NOTIFY_MAX_KEY && strncmp(k1, "laundr~", 7) == 0);
+    CHECK(strcmp(k1, k2) == 0 && strcmp(k1, k3) != 0);
+    memset(&q, 0, sizeof(q));
+    tg_idx_push(&q, 4, "");
+    tg_idx_push(&q, 4, k1);
+    tg_push_t lk = tg_idx_push(&q, 4, k2);
+    CHECK(lk.replaced && q.n == 2);
+
     /* An index read back from flash is checked. */
     memset(&q, 0, sizeof(q));
     q.n = TG_QCAP + 1;
@@ -156,6 +174,9 @@ test('the keyed queue replaces, drops keyed first and keeps the one-off; a refus
   const m = src.match(/\/\* tg-queue: begin \*\/\n([\s\S]*?)\/\* tg-queue: end \*\//)
   assert.ok(m, 'tg-queue markers in logic_statics.c')
   assert.doesNotMatch(m[1], /\{\{|nvs_|ESP_LOG/, 'the marked section is pure: no template variables, NVS or logging')
+  // Only an answered server error counts toward dropping a message: an outage must never use the count up.
+  assert.match(src, /if \(v == TG_RETRY && r\.status != 429\) \(\*server_fails\)\+\+;/)
+  assert.doesNotMatch(src, /head_fails\+\+/, 'a failed send that got no answer does not count')
   const dir = mkdtempSync(join(tmpdir(), 'zc-tgq-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   writeFileSync(join(dir, 'queue.inc'), m[1])
