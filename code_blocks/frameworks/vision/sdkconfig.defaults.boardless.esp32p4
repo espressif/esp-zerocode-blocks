@@ -1,0 +1,33 @@
+# The reference board for an ESP32-P4 vision product that names NO board: the
+# ESP32-P4 Function EV Board v1.6 (its BSP brings the camera up). Merged after
+# sdkconfig.defaults.esp32p4 only when the product has no board; a board
+# product's sensor, revision and console come from its board definition.
+#
+# Plain kconfig syntax: this file is copied verbatim, so bools are unquoted.
+
+# Flash mode/speed only. Flash SIZE belongs to the partition table
+# (partition-tables/8mb ships it). The EV Board v1.6 ships 8 MB.
+CONFIG_ESPTOOLPY_FLASHMODE_QIO=y
+CONFIG_ESPTOOLPY_FLASHFREQ_80M=y
+
+# The EV Board v1.6 ships P4 silicon v3.0 or later.
+CONFIG_ESP32P4_SELECTS_REV_LESS_V3=n
+
+# Camera: an SC2336 on the MIPI-CSI connector; esp_cam_sensor probes SCCB for it.
+CONFIG_CAMERA_SC2336=y
+CONFIG_CAMERA_SC2336_AUTO_DETECT_MIPI_INTERFACE_SENSOR=y
+CONFIG_CAMERA_SC2336_MIPI_RAW8_1920x1080_30FPS=y
+
+# The camera daughterboard's I2C at 100 kHz: v1.6 has weak pull-ups, and at the
+# 400 kHz default the bus wedges during the first sensor probe. SCCB needs only
+# about 100 kHz.
+# CONFIG_BSP_I2C_FAST_MODE is not set
+
+# Some EV-board SKUs ship the display without the GT911 touch controller, and
+# the BSP aborts on bsp_touch_new() failure; make BSP errors non-fatal.
+CONFIG_BSP_ERROR_CHECK=n
+
+# Console on the P4's native USB Serial/JTAG port.
+CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
+CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG_ENABLED=y
+CONFIG_ESP_CONSOLE_SECONDARY_NONE=y

@@ -17,7 +17,7 @@ keywords: [camera, motion, occupancy, vision, presence, detector]
 frameworks: [vision]
 # The chips vision claims. S3 first: the MR tier builds a product's first
 # ci_chip, so this is the S3 vision build every MR gets.
-ci_chips: [esp32s3]
+ci_chips: [esp32s3, esp32p4]
 
 # The detector is a frame sink: the camera's frames reach it by route (it asks
 # for its own size and rate — a hardware-converted raw sink off the camera).

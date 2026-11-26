@@ -1,0 +1,50 @@
+# ESP32-P4 chip profile for frameworks/vision — what every P4 camera product
+# needs whatever board it is on. Merged by the generator into the
+# sdkconfig.defaults of any esp32p4 product composing vision, below the
+# product's own keys, so a product can override any of it. Vision is local on
+# the P4: no radio, so the tree carries no hosted stack.
+#
+# WHICH camera, on which pins, with which console and silicon revision, is the
+# BOARD's: a board product gets it from its board definition
+# (board_device_sdkconfig in block.yml); a product with no board gets the
+# reference board in sdkconfig.defaults.boardless.esp32p4.
+#
+# Plain kconfig syntax: this file is copied verbatim, so bools are unquoted.
+
+# PSRAM at 200 MHz is an experimental option in this IDF.
+CONFIG_IDF_EXPERIMENTAL_FEATURES=y
+
+CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_360=y
+CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ=360
+
+# PSRAM — mandatory: the camera buffers (about 3 MiB each at 1080p), the ISP and
+# the converters do not fit in internal SRAM. MALLOC puts PSRAM in the default
+# heap, so ordinary malloc() lands there and internal SRAM is left for DMA and
+# ISR paths.
+CONFIG_SPIRAM=y
+CONFIG_SPIRAM_MODE_HEX=y
+CONFIG_SPIRAM_SPEED_200M=y
+CONFIG_SPIRAM_SPEED=200
+CONFIG_SPIRAM_BOOT_INIT=y
+CONFIG_SPIRAM_USE_MALLOC=y
+CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=0
+CONFIG_SPIRAM_MALLOC_RESERVE_INTERNAL=32768
+CONFIG_SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY=n
+
+CONFIG_CACHE_L2_CACHE_128KB=y
+CONFIG_CACHE_L2_CACHE_SIZE=0x20000
+CONFIG_CACHE_L2_CACHE_LINE_64B=y
+CONFIG_CACHE_L2_CACHE_LINE_SIZE=64
+CONFIG_CACHE_L1_CACHE_LINE_SIZE=64
+
+# Six capture buffers leave a loan budget of four: two for the encoder, one each
+# for two raw consumers (a detector and a preview, say).
+CONFIG_MEDIA_STREAM_CAM_BUFFER_COUNT=6
+
+# esp_video needs the current I2C driver.
+CONFIG_CODEC_I2C_BACKWARD_COMPATIBLE=n
+
+# The MIPI-CSI sensors deliver RAW Bayer: the ISP turns it into YUV/RGB.
+CONFIG_ESP_VIDEO_ENABLE_ISP_VIDEO_DEVICE=y
+CONFIG_ESP_VIDEO_ENABLE_ISP_PIPELINE_CONTROLLER=y
+CONFIG_ISP_PIPELINE_CONTROLLER_TASK_STACK_USE_PSRAM=y

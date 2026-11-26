@@ -4,9 +4,10 @@ description: "Vision framework — the camera. Owns the one camera (media_stream
 # registry must agree — see CLAUDE.md § Chips.
 #
 # The camera is media_stream's pump: esp32s3 (DVP, software H.264 and an
-# esp_imgfx converter). Each chip's profile is the sdkconfig.defaults.<chip>
-# beside this file.
-chips: [esp32s3]
+# esp_imgfx converter) and esp32p4 (MIPI-CSI through the ISP, hardware H.264).
+# Vision is local, so a P4 vision product needs no companion radio. Each chip's
+# profile is the sdkconfig.defaults.<chip> beside this file.
+chips: [esp32s3, esp32p4]
 # Needs a radio? false — the camera and every detector are entirely on-device.
 # A product that also STREAMS composes frameworks/webrtc, and that one declares
 # the radio.
@@ -69,6 +70,28 @@ board_device_sdkconfig:
       CONFIG_MEDIA_STREAM_DVP_D5_PIN: "{{config.dvp_config.data_io.data_io_5}}"
       CONFIG_MEDIA_STREAM_DVP_D6_PIN: "{{config.dvp_config.data_io.data_io_6}}"
       CONFIG_MEDIA_STREAM_DVP_D7_PIN: "{{config.dvp_config.data_io.data_io_7}}"
+    # MIPI-CSI (the P4 cameras). The MIPI PHY's LDO is whoever the board says:
+    # a board that powers it from its own ldo peripheral (dont_init_ldo: true,
+    # the P4 Function EV, where the DSI panel shares it) keeps it, and
+    # media_stream powers it otherwise.
+    csi:
+      CONFIG_BSP_SELECT_ESP_BSP_DEVKIT: "y"
+      CONFIG_BSP_SELECT_GLIB: "n"
+      CONFIG_BSP_ERROR_CHECK: "n"
+      CONFIG_ESP_VIDEO_ENABLE_MIPI_CSI_VIDEO_DEVICE: "y"
+      CONFIG_MEDIA_STREAM_ENABLE_MIPI_CSI_CAM_SENSOR: "y"
+      CONFIG_MEDIA_STREAM_MIPI_CSI_SCCB_I2C_FREQ: "{{peripheral.i2c.frequency ?? 100000}}"
+      CONFIG_MEDIA_STREAM_SCCB_I2C_INIT_BY_APP: "y"
+      CONFIG_MEDIA_STREAM_SCCB_I2C_PORT_INIT_BY_APP: "{{peripheral.i2c.config.port ?? 0}}"
+      CONFIG_MEDIA_STREAM_SCCB_I2C_SCL_PIN_INIT_BY_APP: "{{peripheral.i2c.config.pins.scl}}"
+      CONFIG_MEDIA_STREAM_SCCB_I2C_SDA_PIN_INIT_BY_APP: "{{peripheral.i2c.config.pins.sda}}"
+      CONFIG_APP_VISION_CAMERA_BUS_FROM_BOARD: "y"
+      CONFIG_APP_VISION_CAMERA_BOARD_BUS: '"{{peripheral.i2c.name}}"'
+      CONFIG_MEDIA_STREAM_MIPI_CSI_CAM_SENSOR_RESET_PIN: "{{config.csi_config.reset_io ?? -1}}"
+      CONFIG_MEDIA_STREAM_MIPI_CSI_CAM_SENSOR_PWDN_PIN: "{{config.csi_config.pwdn_io ?? -1}}"
+      CONFIG_MEDIA_STREAM_MIPI_CSI_XCLK_PIN: "{{config.csi_config.xclk_config.xclk_pin ?? -1}}"
+      CONFIG_MEDIA_STREAM_MIPI_CSI_XCLK_FREQ: "{{config.csi_config.xclk_config.xclk_freq_hz ?? 24000000}}"
+      CONFIG_MEDIA_STREAM_MIPI_CSI_VIDEO_DEVICE_DONT_INIT_LDO: "{{config.csi_config.dont_init_ldo ?? false}}"
 early_build:
   partition_table: 8mb
   min_flash_mb: 8

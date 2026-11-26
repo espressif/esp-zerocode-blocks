@@ -549,7 +549,9 @@ declaration — no engine change.
 **Nothing in the camera stack is target-specific, and it must stay that way.**
 The camera is whatever media_stream's pump runs on, and vision claims those
 chips in `chips:`: esp32s3 (DVP, software H.264 at about 10 fps QVGA, esp_imgfx
-converter). What differs per chip is what every camera on that chip needs, in
+converter) and esp32p4 (MIPI-CSI through the ISP, hardware H.264). Vision is
+local: a P4 vision product carries no hosted radio, so webrtc (which needs one
+there) stays `[esp32s3]`. What differs per chip is what every camera on that chip needs, in
 each framework's `sdkconfig.defaults.<chip>`; a new chip is a sidecar, a
 `chips:` / `ci_chips` edit and a real build, no code. Do not add
 `CONFIG_IDF_TARGET_*` branches or per-target clamps to vision. Every
@@ -562,7 +564,8 @@ never in a chip file:
   that the board manager's (2.x) cannot sit beside: a BSP plus a microphone the
   board manager keeps fails dependency solving;
 - so the camera settings are DERIVED from the definition by the framework's
-  `board_device_sdkconfig` (vision: the camera's pins and I2C bus, no BSP —
+  `board_device_sdkconfig` (vision: the camera's pins and I2C bus for a DVP or
+  a MIPI-CSI camera, and on CSI who powers the MIPI LDO; no BSP —
   `esp_bsp_devkit` selected so media_stream's no-BSP path runs, the bus
   shared with the board manager);
 - a product with no board gets the reference board in

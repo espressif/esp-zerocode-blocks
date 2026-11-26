@@ -313,8 +313,8 @@ the param bus. Privacy by construction: frames are diffed in DRAM and
 discarded — no storage, no transmission, no network stack in the product.
 Detectors are frame-sink BEHAVIOR blocks reporting on the param bus
 (`motion_param`), so esp-who person/face detection later = a sibling detector
-block on its own route, zero generator change. Chip:
-esp32s3.
+block on its own route, zero generator change. Chips:
+esp32s3 and esp32p4.
 
 ## Model catalogue (`models/`)
 
