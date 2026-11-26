@@ -690,11 +690,12 @@ export function validateProduct(
   // extra_sdkconfig is a MAP of Kconfig symbol to value. Checked on the product
   // as written, before framework rules merge into it: a YAML list would be
   // spread into numbered keys and rendered as `0=CONFIG_X=…`, a line Kconfig
-  // silently ignores.
+  // silently ignores. A warning for now: template.yaml files already written
+  // with such keys must still re-apply.
   const extra = (given as { extra_sdkconfig?: unknown }).extra_sdkconfig
   if (extra !== undefined && (extra === null || typeof extra !== 'object' || Array.isArray(extra))) {
-    errors.push({
-      level: 'error',
+    warnings.push({
+      level: 'warning',
       ...ctx,
       message: 'extra_sdkconfig must be a map of Kconfig symbol to value, e.g.\n' +
         '  extra_sdkconfig:\n    CONFIG_ESP_MAIN_TASK_STACK_SIZE: 12288\n' +
@@ -703,8 +704,8 @@ export function validateProduct(
   } else if (extra) {
     for (const key of Object.keys(extra as Record<string, unknown>)) {
       if (!/^CONFIG_[A-Za-z0-9_]+$/.test(key)) {
-        errors.push({
-          level: 'error',
+        warnings.push({
+          level: 'warning',
           ...ctx,
           message: `extra_sdkconfig key '${key}' is not a Kconfig symbol — keys are CONFIG_… names, values go after the colon`,
         })

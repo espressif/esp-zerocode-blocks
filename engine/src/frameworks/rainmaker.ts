@@ -160,10 +160,13 @@ esp_err_t app_rainmaker_init(void)
     app_network_init();
 
     /* After app_network_init, which creates the default event loop: a handler
-     * registered before it is refused (ESP_ERR_INVALID_STATE). */
-    ESP_ERROR_CHECK(esp_event_handler_register(APP_NETWORK_EVENT, APP_NETWORK_EVENT_QR_DISPLAY, rainmaker_prov_event_cb, NULL));
-    ESP_ERROR_CHECK(esp_event_handler_register(NETWORK_PROV_EVENT, NETWORK_PROV_END, rainmaker_prov_event_cb, NULL));
-    ESP_ERROR_CHECK(esp_event_handler_register(RMAKER_EVENT, RMAKER_EVENT_CLAIM_SUCCESSFUL, rainmaker_prov_event_cb, NULL));
+     * registered before it is refused (ESP_ERR_INVALID_STATE). A refused one
+     * only costs the provisioning payload, so it is logged, never fatal. */
+    if (esp_event_handler_register(APP_NETWORK_EVENT, APP_NETWORK_EVENT_QR_DISPLAY, rainmaker_prov_event_cb, NULL) != ESP_OK ||
+        esp_event_handler_register(NETWORK_PROV_EVENT, NETWORK_PROV_END, rainmaker_prov_event_cb, NULL) != ESP_OK ||
+        esp_event_handler_register(RMAKER_EVENT, RMAKER_EVENT_CLAIM_SUCCESSFUL, rainmaker_prov_event_cb, NULL) != ESP_OK) {
+        ESP_LOGE(TAG, "provisioning payload handler not registered: app_rainmaker_prov_payload() stays NULL");
+    }
 
     /* RainMaker's own SNTP client: wall-clock time for anything the product
      * keys on it (schedules, daily budgets, night windows, timestamps).

@@ -105,16 +105,19 @@ const bare = (extra) => ({
   extra_sdkconfig: extra,
 })
 const blocks = new Map([['drivers/x', { id: 'drivers/x', kind: 'driver', description: 'x' }]])
-const messages = (r) => r.errors.map(e => e.message).join('\n')
+const messages = (r) => r.warnings.map(e => e.message).join('\n')
+const errorsOf = (r) => r.errors.map(e => e.message).join('\n')
 
-test('extra_sdkconfig as a YAML list is refused, naming the map form', () => {
+test('extra_sdkconfig as a YAML list is warned about, naming the map form', () => {
   const r = validateProduct(bare(['CONFIG_ESP_MAIN_TASK_STACK_SIZE=12288']), blocks)
   assert.match(messages(r), /extra_sdkconfig must be a map[\s\S]*CONFIG_ESP_MAIN_TASK_STACK_SIZE: 12288[\s\S]*got a list/)
+  assert.doesNotMatch(errorsOf(r), /extra_sdkconfig/)
 })
 
-test('an extra_sdkconfig key that is not a CONFIG_ symbol is refused', () => {
+test('an extra_sdkconfig key that is not a CONFIG_ symbol is warned about', () => {
   const r = validateProduct(bare({ 'CONFIG_ESP_MAIN_TASK_STACK_SIZE=12288': 'y' }), blocks)
   assert.match(messages(r), /not a Kconfig symbol/)
+  assert.doesNotMatch(errorsOf(r), /Kconfig symbol/)
 })
 
 test('a well-formed extra_sdkconfig map passes', () => {
