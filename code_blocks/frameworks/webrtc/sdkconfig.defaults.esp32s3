@@ -15,3 +15,8 @@ CONFIG_ESP_HOSTED=n
 # own S3 examples).
 CONFIG_BT_NIMBLE_50_FEATURE_SUPPORT=n
 
+# No compiled-in Wi-Fi network: app_common's defaults ("myssid") would otherwise
+# be stored by the driver on first boot and shown back as if the user had set it.
+# Wi-Fi is onboarded over the console (webrtc-wifi / webrtc-setup).
+CONFIG_ESP_WIFI_SSID=""
+CONFIG_ESP_WIFI_PASSWORD=""
