@@ -927,7 +927,7 @@ export function validateProduct(
         level: 'error',
         ...ctx,
         message: `instance references unknown block '${inst.block}'` +
-          (successor ? ` — it was replaced by ${successor.id}: ${String(successor.description ?? '').trim()}` : ''),
+          (successor ? ` — it was replaced by ${successor.id}: ${String(successor.replaces_note ?? successor.description ?? '').trim()}` : ''),
       })
       continue
     }

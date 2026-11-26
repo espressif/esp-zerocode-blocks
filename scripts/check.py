@@ -726,6 +726,9 @@ for by in sorted(ROOT.glob('code_blocks/*/*/block.yml')):
     for r in rep:
         if (ROOT / 'code_blocks' / r / 'block.yml').is_file():
             err(bid, f'replaces: "{r}" is still a block — only a removed block can be replaced')
+    note = (yaml.safe_load(by.read_text()) or {}).get('replaces_note')
+    if note is not None and not (isinstance(note, str) and note.strip()):
+        err(bid, '`replaces_note` must be a sentence')
 
 # INCOMPATIBLE_FRAMEWORKS: a framework block may name frameworks that cannot
 # share a product with it. A name that is not a framework never matches, and

@@ -101,3 +101,11 @@ test('a removed block is answered with the block that replaced it', () => {
   const m = validateProduct(p, blocks).errors.map((e) => e.message)
   assert.ok(m.some((x) => /unknown block 'drivers\/old_motion' — it was replaced by drivers\/new_motion: Motion on a frame route\./.test(x)), m.join('\n'))
 })
+
+test('a removed block is answered with the replacing block\'s migration note when it has one', () => {
+  const blocks = new Map([['drivers/new_motion', { id: 'drivers/new_motion', kind: 'driver', description: 'Motion on a frame route.',
+    replaces: ['drivers/old_motion'], replaces_note: 'route the camera to it instead.' }]])
+  const p = { id: 'p', name: 'p', description: 'p', frameworks: [], instances: [{ block: 'drivers/old_motion', prefix: 'M', cfg: {} }] }
+  const m = validateProduct(p, blocks).errors.map((e) => e.message)
+  assert.ok(m.some((x) => /replaced by drivers\/new_motion: route the camera to it instead\.$/.test(x)), m.join('\n'))
+})

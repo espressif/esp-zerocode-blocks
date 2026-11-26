@@ -325,6 +325,9 @@ export interface Block {
   /** Block ids this block took over when they were removed: the validator
    *  names this block when a product still lists one of them. */
   replaces?: string[]
+  /** What a product still listing a `replaces` id is told to do instead —
+   *  a migration note, said in place of this block's description. */
+  replaces_note?: string
   /** Frameworks this block cannot work without — every one listed. A block
    *  whose code is all in one framework's slots (behaviors/mqtt_republish:
    *  [mqtt]) would otherwise generate nothing. Checked by unmetFrameworks().

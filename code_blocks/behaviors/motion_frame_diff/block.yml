@@ -8,6 +8,11 @@ description: >-
 # The camera-owning motion detectors it took over. A product still naming one
 # is told to compose this block, device_types/camera and a frame route instead.
 replaces: [drivers/camera_motion_dvp, drivers/camera_motion_v4l2]
+replaces_note: >-
+  vision is ESP32-S3 only now and runs the one camera itself. On an S3 camera
+  board, drop the old driver and route the camera to this block
+  (frame_routes: [{from: CAMERA, to: MOTION}]); an ESP32-CAM (esp32) product
+  has to be re-created on an S3 camera board.
 
 # THE DETECTOR THE ONE-CAMERA DESIGN EXISTS TO MAKE POSSIBLE.
 #
