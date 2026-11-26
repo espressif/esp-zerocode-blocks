@@ -76,6 +76,15 @@ test('a framework sharing the board bus leaves the board everything but the devi
   assert.deepEqual(skips.peripherals, [])
 })
 
+test('a framework sharing the board bus keeps it up even when the device is its only user', () => {
+  const alone = { ...board, devices: [{ name: 'camera', type: 'camera', peripherals: ['i2c_master', 'ldo_cam'] }] }
+  const skips = eng.boardDeviceSkips([rendered(VISION)], [], alone, new Set(['frameworks/vision']))
+  assert.deepEqual(skips.devices, ['camera'])
+  assert.deepEqual(skips.peripherals, [], 'the shared bus and rail stay the board manager\'s')
+  // Through a BSP the same lone bus is freed: the BSP brings it up itself.
+  assert.deepEqual(eng.boardDeviceSkips([rendered(VISION)], [], alone).peripherals.sort(), ['i2c_master', 'ldo_cam'])
+})
+
 test('a framework owning the device through its BSP takes what shares any of its peripherals, and their dependants', () => {
   const skips = eng.boardDeviceSkips([rendered(VISION)], [], board)
   // display_lcd shares the camera's LDO, which the BSP powers itself; the

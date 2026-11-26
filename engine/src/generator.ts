@@ -2419,7 +2419,10 @@ export function boardDeviceSkips(
     }
   }
   const stillUsed = new Set(facts.devices.filter(d => !skip.has(d.name)).flatMap(d => d.peripherals ?? []))
-  const freed = new Set(facts.devices.filter(d => skip.has(d.name)).flatMap(d => d.peripherals ?? []))
+  // A device a framework shares the board manager's buses for keeps them up
+  // even when nothing else uses them: the framework is handed that bus (or
+  // relies on that power rail) at run time.
+  const freed = new Set(facts.devices.filter(d => skip.has(d.name) && !shared.has(d.type)).flatMap(d => d.peripherals ?? []))
   const peripherals = [...freed].filter(p => !stillUsed.has(p))
   return { devices: [...skip], peripherals }
 }
