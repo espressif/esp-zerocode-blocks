@@ -491,7 +491,16 @@ every pull: while it answers false the pump pulls nothing and calls the source's
 `checkFrameRoutes` (engine/src/frame-routes.ts) is the one resolver for the
 validator and the generator: an unknown prefix, the wrong side, a malformed
 route, a sink fed twice, no format in common, or a `needs_route` sink left
-unrouted is an error naming the product's sources and sinks.
+unrouted is an error naming the product's sources and sinks. So is more raw
+routes than a source has room for: `frame_source.max_raw: { sdkconfig, default,
+minus }` is the product's value of `sdkconfig` (else `default`) minus `minus`,
+and `minus` may itself be a Kconfig value plus a constant
+(`{ sdkconfig, default, plus }`), so a reserve the firmware reads from Kconfig
+is counted the same way here (encoded routes do not count). `check.py` checks
+every declared `frame_source:` / `frame_sink:` (keys, formats, `max_raw`), and
+fails a block or framework sidecar that sets a `max_raw` key to anything but
+its `default`, since the validator cannot see a framework's sidecar values.
+A sink's `show` and `active` run on the route's pump task.
 
 ## Boards (`board.yaml` + `bmgr:`)
 

@@ -43,7 +43,7 @@
  *       show: "{{prefix_lc}}_show"
  *       header: app_config.h
  *       component: app_display
- *       format: rgb565              # what it prefers
+ *       formats: [rgb565]           # what it takes, preferred first
  *       width: "{{cfg.width}}"
  *       height: "{{cfg.height}}"
  *
@@ -140,10 +140,13 @@ typedef struct {
     esp_err_t (*close)(void *handle);
 } app_frame_source_t;
 
-/** A frame sink: take one frame. Copies what it needs before returning. */
+/** A frame sink: take one frame. Copies what it needs before returning.
+ *  Called on the route's own pump task (priority 4, 8 KB stack), so possibly
+ *  at the same time as the sink block's own task: guard what the two share. */
 typedef esp_err_t (*app_frame_show_fn)(const app_frame_t *frame);
 
-/** A sink that wants frames only some of the time says so here. */
+/** A sink that wants frames only some of the time says so here. Called on the
+ *  route's pump task before every pull, like show. */
 typedef bool (*app_frame_active_fn)(void);
 
 #ifdef __cplusplus

@@ -161,7 +161,9 @@ export function checkFrameRoutes(
       ? num(max.minus.sdkconfig, max.minus.default) + (max.minus.plus ?? 0)
       : (max.minus ?? 0)
     const room = base - minus
-    if (raw.length > room) {
+    // A source no raw route uses has nothing to fit, whatever its room (a
+    // camera that only streams may lower its buffer count below the raw share).
+    if (raw.length > 0 && raw.length > room) {
       const fix = max.sdkconfig
         ? ` — set extra_sdkconfig ${max.sdkconfig}: ${raw.length + minus} to fit them`
         : ''

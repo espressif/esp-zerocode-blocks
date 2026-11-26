@@ -60,7 +60,7 @@ const product = (instances, frame_routes) => ({
 const inst = (block, prefix, cfg = {}) => ({ block, prefix, cfg })
 const both = [inst('drivers/fx_source', 'CAM'), inst('drivers/fx_sink', 'VIEW')]
 
-const errs = (p) => validateProduct(p, BLOCKS).errors.map((e) => e.message).filter((m) => /frame_routes/.test(m))
+const errs = (p, blocks = BLOCKS) => validateProduct(p, blocks).errors.map((e) => e.message).filter((m) => /frame_routes|frame_source|frame_sink/.test(m))
 const warns = (p) => validateProduct(p, BLOCKS).warnings.map((e) => e.message).filter((m) => /frame_routes/.test(m))
 
 /* ── validation ──────────────────────────────────────────────────────── */
@@ -216,4 +216,41 @@ test('a reserve read from Kconfig is subtracted the way the firmware reads it', 
   const m = routeErrs(p({ CONFIG_FX_RESERVE: 3 }))
   assert.equal(m.length, 1)
   assert.match(m[0], /has room for 1 \(CONFIG_FX_BUFFERS=6 − 5\) — set extra_sdkconfig CONFIG_FX_BUFFERS: 7/)
+})
+
+/* ── declarations, prefixes and the raw-route room's edges ──────────── */
+
+test('a malformed declaration on a routed end is refused, naming the block', () => {
+  const BAD = { ...SINK, id: 'drivers/fx_bad_sink', frame_sink: { header: 'app_config.h', component: 'app_display', formats: ['bgr'] } }
+  const blocks = new Map([...BLOCKS, [BAD.id, BAD]])
+  const m = errs(product([inst('drivers/fx_source', 'CAM'), inst('drivers/fx_bad_sink', 'VIEW')], [{ from: 'CAM', to: 'VIEW' }]), blocks)
+  assert.ok(m.some((x) => /drivers\/fx_bad_sink: frame_sink is missing show/.test(x)), m.join('\n'))
+  assert.ok(m.some((x) => /drivers\/fx_bad_sink: frame_sink names unknown frame format\(s\) bgr/.test(x)), m.join('\n'))
+})
+
+test('two sources sharing one prefix are refused as ambiguous', () => {
+  const m = errs(product([inst('drivers/fx_source', 'CAM'), inst('drivers/fx_source', 'CAM'), inst('drivers/fx_sink', 'VIEW')],
+    [{ from: 'CAM', to: 'VIEW' }]))
+  assert.ok(m.some((x) => /'CAM' names 2 frame sources/.test(x)), m.join('\n'))
+})
+
+test('a source no raw route uses is not refused for a negative room', () => {
+  const CAM = { ...SOURCE, id: 'drivers/fx_cam', frame_source: { ...SOURCE.frame_source, max_raw: { sdkconfig: 'CONFIG_FX_BUFFERS', default: 6, minus: 4 } } }
+  const blocks = new Map([...BLOCKS, [CAM.id, CAM]])
+  const p = { ...product([inst('drivers/fx_cam', 'CAM'), inst('drivers/fx_writer', 'REC')], [{ from: 'CAM', to: 'REC', format: 'h264' }]),
+    extra_sdkconfig: { CONFIG_FX_BUFFERS: 3 } }
+  assert.deepEqual(errs(p, blocks).filter((m) => /raw routes/.test(m)), [])
+})
+
+test('generation reads a max_raw key a sdkconfig fragment sets', async (t) => {
+  const CAM = { ...SOURCE, id: 'drivers/fx_cam', frame_source: { ...SOURCE.frame_source, max_raw: { sdkconfig: 'CONFIG_FX_BUFFERS', default: 1 } } }
+  const MORE = { id: 'sdkconfig-fragments/fx_more', kind: 'sdkconfig-fragment', description: 'more buffers', sdkconfig: { CONFIG_FX_BUFFERS: 3 } }
+  BLOCKS.set(CAM.id, CAM); BLOCKS.set(MORE.id, MORE)
+  t.after(() => { BLOCKS.delete(CAM.id); BLOCKS.delete(MORE.id) })
+  const two = product([inst('drivers/fx_cam', 'CAM'), inst('drivers/fx_sink', 'A'), inst('drivers/fx_sink', 'B')],
+    [{ from: 'CAM', to: 'A' }, { from: 'CAM', to: 'B' }])
+  const { paths, outDir } = scaffold(t)
+  await assert.rejects(generate(paths, { product: two, board: null, chip: 'esp32s3', outDir }), /CAM feeds 2 raw routes/)
+  await generate(paths, { product: { ...two, sdkconfig_fragments: ['fx_more'] }, board: null, chip: 'esp32s3', outDir })
+  assert.ok(existsSync(join(outDir, 'components/app_frames/app_frames.cpp')))
 })
