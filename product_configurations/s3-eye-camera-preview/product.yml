@@ -1,0 +1,24 @@
+id: s3-eye-camera-preview
+name: S3-EYE Camera Preview
+description: >-
+  Bench fixture: the ESP32-S3-EYE's camera shown full screen on its own LCD.
+  The camera is a frame source and behaviors/display_frame a frame sink, joined by
+  one frame route, so the display card is built and run with no product code.
+keywords: [camera, display, preview, fixture]
+internal: true
+
+frameworks: [vision, display]
+ci_chips: [esp32s3]
+
+frame_routes:
+  - { from: CAMERA, to: VIEW }
+
+instances:
+  - block: behaviors/display_frame
+    prefix: VIEW
+    cfg:
+      width: 240
+      height: 180
+      full_screen: true
+
+  - include: console-diagnostics
