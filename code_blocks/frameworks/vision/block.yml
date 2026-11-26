@@ -26,21 +26,19 @@ defaults: [device_types/camera]
 # 2 x 3 MB OTA slots (a motion product on the S3 measures about 1.2 MB). Every
 # board vision claims has 8 MB of flash or more.
 partition_table: 8mb
-# The board's camera is brought up by media_stream through the board's BSP, not
-# by esp-board-manager — so on a board product the board manager leaves the
-# camera device alone, and with it every device and bus that shares the
-# camera's I2C (two masters on one bus is a camera that never starts).
-# Per-board profiles: sdkconfig.defaults.board.<bmgr board> beside this file.
+# On a board product the camera is brought up from what the board's definition
+# states: the camera device's pins (board_devices.yaml), the I2C bus it
+# references (board_peripherals.yaml) and the sensor the board selects in its
+# own sdkconfig.defaults.board (board_device_sdkconfig below). No esp-bsp board
+# is used: esp_bsp_devkit is selected (bsp_selector refuses none), which sets
+# MEDIA_STREAM_NO_BSP, so media_stream brings the sensor up from these pins
+# itself (esp_video_init), on the board manager's own I2C bus
+# (APP_VISION_CAMERA_BOARD_BUS, handed over by zc_camera). So the board manager
+# leaves only the camera device to vision, and whatever else shares the bus (a
+# codec, a touch panel, an IO expander) stays the board's. There are no
+# per-board profiles: a board BSP would bring its own codec stack, which the
+# board manager's (esp_codec_dev 2.x) cannot sit beside.
 drives_board_devices: [camera]
-# A board with no profile here still builds, from what its definition states:
-# the camera device's pins (board_devices.yaml), the I2C bus it references
-# (board_peripherals.yaml) and the sensor the board selects in its own
-# sdkconfig.defaults.board. No esp-bsp board describes it: esp_bsp_devkit is
-# selected (bsp_selector refuses none), which sets MEDIA_STREAM_NO_BSP, so
-# media_stream brings the sensor up from these pins itself (esp_video_init), on
-# the board manager's own I2C bus (APP_VISION_CAMERA_BOARD_BUS, handed over by
-# zc_camera) — so only the camera device is left to vision, and whatever else
-# shares the bus (a codec, a touch panel, an IO expander) stays the board's.
 board_device_sdkconfig:
   camera:
     dvp:

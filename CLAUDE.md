@@ -557,10 +557,11 @@ vision product needs `KVS_SDK_PATH`.
 
 What differs per BOARD — which sensor, which BSP, which pins, the console — is
 never in a chip file:
-- a board product gets it from its board definition, plus
-  `sdkconfig.defaults.board.<bmgr board>` where a framework has a profile for
-  the board (a BSP select and its quirks);
-- a board with no profile is DERIVED from its definition by the framework's
+- a board product gets it from its board definition: vision has no per-board
+  profiles, because a board BSP brings its own codec stack (esp_codec_dev 1.5)
+  that the board manager's (2.x) cannot sit beside: a BSP plus a microphone the
+  board manager keeps fails dependency solving;
+- so the camera settings are DERIVED from the definition by the framework's
   `board_device_sdkconfig` (vision: the camera's pins and I2C bus, no BSP —
   `esp_bsp_devkit` selected so media_stream's no-BSP path runs, the bus
   shared with the board manager);
