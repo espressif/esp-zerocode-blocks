@@ -249,6 +249,15 @@ for bj in sorted(ROOT.glob('code_blocks/*/*/block.yml')):
                      f'registers it, and a second registration replaces the first. A product '
                      f'that clears more defines app_factory_reset_hook() instead.')
 
+    # ── A BLOCK THAT OPENS A CAMERA MUST SAY SO. ───────────────────────────
+    # A second esp_camera_init() in one image is a use-after-free in an ISR that
+    # builds, links and boots. The validator refuses two `owns_camera` blocks in
+    # a product, and this keeps the declaration from being on the honour system.
+    if re.search(r'\b(?:esp_camera_init|esp_video_init)\s*\(', ''.join(slot_text.values())) and not d.get('owns_camera'):
+        err(bid, 'slots call esp_camera_init() or esp_video_init() but the block does not declare '
+                 '`owns_camera: true` — the validator cannot refuse a second camera '
+                 'it cannot see (owns_camera).')
+
     # ── A MATTER ENDPOINT WITH NO WIRING MUST SAY SO. ──────────────────────
     # 24 of the 53 device_types create a Matter endpoint and wire no
     # attributes: the device appears on the fabric but reflects and accepts
@@ -692,8 +701,8 @@ for by in sorted((ROOT / 'code_blocks' / 'frameworks').glob('*/block.yml')):
         err(f'frameworks/{by.parent.name}', 'partitions: must be a list of partition names')
 
 # DEFAULTS: base_firmware/defaults.yml and a framework's `defaults:` name
-# behaviors every product gets, so each must be a chip-agnostic behavior that
-# needs no cfg.
+# blocks every product gets, so each must be a chip-agnostic behavior (or, for a
+# framework, a device type) that needs no cfg.
 def check_defaults(owner: str, ids) -> None:
     if not isinstance(ids, list) or not all(isinstance(i, str) for i in ids):
         err(owner, 'defaults: must be a list of block ids')
@@ -701,8 +710,8 @@ def check_defaults(owner: str, ids) -> None:
     for bid in ids:
         if bid not in block_ids:
             err(owner, f'default "{bid}" is not a block')
-        elif not bid.startswith('behaviors/'):
-            err(owner, f'default "{bid}" is not a behavior')
+        elif not (bid.startswith('behaviors/') or (owner.startswith('frameworks/') and bid.startswith('device_types/'))):
+            err(owner, f'default "{bid}" is not a behavior' + (' or device type' if owner.startswith('frameworks/') else ''))
         elif bid in block_targets:
             err(owner, f'default "{bid}" is for {block_targets[bid]} only')
         else:

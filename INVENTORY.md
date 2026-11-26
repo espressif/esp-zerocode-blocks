@@ -362,8 +362,8 @@ NOT vendored: it is 1.85 MB of hex, seven times the catalog tarball, and
 esp-tflite-micro (which every `ml` product already depends on) ships it at
 examples/person_detection — so frameworks/ml's component CMakeLists compiles
 it from there and the catalog carries a reference. Apache-2.0, © The
-TensorFlow Authors. Chips: esp32 + esp32s3 (DVP camera), same constraint as
-camera-motion-sensor. Verified: esp32 build 267s, 1689 KB image with the
+TensorFlow Authors. Chips: esp32 + esp32s3 (DVP camera, owned by the block
+itself — not yet on the vision camera). Verified: esp32 build 267s, 1689 KB image with the
 293 KB model linked in.
 
 Deliberately carries NO connectivity framework — `ci-affected.sh` picks this

@@ -1,4 +1,6 @@
 description: "Person detection from a DVP camera — runs the upstream TensorFlow person-detect CNN on 96x96 grayscale frames and publishes presence + confidence to the param bus. Needs frameworks: [ml]. Unlike drivers/ml_classifier this needs no fill-input hook: it owns its camera and feeds the model itself, so it is the block to reach for when the answer wanted is 'is somebody there'."
+# Runs esp_camera_init() itself — a second camera owner, never composed with vision.
+owns_camera: true
 
 # THE FIRST BLOCK WITH A REAL MODEL. ml_classifier ships the framework's 2.5 KB
 # reference graph on zeroed input — a working smoke test and nothing more. This
@@ -12,7 +14,7 @@ description: "Person detection from a DVP camera — runs the upstream TensorFlo
 # that component, so the catalog carries a reference and not a copy. Apache-2.0,
 # © The TensorFlow Authors; the licence travels with the component.
 #
-# SELF-CONTAINED, like drivers/camera_motion_dvp and unlike a fill_input
+# SELF-CONTAINED — it owns its camera, unlike a fill_input
 # companion: ml_classifier's input hook is named for ITS instance prefix, so a
 # second block cannot target it without being told that prefix. Owning the
 # camera and the session is fewer moving parts than wiring two instances
@@ -31,7 +33,7 @@ cmake_priv_requires:
   app_logic: [espressif__esp32-camera, esp_timer, esp_driver_ledc]
 
 params:
-  # AI-Thinker ESP32-CAM pin map, matching drivers/camera_motion_dvp so a
+  # AI-Thinker ESP32-CAM pin map, the board's standard wiring, so a
   # product can swap detectors without rewiring.
   pin_pwdn:  { type: int, default: 32 }
   pin_reset: { type: int, default: -1 }

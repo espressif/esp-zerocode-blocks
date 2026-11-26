@@ -840,6 +840,37 @@ export function validateProduct(
     }
   }
 
+  // ── ONE CAMERA OWNER PER IMAGE ──────────────────────────────────────────
+  // This is not style. Two camera owners in one image is a CRASH, not a
+  // misconfiguration: esp_camera_init() called twice reassigns the global
+  // cam_obj, orphans the first instance's live ISR handle, then fails into
+  // esp_camera_deinit() and frees the FIRST camera's sensor state — a
+  // use-after-free in an ISR, and the vision blocks' deliberate
+  // ESP_LOGE-and-continue swallows the only clue. It builds, links and boots.
+  //
+  // Read from the blocks (`owns_camera: true`), not from a list here: vision's
+  // camera device types and a block that runs esp_camera_init() itself are the
+  // same hazard, and check.py makes the second kind declare it.
+  const cameraOwners = (product.instances ?? []).filter(
+    (i) => i.block && blocks.get(i.block)?.owns_camera,
+  )
+  if (cameraOwners.length > 1) {
+    // A framework's default (vision's camera) is an owner the product never
+    // listed: name it, and the way out, which is `exclude:`.
+    const listed = new Set((given.instances ?? []).map((i) => i.block))
+    const fromDefaults = [...new Set(cameraOwners.map((i) => i.block).filter((b): b is string => !!b && !listed.has(b)))]
+    errors.push({
+      level: 'error',
+      ...ctx,
+      message:
+        `${cameraOwners.length} camera owners composed (` +
+        `${cameraOwners.map((i) => i.block).join(', ')}) — an image has exactly ONE camera. ` +
+        (fromDefaults.length
+          ? `${fromDefaults.join(', ')} ${fromDefaults.length > 1 ? 'are defaults' : 'is a default'} of the product's frameworks; ` +
+            `add exclude: [${fromDefaults.join(', ')}] to keep the camera the product composes, or drop that one.`
+          : `Compose one of them; a detector belongs on the vision camera as a raw sink.`),
+    })
+  }
   // ── ONE NETWORK OWNER ───────────────────────────────────────────────────
   // A framework riding another's network (Block.network) is given what it needs
   // to borrow it by the framework rules — webrtc's NETWORK_EXTERNAL. A product

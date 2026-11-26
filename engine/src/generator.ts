@@ -25,6 +25,8 @@ import {
   boardTakesOver,
   incompatibleFrameworkPairs,
   incompatibleFrameworksMessage,
+  missingFrameworksMessage,
+  unmetFrameworks,
 } from './types.js'
 import { loadBlock, loadBoardFile, type CatalogPaths } from './loader.js'
 import { boardProvidesBus, boardsRoot, deviceRequirementMisses, findBoardDir } from './validator.js'
@@ -260,6 +262,17 @@ export async function generate(paths: GeneratorPaths, input: GenerateInput): Pro
     const needers = [...new Set(rendered.filter(r => r.block.needs_internet).map(r => r.block.id))]
     if (needers.length > 0) {
       throw new Error(`product '${product.id}': ${needers.join(', ')} needs internet over Wi-Fi, and ${chip} has no Wi-Fi (Matter on it runs over Thread) — pick a chip with Wi-Fi`)
+    }
+  }
+  // A block's declared framework requirements, checked here as well as in the
+  // validator because a host may generate without validating — and unchecked,
+  // the first sign is CMake's "Failed to resolve component", or a camera
+  // product with no camera. Over `rendered`, so a block skipped by `target:`
+  // for this chip is not held to requirements it cannot act on.
+  for (const r of rendered) {
+    const missing = unmetFrameworks(r.block, product.frameworks)
+    if (missing.length > 0) {
+      throw new Error(`product '${product.id}': ${missingFrameworksMessage(r.block.id, missing)}`)
     }
   }
   // A board product carries one extra, synthetic contributor — see
