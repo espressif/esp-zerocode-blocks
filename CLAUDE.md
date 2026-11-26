@@ -286,7 +286,7 @@ Beyond slots, a block can also contribute:
 | `cmake_priv_requires` | Per-component PRIV_REQUIRES additions, e.g. `app_logic: [console]` or `main: [app_matter]` |
 | `sdkconfig` | Adds key/value pairs to the product's `sdkconfig.defaults` |
 | `param_refs` | Declares the value type of a `cfg` key that holds a driver param ID |
-| `params` | Schema for `cfg` (with `type`, `required`, `default`, `enum`, `description`) |
+| `params` | Schema for `cfg` (with `type`, `required`, `default`, `enum`, `pattern` — a regex a string value must match, for values pasted into C — and `description`) |
 | `owned_params` | Params the block itself writes under a fixed name, no cfg behind them: `APP_DRIVER_PARAM_<NAME>: <type>`. Every product composing the block gets them in its param enum. `frameworks/matter` publishes `APP_DRIVER_PARAM_MATTER_COMMISSIONED` (on any fabric, from the fabric table at boot and on each fabric event) and `APP_DRIVER_PARAM_MATTER_PAIRING_OPEN` (advertising for pairing); the generator emits each write only for a name the block declares. |
 | `provides_bus` / `requires_bus` | Which shared bus this block configures, or only talks on — see **Shared buses** |
 | `bmgr` | esp-board-manager mapping, read only when a board file is supplied — see **Boards** |

@@ -959,6 +959,13 @@ export function validateProduct(
           message: `${inst.block}: cfg.${paramName}='${cfg[paramName]}' not in enum [${schema.enum.join(',')}]`,
         })
       }
+      if (schema.pattern && cfg[paramName] !== undefined && !new RegExp(schema.pattern).test(String(cfg[paramName]))) {
+        errors.push({
+          level: 'error',
+          ...ctx,
+          message: `${inst.block} (prefix=${inst.prefix}): cfg.${paramName}='${cfg[paramName]}' does not match ${schema.pattern}`,
+        })
+      }
     }
 
     for (const cfgKey of Object.keys(cfg)) {

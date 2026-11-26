@@ -18,6 +18,9 @@ export interface BlockParam {
   default?: unknown
   enum?: string[]
   description?: string
+  /** A string param's value must match this regex (anchored by the author) —
+   *  for values pasted into C, so a bad one is refused at validation. */
+  pattern?: string
 }
 
 export type BlockKind =
