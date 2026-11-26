@@ -533,7 +533,7 @@ Mismatched kind and source, value type or QR size are `#error`s.
 `display-widget-sample` (internal, esp32s3) composes the param-driven kinds,
 anchored and as a card, so CI builds the block.
 
-### Board samples (7 — the only products carrying `board.yaml`)
+### Board samples (8 — the only products carrying `board.yaml`)
 The CI exercisers of the esp-board-manager path (CLAUDE.md → Boards):
 - `mosaico-bmgr-probe` — board path with NO external parts.
 - `c6-devkit-board-relay` — the AMEND path: one externally wired relay.
@@ -556,6 +556,11 @@ The CI exercisers of the esp-board-manager path (CLAUDE.md → Boards):
   alone on the ESP32-S31-Korvo-1, whose 800x480 panel is RGB, so CI compiles
   the board-panel adapter's `lvgl_port_add_disp_rgb` branch (an RGB panel
   bound with the plain call aborted at boot).
+- `s3-eye-webrtc-camera` — the CAMERA-ON-A-BOARD sample: `frameworks:
+  [vision, webrtc]` and nothing else on the S3-EYE. The board's camera and codecs are driven by the
+  frameworks through the board's BSP, so the amend `gen_skip`s them and every
+  bus they share (`drives_board_devices`); each framework's
+  `sdkconfig.defaults.board.<board>` carries the board profile.
 
 ### BLE Mesh (2 — a KIT)
 `ble-mesh-light`, `ble-mesh-switch` — the first `frameworks: [ble_mesh]`
