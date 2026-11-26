@@ -1,0 +1,45 @@
+## KVS WebRTC SDK components, consumed as local path deps out of an
+## esp-port-for-amazon-kvs-sdk checkout pointed at by $KVS_SDK_PATH.
+##
+## WHY THIS LIVES HERE, not in the block's own idf_component.yml sidecar:
+## the assembler folds a block-level manifest into block.yml as scalar
+## "name: version" pairs only, so path: / override_path: / rules: would be
+## destroyed. A component-level manifest is copied verbatim with the
+## components/ subtree and picked up by the component manager exactly as
+## main/idf_component.yml would be. (This requires the root-only sidecar
+## strip in scripts/assemble_blocks.py.)
+##
+## ${KVS_SDK_PATH} is expanded by the component manager itself
+## (idf_component_tools/sources/local.py), for nested manifests as well as
+## root ones. If it is unset, resolution fails with an explicit
+## "Environment variable KVS_SDK_PATH is not set".
+##
+## Everything else (kvs_utils, credential, state_machine, libwebsockets,
+## esp_usrsctp, webrtc_bridge, esp_h264, esp_video, bsp_selector, lvgl, …)
+## resolves transitively from these components' own manifests.
+dependencies:
+  esp_webrtc_utils:
+    path: ${KVS_SDK_PATH}/components/esp_webrtc_utils
+    version: "*"
+
+  kvs_webrtc:
+    path: ${KVS_SDK_PATH}/components/kvs_webrtc
+    version: "*"
+
+  app_webrtc:
+    path: ${KVS_SDK_PATH}/components/app_webrtc
+    version: "*"
+
+  kvs_signaling:
+    path: ${KVS_SDK_PATH}/components/signaling/kvs_signaling
+    version: "*"
+
+  media_stream:
+    path: ${KVS_SDK_PATH}/components/media_stream
+    version: "*"
+
+  # Provides app_wifi_prov + app_storage, the SPIFFS cert image, and the
+  # AWS_* / ESP_WIFI_* Kconfig symbols this product configures via menuconfig.
+  app_common:
+    path: ${KVS_SDK_PATH}/examples/common_components/app_common
+    version: "*"

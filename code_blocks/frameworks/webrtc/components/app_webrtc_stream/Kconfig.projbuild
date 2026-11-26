@@ -1,0 +1,57 @@
+menu "WebRTC streaming transport"
+
+    choice APP_WEBRTC_NETWORK_OWNER
+        prompt "Who brings the network up"
+        default APP_WEBRTC_NETWORK_SELF
+        help
+            Two frameworks must never initialise Wi-Fi in the same image.
+
+        config APP_WEBRTC_NETWORK_SELF
+            bool "This framework (app_wifi_prov)"
+            help
+                Standalone camera products. The bootstrap task calls
+                app_wifi_prov_init() from the KVS app_common component, which
+                connects to the network onboarded with webrtc-wifi / webrtc-setup
+                (kept by the Wi-Fi driver).
+
+        config APP_WEBRTC_NETWORK_EXTERNAL
+            bool "Another framework owns it"
+            help
+                Select when a connectivity framework is already in the product —
+                frameworks/rainmaker calls app_network_init()/app_network_start()
+                from app_rainmaker_init(). The camera then only WAITS for an IP
+                before continuing, instead of initialising Wi-Fi a second time.
+
+                The engine selects it when a framework ahead of webrtc in
+                engine/src/network.ts's WIFI_OWNER_PRECEDENCE is in the
+                product, so no product sets it by hand.
+    endchoice
+
+    config APP_WEBRTC_NETWORK_WAIT_MS
+        int "How long to wait for the network owner (ms)"
+        depends on APP_WEBRTC_NETWORK_EXTERNAL
+        default 120000
+        range 1000 600000
+        help
+            Generous by default: on a first boot the user may still be
+            provisioning over BLE. Timing out is not fatal — signaling retries —
+            but SNTP and the first connect attempt will run on a down network.
+
+    config APP_WEBRTC_AUDIO
+        bool "Send the board microphone as an audio track"
+        default y
+        help
+            n makes the stream video only: no audio capture or audio player is
+            handed to the WebRTC stack, the offer carries no audio track, and the
+            board's microphone and codec are never opened. Set it from the
+            product's extra_sdkconfig for a camera that must not send sound.
+
+    # Capture geometry is not Kconfig: it belongs to the camera, which is
+    # device_types/camera — an INSTANCE block, so the numbers are params a
+    # product sets per instance and the block catalog can see them.
+    #
+    # Read the live values with zc_camera_get_active_resolution(): they can
+    # differ from the request, because the sensor's board-selected mode fixes
+    # the capture size.
+
+endmenu

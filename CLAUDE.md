@@ -288,6 +288,7 @@ not). Conditionals do not nest — inside one, use the C preprocessor.
 | `logic_start` | the same concern file, as a `static <name>_start()` run by `zc_behaviors_start()`, which `app_main` calls right AFTER `app_logic_init()` | what must happen once the product's listeners are registered and every saved value is restored: the button press that woke the device from deep sleep |
 | `main_includes` / `main_init` | `app_main.cpp` | per-framework `#include` + init call (framework blocks only) |
 | `vision_includes` / `vision_statics` / `vision_camera_cfg` / `vision_node_init` | `components/app_vision/app_vision.cpp` (only with `vision`) | the CAMERA. `camera_cfg` states the requested capture profile (a camera device type fills it); `node_init` is where a consumer opens a raw sink and starts its task — it runs BEFORE the camera, so a sink is guaranteed the first frame. A detector is a block that reads the camera's video (`reads_video`) in `app_logic` and sets a driver param (`motion_param`), not a vision slot |
+| `webrtc_includes` / `webrtc_statics` / `webrtc_signaling_cfg` / `webrtc_pipeline_cfg` / `webrtc_event_cases` / `webrtc_init` | `components/app_webrtc_stream/app_webrtc_stream.cpp` (only with `webrtc`) | extend the streaming TRANSPORT — it owns no camera. `signaling_cfg` overrides where AWS credentials and the channel name come from (see `device_types/camera`'s RainMaker binding); `pipeline_cfg` substitutes the player / peer-connection interfaces (split-mode signaling). Video capture is NOT substituted here: it comes from `zc_camera_encoded_if()` |
 
 ## Block top-level fields
 
@@ -584,7 +585,7 @@ SINK on it — the KVS SDK is built that way, and vision adds no layer of its ow
 ```
 video_pump_task ──► raw-frame bus (video_raw_sink)
                      ├─ "h264-enc"  the SDK's encoder sink ──► encoded bus (video_sink)
-                     │                                          └─ a streaming transport
+                     │                                          └─ "webrtc"
                      └─ detectors, previews, inference   (zc_camera_raw_sink_open)
 ```
 
@@ -592,6 +593,7 @@ video_pump_task ──► raw-frame bus (video_raw_sink)
 |---|---|---|
 | `frameworks/vision` | THE camera (`zc_camera_*`: lifecycle, raw sinks, the encoded interface); detectors report on the param bus, not through it | it is the subsystem, and only a framework block can ship a `components/` subtree — hence the `${KVS_SDK_PATH}` media_stream dependency |
 | `device_types/camera` | "this product HAS a camera": the capture geometry as instance `params`; on a RainMaker node that streams, also the `esp.device.camera` binding (per-node channel, credentials from the node certificate) | a device_type is an INSTANCE block, so geometry stops being target-agnostic Kconfig |
+| `frameworks/webrtc` | the TRANSPORT only — signaling, peer connection, SNTP, credentials, audio | it consumes `zc_camera_encoded_if()`; it does not initialise a camera |
 | `behaviors/display_frame` | ANY picture on the screen: a display card (or `full_screen`) showing whatever frame `<prefix>_show()` is handed, converted and scaled to fit. It reads any video stream (`input_video`) and knows no provider and no status | a camera preview is `input_video: CAMERA`, not a camera block; it never cleans the display framework's screen |
 
 **Reading the camera** (see **Video streams**): `device_types/camera` provides
@@ -606,8 +608,10 @@ provider (a thermal array, a decoder) or reader is a block with the declaration
 **Consumer APIs, so product code never needs an SDK header.**
 - RAW frames (detectors, previews, inference): `zc_camera_raw_sink_open/acquire/release` — converted to the size and fourcc asked for.
 - The camera-buffer budget: each raw sink claims ONE buffer; `zc_camera_raw_sink_open` refuses one that would leave the H.264 encoder short (it needs 2), so the camera always starts. The S3 sidecar sets `CONFIG_MEDIA_STREAM_CAM_BUFFER_COUNT=6`: two raw consumers beside the encoder.
+- Video-only streaming: `CONFIG_APP_WEBRTC_AUDIO: "n"` in the product's `extra_sdkconfig` (no audio track, microphone and codec never opened). Beside the `audio` framework webrtc sets it itself (`with_frameworks`), so voice keeps the microphone. "Is anyone watching": `app_webrtc_viewer_count()`.
 
-**Which camera block to compose.** Detecting: `device_types/camera` +
+**Which camera block to compose.** Streaming: `device_types/camera` +
+`frameworks: [vision, webrtc]`. Detecting: `device_types/camera` +
 `[vision]` (+ `rainmaker` / `mqtt` to report) + a detector such as
 `behaviors/motion_frame_diff` — see `camera-motion-sensor`.
 
@@ -1389,6 +1393,39 @@ Watch out for these common authoring pitfalls:
    `extern "C"` guard and is compiled as C++, so a `.c` translation unit cannot
    link against `app_console_register_cmd()` — framework/behavior sources that
    register commands must be C++.
+
+10. **`CONFIG_NEWLIB_NANO_FORMAT=y` in the base breaks 64-bit printf — and can
+   break linking.** Nano printf has no `PRIu64`/`PRIx64` support, so those print
+   literal `lu`/`lx` (see commit 5de3690). Less obviously, `=y` adds
+   `--specs=nano.specs`, which *replaces* the default GCC link spec and thereby
+   drops `-lnosys` — so any no-op stub that only `libnosys.a` provides becomes an
+   undefined reference. That is how `frameworks/webrtc` fails to link on a
+   target where the override is missing: usrsctp references
+   `pthread_rwlockattr_init`/`_destroy`, which ESP-IDF does not implement. The
+   webrtc framework sets it to `"n"` in its own
+   `sdkconfig.defaults` map (a framework map beats the common base, see 7), so
+   no product restates it.
+11. **`webrtc_*` slot code runs on a PSRAM stack — it must not touch
+   flash or NVS.** The KVS SDK gives its own tasks stacks in external RAM:
+   `webrtc_run` (`heap_caps_calloc_prefer(.., MALLOC_CAP_SPIRAM, ..)`, which
+   drives the *first* signaling connect), `esp_workq_task`
+   (`ESP_WORK_QUEUE_CONFIG_DEFAULT()` sets `.prefer_ext_ram`), and every
+   `THREAD_CREATE_EX_EXT` thread — `reconnecter`, `receiveLwsMsg`. Those are the
+   contexts that call `event_cases` and any callback a slot installs into the
+   signaling config (a `fetch_credentials_cb`, say). **`signaling_cfg`,
+   `pipeline_cfg` and `init`/post_init do NOT run there** — they run on the
+   framework's own `webrtc_boot` task, which has an internal-RAM stack and may
+   touch flash directly; only what they *install* is subject to this rule.
+   A flash read disables the cache PSRAM is reached through, so
+   `nvs_get_*()`, `esp_rmaker_factory_get()` or anything behind them aborts with
+   `assert failed: spi_flash_disable_interrupts_caches_and_other_cpu`. This is
+   independent of `CONFIG_SPIRAM_ALLOW_STACK_EXTERNAL_MEMORY` — the allocations
+   are inside the SDK and never consult it. Wrap such work in
+   `zc_webrtc_run_on_internal_stack()` (declared in `app_webrtc_stream.h`),
+   which runs it on the framework's resident `webrtc_boot` task. Builds and
+   links clean either way, so only functional_testing catches it — same class as
+   #3/#4/#6. The framework's own credential fetch (`zc_webrtc_iot_creds.cpp`) is
+   the pattern, including why the request context has to be refcounted.
 
 See `INVENTORY.md` for the current catalog.
 

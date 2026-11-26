@@ -34,8 +34,8 @@ function setup(t, localBlocks = {}) {
   }
   const paths = { templatesDir: tpl, baseFirmwareDir: join(ROOT, 'base_firmware'), localBlocksDir: local }
   let n = 0
-  const gen = async (product, outDir = join(root, `out-${n++}`), deviceData) => {
-    const result = await eng.generate(paths, { product, board: null, outDir, chip: 'esp32c6', ...(deviceData ? { deviceData } : {}) })
+  const gen = async (product, outDir = join(root, `out-${n++}`), deviceData, chip = 'esp32c6') => {
+    const result = await eng.generate(paths, { product, board: null, outDir, chip, ...(deviceData ? { deviceData } : {}) })
     return { result, outDir }
   }
   const validate = async (product) => {
@@ -220,4 +220,41 @@ test('aws_iot declares its zc_aws identity, reads it from fctry only, and Wi-Fi 
   assert.ok(!/fctry/i.test(wifi.slice(0, wifi.indexOf('\n}\n'))), 'load_wifi never reads fctry')
   // A flashed PEM has no NUL; the loader makes room for one.
   assert.match(src, /malloc\(n \+ 1\)/)
+})
+
+test('webrtc declares its zc_webrtc identity, reads it from fctry only, and keeps only Wi-Fi on the console', async (t) => {
+  const { gen } = setup(t)
+  const { result, outDir } = await gen(demo([], ['vision', 'webrtc']), undefined, undefined, 'esp32s3')
+  const body = readFileSync(join(outDir, 'device_data.csv'), 'utf8').split('\n').filter((l) => l && !l.startsWith('#'))
+  assert.deepEqual(body, [
+    'key,type,encoding,value,label,required',
+    'zc_webrtc,namespace,,,,',
+    'endpoint,data,string,,AWS IoT credential endpoint,yes',
+    'thing,data,string,,Thing name,yes',
+    'role_alias,data,string,,IoT role alias,yes',
+    'region,data,string,,AWS region (default from the endpoint),no',
+    'channel,data,string,,Signaling channel (default the thing name),no',
+    'cert,file,binary,,Device certificate (PEM),yes',
+    'key,file,binary,,Private key (PEM),yes',
+  ])
+  assert.ok(result.deviceData.every((r) => r.from.join() === 'frameworks/webrtc'))
+
+  const dir = join(outDir, 'components/app_webrtc_stream')
+  const src = readFileSync(join(dir, 'zc_webrtc_config.cpp'), 'utf8')
+  assert.match(src, /FCTRY_PART = "fctry"/)
+  assert.match(src, /NVS_NS = "zc_webrtc"/)
+  assert.match(src, /nvs_open_from_partition\(FCTRY_PART, NVS_NS, NVS_READONLY, &h\)/)
+  assert.match(src, /malloc\(n \+ 1\)/, 'a flashed PEM has no NUL: the loader adds one')
+  assert.ok(!/nvs_set_|nvs_erase|NVS_READWRITE/.test(src), 'nothing on the device writes the identity')
+
+  const header = readFileSync(join(dir, 'include/app_webrtc_stream.h'), 'utf8')
+  assert.match(header, /esp_err_t app_webrtc_set_wifi\(/)
+  assert.match(header, /bool app_webrtc_configured\(void\);/)
+  for (const fn of ['set_endpoint', 'set_thing', 'set_role_alias', 'set_region', 'set_channel',
+                    'set_cert', 'set_key', 'clear_credentials']) {
+    assert.ok(!header.includes(`app_webrtc_${fn}`), `app_webrtc_stream.h has no app_webrtc_${fn}`)
+  }
+  const console = readFileSync(join(dir, 'zc_webrtc_console.cpp'), 'utf8')
+  const registered = [...console.matchAll(/\{ "(webrtc-[a-z-]+)",/g)].map((m) => m[1])
+  assert.deepEqual(registered, ['webrtc-setup', 'webrtc-wifi', 'webrtc-status'])
 })

@@ -19,10 +19,14 @@
  * below every codegen owner for that reason, and above webui, whose
  * standalone SoftAP would leave it with no station to wait on.
  *
+ * webrtc brings Wi-Fi up only with nothing earlier in the list beside it;
+ * otherwise it waits for the owner's IP (its block's network.borrow_sdkconfig).
+ * It is a codegen owner, so aws_iot sits below it too.
+ *
  * espnow also brings Wi-Fi up, but the registry refuses it beside every
  * framework in this list, so it is not part of the chain.
  */
-export const WIFI_OWNER_PRECEDENCE = ['matter', 'rainmaker', 'mqtt', 'agents', 'aws_iot', 'webui'] as const
+export const WIFI_OWNER_PRECEDENCE = ['matter', 'rainmaker', 'mqtt', 'agents', 'webrtc', 'aws_iot', 'webui'] as const
 
 /** The frameworks in `present` whose network `name` rides — every one before it
  *  in WIFI_OWNER_PRECEDENCE. A borrower (a framework whose block declares

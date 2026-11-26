@@ -32,7 +32,7 @@ Catalog of all code_blocks and product_configurations under
 | `behavior` | 45 | Runtime patterns — NVS persistence, OTA, factory reset, LED patterns, console commands, watchdogs, … |
 | `peripheral` | 7 | Shared bus/unit init — I2C, SPI, OneWire, UART, ADC, GPIO ISR service, PCNT |
 | `framework` | 16 | matter / rainmaker / zigbee / ble_mesh / audio / mqtt / aws_iot / display / vision / ble_hid / espnow / webui / agents / sound / ml / lm — each owns its `app_<framework>/` component |
-| `partition_table` | 5 | 2mb / 4mb / 8mb / 8mb-voice / 16mb-voice partition CSVs |
+| `partition_table` | 7 | 2mb / 4mb / 8mb / 8mb-voice / 16mb-voice / 8mb-camera / 16mb-voice-camera partition CSVs |
 | `sdkconfig_fragment` | 13 | Named sdkconfig modes (production, secure_boot, coredump, power_management, matter_thread, …) |
 
 ---
@@ -714,7 +714,7 @@ Touch eFuses; **irreversible**. Not applied during dev. A future
 
 ---
 
-## Partition table blocks (5)
+## Partition table blocks (7)
 
 Selected per-product via `partition_table: <name>`. Default 4 MB layout
 copied from `firmware/base_firmware/partitions.csv` when omitted.
@@ -726,6 +726,8 @@ copied from `firmware/base_firmware/partitions.csv` when omitted.
 | `8mb` | 8 MB | 2 × 3 MB | Rich production builds (heavy Matter + many behaviors) |
 | `8mb-voice` | 8 MB | 2 × 2.25 MB | Voice — carries the `model` partition esp-sr needs |
 | `16mb-voice` | 16 MB | 2 × 3.5 MB | Voice + a transport, and voice on the S31 |
+| `8mb-camera` | 8 MB | 2 × 3.125 MB | WebRTC camera products (frameworks/webrtc's default). Adds a `storage` SPIFFS partition (required: the KVS `app_common` component builds a SPIFFS image into it at build time). The base layout plus `storage`, at the default table offset. |
+| `16mb-voice-camera` | 16 MB | 2 × 3.5 MB | Voice beside a WebRTC stream: 16mb-voice plus a 1 MB `storage` partition. The engine picks it for a product whose frameworks need both `model` and `storage`. |
 
 Each table ships the `CONFIG_ESPTOOLPY_FLASHSIZE_*` that matches its layout, so
 choosing the table is all a product has to do. (Before 2026-08-24 the plain

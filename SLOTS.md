@@ -57,8 +57,8 @@ board manager replaces. See CLAUDE.md → Boards (`board.yaml` + `bmgr:`).
 | `logic_init` | components/app_logic | 39× behaviors · 35× drivers |
 | `logic_start` | components/app_logic | 1× behaviors · 1× drivers |
 | `logic_statics` | components/app_logic | 35× drivers · 34× behaviors |
-| `main_includes` | main/app_main.cpp | 16× frameworks |
-| `main_init` | main/app_main.cpp | 16× frameworks |
+| `main_includes` | main/app_main.cpp | 17× frameworks |
+| `main_init` | main/app_main.cpp | 17× frameworks |
 | `matter_attr_cb_cases` | components/app_matter (rendered only when frameworks includes matter) | 29× device_types |
 | `matter_driver_cb_cases` | components/app_matter (rendered only when frameworks includes matter) | 35× device_types |
 | `matter_endpoint_create` | components/app_matter (rendered only when frameworks includes matter) | 60× device_types |

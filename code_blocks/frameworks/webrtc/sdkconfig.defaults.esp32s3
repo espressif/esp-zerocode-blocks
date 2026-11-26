@@ -1,0 +1,17 @@
+# ESP32-S3 profile for frameworks/webrtc — the NETWORK half (the camera half is
+# frameworks/vision/sdkconfig.defaults.esp32s3, which every webrtc product gets
+# because webrtc requires vision). The S3 has native Wi-Fi and BLE; the WebRTC
+# workload keys every chip needs are in this block's sdkconfig.defaults.
+#
+# Plain kconfig syntax: this file is copied verbatim, so bools are unquoted.
+
+# No co-processor. The SDK's webrtc_bridge pulls esp_hosted into an S3 tree, and
+# esp_hosted 3.x is on by default: its constructor starts an SDIO host at boot on
+# GPIO 19 — the S3's USB D-, which kills the USB-Serial-JTAG console and leaves
+# the board looking dead.
+CONFIG_ESP_HOSTED=n
+
+# NimBLE here is only for provisioning, which needs no BLE 5 (as in the SDK's
+# own S3 examples).
+CONFIG_BT_NIMBLE_50_FEATURE_SUPPORT=n
+
