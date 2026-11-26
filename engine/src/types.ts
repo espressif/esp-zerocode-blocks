@@ -401,8 +401,18 @@ export interface FrameSourceDecl {
   formats?: FrameFormat[]
   /** How many RAW routes (any format but h264/h265/mjpeg) it can feed at once,
    *  when that is limited: the product's value of `sdkconfig` (else `default`)
-   *  minus `minus`. Absent = no limit. See checkFrameRoutes. */
-  max_raw?: { sdkconfig?: string; default: number; minus?: number }
+   *  minus `minus`. `minus` is a number, or a Kconfig value of its own plus a
+   *  constant (`{ sdkconfig, default, plus }`), so a reserve the firmware reads
+   *  from Kconfig is counted the same way here. Absent = no limit. See
+   *  checkFrameRoutes. */
+  max_raw?: { sdkconfig?: string; default: number; minus?: number | RawRouteMinus }
+}
+
+/** The part of a source's frame buffers kept from raw routes, read from Kconfig. */
+export interface RawRouteMinus {
+  sdkconfig: string
+  default: number
+  plus?: number
 }
 
 export interface FrameSinkDecl {

@@ -152,16 +152,22 @@ export function checkFrameRoutes(
     const max = end.block.frame_source?.max_raw
     if (!max) continue
     const raw = out.routes.filter(r => r.from.prefix === end.prefix && !ENCODED.has(r.format))
-    const set = max.sdkconfig ? keyValue(max.sdkconfig) : undefined
-    const base = set !== undefined && Number.isFinite(Number(set)) ? Number(set) : max.default
-    const room = base - (max.minus ?? 0)
+    const num = (key: string | undefined, fallback: number) => {
+      const set = key ? keyValue(key) : undefined
+      return set !== undefined && Number.isFinite(Number(set)) ? Number(set) : fallback
+    }
+    const base = num(max.sdkconfig, max.default)
+    const minus = typeof max.minus === 'object'
+      ? num(max.minus.sdkconfig, max.minus.default) + (max.minus.plus ?? 0)
+      : (max.minus ?? 0)
+    const room = base - minus
     if (raw.length > room) {
       const fix = max.sdkconfig
-        ? ` — set extra_sdkconfig ${max.sdkconfig}: ${raw.length + (max.minus ?? 0)} to fit them`
+        ? ` — set extra_sdkconfig ${max.sdkconfig}: ${raw.length + minus} to fit them`
         : ''
       out.errors.push(
         `frame_routes: ${end.prefix} feeds ${raw.length} raw routes (to ${raw.map(r => r.to.prefix).join(', ')}) ` +
-        `and has room for ${room}${max.sdkconfig ? ` (${max.sdkconfig}=${base} − ${max.minus ?? 0})` : ''}` +
+        `and has room for ${room}${max.sdkconfig ? ` (${max.sdkconfig}=${base} − ${minus})` : ''}` +
         `${fix}, or route one encoded`)
     }
   }

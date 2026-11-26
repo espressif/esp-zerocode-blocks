@@ -200,3 +200,20 @@ test('one raw route too many for its source is refused, naming the key that woul
   assert.match(m[0], /CAM feeds 3 raw routes \(to A, B, C\) and has room for 2 \(CONFIG_FX_BUFFERS=6 − 4\) — set extra_sdkconfig CONFIG_FX_BUFFERS: 7 to fit them/)
   assert.deepEqual(routeErrs(p(3, { extra_sdkconfig: { CONFIG_FX_BUFFERS: 7 } })), [])
 })
+
+test('a reserve read from Kconfig is subtracted the way the firmware reads it', () => {
+  const CAM = { ...SOURCE, id: 'drivers/fx_cam', frame_source: { ...SOURCE.frame_source,
+    max_raw: { sdkconfig: 'CONFIG_FX_BUFFERS', default: 6, minus: { sdkconfig: 'CONFIG_FX_RESERVE', default: 2, plus: 2 } } } }
+  const blocks = new Map([...BLOCKS, [CAM.id, CAM]])
+  const sinks = ['A', 'B'].map((p) => inst('drivers/fx_sink', p))
+  const p = (extra) => ({
+    ...product([inst('drivers/fx_cam', 'CAM'), ...sinks], sinks.map((s) => ({ from: 'CAM', to: s.prefix }))),
+    ...(extra ? { extra_sdkconfig: extra } : {}),
+  })
+  const routeErrs = (prod) => validateProduct(prod, blocks).errors.map((e) => e.message).filter((m) => /raw routes/.test(m))
+  assert.deepEqual(routeErrs(p()), [])
+  // A larger reserve leaves room for one: the second route is refused, naming the count that fits it.
+  const m = routeErrs(p({ CONFIG_FX_RESERVE: 3 }))
+  assert.equal(m.length, 1)
+  assert.match(m[0], /has room for 1 \(CONFIG_FX_BUFFERS=6 − 5\) — set extra_sdkconfig CONFIG_FX_BUFFERS: 7/)
+})
