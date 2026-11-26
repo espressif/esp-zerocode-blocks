@@ -23,3 +23,14 @@
  * framework in this list, so it is not part of the chain.
  */
 export const WIFI_OWNER_PRECEDENCE = ['matter', 'rainmaker', 'mqtt', 'agents', 'aws_iot', 'webui'] as const
+
+/** The frameworks in `present` whose network `name` rides — every one before it
+ *  in WIFI_OWNER_PRECEDENCE. A borrower (a framework whose block declares
+ *  `network:`) inits after them and takes its block's `network.borrow_sdkconfig`. Empty: `name` owns the network, or is not in the
+ *  chain. Framework rules, the generator and the validator all ask here. */
+export function networkLenders(name: string, present: readonly string[]): string[] {
+  const order: readonly string[] = WIFI_OWNER_PRECEDENCE
+  const mine = order.indexOf(name)
+  if (mine < 0) return []
+  return present.filter(f => f !== name && order.includes(f) && order.indexOf(f) < mine)
+}

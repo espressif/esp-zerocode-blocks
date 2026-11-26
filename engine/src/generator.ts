@@ -48,6 +48,7 @@ import { genAppWebuiCpp } from './frameworks/webui.js'
 import { genAppMqttCpp } from './frameworks/mqtt.js'
 import { genAppAgentsCpp } from './frameworks/agents.js'
 import { genAppAudioCpp } from './frameworks/audio.js'
+import { applyFrameworkRules } from './framework-rules.js'
 
 // Kept on this module's public surface: the platform and the tests import them from here.
 export { normalizePartitionTableName } from './partitions.js'
@@ -193,12 +194,12 @@ export async function generate(paths: GeneratorPaths, input: GenerateInput): Pro
   const asGiven = input.product.partition_table
     ? { ...input.product, partition_table: normalizePartitionTableName(input.product.partition_table) }
     : { ...input.product }
+  // What the frameworks say about each other (init order, pairing sdkconfig),
+  // then the defaults — see framework-rules.ts.
   const frameworkBlocks = await loadFrameworkBlocks(paths, asGiven.frameworks ?? [])
-  const product = withDefaults(
-    asGiven,
-    frameworkBlocks,
-    await loadBaseDefaults(paths.baseFirmwareDir),
-  )
+  const ruled = applyFrameworkRules(asGiven, frameworkBlocks)
+  const baseDefaults = await loadBaseDefaults(paths.baseFirmwareDir)
+  const product = withDefaults(ruled, frameworkBlocks, baseDefaults)
 
   // The board the user picked, and the bmgr board definition it resolves to.
   // `bmgrBoard` — not the board file — is what every step below keys off: a
@@ -548,11 +549,20 @@ export async function generate(paths: GeneratorPaths, input: GenerateInput): Pro
     await fs.appendFile(sdkconfigPath, `\n# Chip: ${chip}\n${lines.join('\n')}\n`)
   }
 
-  // Product-level keys: fragments first, then extra_sdkconfig, so an explicit
-  // per-product key beats a fragment it also selected. A fragment carrying
+  // Product-level keys: the frameworks' derived keys, then fragments, then
+  // extra_sdkconfig, so an explicit per-product key beats a fragment it also
+  // selected and both beat what a rule derived. Each key is moved to the end
+  // when it is set again: IDF takes the LAST line, and an object key keeps
+  // its first position, so a reassigned key would still sit before a later
+  // member of the same Kconfig choice. A fragment carrying
   // `target:` is chip-scoped — it contributes only when building for that chip
   // and is skipped otherwise (see targetMatches).
   const productContrib: Record<string, string> = {}
+  const putProduct = (k: string, v: unknown) => {
+    delete productContrib[k]
+    productContrib[k] = String(v)
+  }
+  for (const [k, v] of Object.entries(product.derived_sdkconfig ?? {})) putProduct(k, v)
   for (const fragName of product.sdkconfig_fragments ?? []) {
     let block: Block
     try {
@@ -561,9 +571,9 @@ export async function generate(paths: GeneratorPaths, input: GenerateInput): Pro
       throw new Error(`sdkconfig_fragment '${fragName}' not found: ${(e as Error).message}`)
     }
     if (!targetMatches(block, chip)) continue
-    for (const [k, v] of Object.entries(block.sdkconfig ?? {})) productContrib[k] = String(v)
+    for (const [k, v] of Object.entries(block.sdkconfig ?? {})) putProduct(k, v)
   }
-  for (const [k, v] of Object.entries(product.extra_sdkconfig ?? {})) productContrib[k] = String(v)
+  for (const [k, v] of Object.entries(product.extra_sdkconfig ?? {})) putProduct(k, v)
 
   // framework/partition → instance blocks → product; product wins by insertion
   // order. Board-owned keys stripped. A key the chip base already sets is

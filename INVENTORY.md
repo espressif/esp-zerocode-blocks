@@ -627,6 +627,9 @@ The console base also ships 3 always-on built-ins (not blocks):
 Each fragment is a block under `templates/code_blocks/sdkconfig-fragments/<name>/block.yml`
 with a `sdkconfig:` map.
 
+Fragments are product keys: they beat a block's value for the same key, and
+the product's own `extra_sdkconfig` beats them.
+
 ### Connectivity choices
 | Fragment | Description |
 |---|---|

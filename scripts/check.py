@@ -489,6 +489,14 @@ for bd in sorted((ROOT / 'code_blocks' / 'frameworks').iterdir()):
     for ch in fw['chips']:
         if ch not in build_chips:
             err(fid, f'chips: "{ch}" is not in chips.txt')
+    # NETWORK: the CONFIG_ keys this framework needs when it rides another's
+    # network (engine/src/network.ts decides who owns it).
+    net = fw.get('network')
+    if net is not None:
+        if not isinstance(net, dict) or set(net) - {'borrow_sdkconfig'}:
+            err(fid, 'network: must be { borrow_sdkconfig: {CONFIG_KEY: value} }')
+        elif net.get('borrow_sdkconfig') is not None and not (isinstance(net['borrow_sdkconfig'], dict) and all(str(k).startswith('CONFIG_') for k in net['borrow_sdkconfig'])):
+            err(fid, 'network.borrow_sdkconfig must map CONFIG_ keys to values')
     # RADIO: every framework says whether it needs one — the generator drops
     # the ESP32-P4's hosted stack from an all-local tree on the strength of it.
     if not isinstance(fw.get('radio'), bool):
@@ -711,6 +719,16 @@ for bd in sorted((ROOT / 'code_blocks' / 'frameworks').iterdir()):
     fd = (yaml.safe_load((bd / 'block.yml').read_text()) or {}) if (bd / 'block.yml').exists() else {}
     if 'defaults' in fd:
         check_defaults(f'frameworks/{bd.name}', fd['defaults'])
+    for rule in fd.get('with_frameworks') or []:
+        if isinstance(rule, dict):
+            extra = set(rule) - {'any', 'extra_sdkconfig'}
+            if extra:
+                err(f'frameworks/{bd.name}', f'with_frameworks: unknown key(s) {sorted(extra)}')
+            # A misspelt framework in `any:` never matches, and the rule
+            # silently never applies.
+            for f in rule.get('any') or []:
+                if not (ROOT / 'code_blocks' / 'frameworks' / str(f) / 'block.yml').is_file():
+                    err(f'frameworks/{bd.name}', f'with_frameworks.any: "{f}" is not a framework (code_blocks/frameworks/)')
 
 # DEPRECATED COMPONENTS: base_firmware/deprecated_components.yml is read by the
 # platform's component tools, so its shape is checked here, and no block may

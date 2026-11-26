@@ -44,6 +44,25 @@ export function defaultBlockIds(
   return [...new Set(ids)]
 }
 
+/** A product's own value for a Kconfig key, or undefined when it sets none. */
+export type KeyValue = (key: string) => unknown
+
+/** The keys a product sets itself: what its frameworks' rules derive, its
+ *  sdkconfig_fragments (`fragments`, the fragment blocks by id), then
+ *  extra_sdkconfig, later wins. Instance blocks are
+ *  not read — defaults decide which instances exist. */
+export function productKeyLookup(product: Product, fragments: Map<string, Block> = new Map()): KeyValue {
+  return (key) => {
+    let value: unknown = product.derived_sdkconfig?.[key]
+    for (const frag of product.sdkconfig_fragments ?? []) {
+      const v = fragments.get(`sdkconfig-fragments/${frag}`)?.sdkconfig?.[key]
+      if (v !== undefined) value = v
+    }
+    const extra = product.extra_sdkconfig?.[key]
+    return extra !== undefined ? extra : value
+  }
+}
+
 function defaultPrefix(blockId: string, used: Set<string>): string {
   const base = (blockId.split('/').pop() ?? blockId).toUpperCase().replace(/[^A-Z0-9_]/g, '_')
   let prefix = base

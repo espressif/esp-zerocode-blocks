@@ -22,8 +22,10 @@ import * as path from 'node:path'
 import { parse as parseYaml } from 'yaml'
 import { chipCapabilities } from './hardware.js'
 import { minTableFlashMb, neededPartitions, normalizePartitionTableName, partitionTableProblem } from './partitions.js'
-import { unknownExcludes, withDefaults } from './defaults.js'
+import { productKeyLookup, unknownExcludes, withDefaults } from './defaults.js'
 import { checkDeviceDataDecl, collectDeviceData } from './device-data.js'
+import { networkLenders } from './network.js'
+import { applyFrameworkRules } from './framework-rules.js'
 import {
   type Block,
   type BoardFile,
@@ -178,6 +180,20 @@ export function validateBlock(block: Block): ValidationResult {
 export function busDecls(node: BusDecl | BusDecl[] | undefined): BusDecl[] {
   if (node === undefined || node === null) return []
   return (Array.isArray(node) ? node : [node]).filter(d => d && typeof d === 'object')
+}
+
+/** What the product resolves `key` to — instance blocks, then what
+ *  productKeyLookup reads (derived keys, fragments, extra_sdkconfig), later
+ *  wins — or undefined when nothing sets it. */
+function productKeyValue(product: Product, blocks: Map<string, Block>, key: string): unknown {
+  const own = productKeyLookup(product, blocks)(key)
+  if (own !== undefined) return own
+  let value: unknown
+  for (const inst of product.instances ?? []) {
+    const v = inst.block ? blocks.get(inst.block)?.sdkconfig?.[key] : undefined
+    if (v !== undefined) value = v
+  }
+  return value
 }
 
 /** The bus index an instance is on: its cfg value, else the block default.
@@ -663,7 +679,9 @@ export function validateProduct(
   for (const id of unknownExcludes(given, frameworkBlocks, baseDefaults)) {
     warnings.push({ level: 'warning', ...ctx, message: `exclude: '${id}' is not a default of this product` })
   }
-  const product = withDefaults(given, frameworkBlocks, baseDefaults)
+  // The same normalization the generator applies — see framework-rules.ts.
+  const ruledGiven = applyFrameworkRules(given, frameworkBlocks)
+  const product = withDefaults(ruledGiven, frameworkBlocks, baseDefaults)
 
   if (!product.id) {
     errors.push({ level: 'error', message: 'product is missing required `id:` field' })
@@ -813,6 +831,31 @@ export function validateProduct(
               `pool on the part least able to afford it.`,
           })
         }
+      }
+    }
+  }
+
+  // ── ONE NETWORK OWNER ───────────────────────────────────────────────────
+  // A framework riding another's network (Block.network) is given what it needs
+  // to borrow it by the framework rules — webrtc's NETWORK_EXTERNAL. A product
+  // that sets one of those keys the other way has two frameworks bringing Wi-Fi
+  // up: netif and the driver initialised twice, a product that validates,
+  // builds and fails at boot.
+  for (const name of frameworks) {
+    const borrow = blocks.get(`frameworks/${name}`)?.network?.borrow_sdkconfig
+    const lenders = networkLenders(name, frameworks)
+    if (!borrow || lenders.length === 0) continue
+    for (const [key, want] of Object.entries(borrow)) {
+      const got = productKeyValue(given, blocks, key)
+      const norm = (x: unknown) => { const s = String(x).toLowerCase(); return s === 'true' ? 'y' : s === 'false' ? 'n' : s }
+      if (got !== undefined && norm(got) !== norm(want)) {
+        errors.push({
+          level: 'error',
+          ...ctx,
+          message:
+            `${name} rides ${lenders[0]}'s network beside it, which needs ${key}: "${want}", but the ` +
+            `product sets it to "${String(got)}" — both would bring Wi-Fi up. Drop ${key} from the product.`,
+        })
       }
     }
   }
