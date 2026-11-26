@@ -20,3 +20,9 @@ CONFIG_BT_NIMBLE_50_FEATURE_SUPPORT=n
 # Wi-Fi is onboarded over the console (webrtc-wifi / webrtc-setup).
 CONFIG_ESP_WIFI_SSID=""
 CONFIG_ESP_WIFI_PASSWORD=""
+
+# Video only by default. On the S3 the software H.264 encoder and the Opus
+# encoder together keep CPU 1 busy past the task watchdog (about 10 s in, the
+# board aborts mid-session). A product that wants sound sets
+# CONFIG_APP_WEBRTC_AUDIO: "y" in its extra_sdkconfig.
+CONFIG_APP_WEBRTC_AUDIO=n

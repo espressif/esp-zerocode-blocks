@@ -9,6 +9,9 @@ chips: [esp32s3]
 # Needs a radio? true — this is a network transport: it associates to Wi-Fi,
 # talks the KVS signaling WebSocket and carries media to a viewer.
 radio: true
+# Its over_board sets the camera sensor's default mode, a Kconfig choice spelled
+# per sensor and interface: a product picking another mode wins over it.
+board_choice_prefixes: [CONFIG_CAMERA_*_DEFAULT_FMT_]
 # Partitions it needs in whatever table the product gets: the KVS app_common component builds a SPIFFS image into a partition named `storage`, and the device's AWS identity is read from `fctry`.
 partitions: [storage, fctry]
 # Network ownership (engine/src/network.ts): webrtc brings Wi-Fi up only when

@@ -1,0 +1,12 @@
+# Keys a webrtc product needs on an ESP32-S3 even over the board definition's own
+# (the engine applies them through the board-manager amend, after the board's
+# sdkconfig.defaults.board; a product with no board gets vision's boardless
+# profile instead).
+#
+# The S3 encodes H.264 in software, and openh264 will not open on the sensor's
+# larger modes (a board that selects the OV2640's 640x480 @ 6 fps streams no
+# video). A DVP sensor cannot be scaled, so its compiled-in mode IS the stream:
+# QVGA at 25 fps, which the encoder takes at 10 fps. Only webrtc products: a
+# vision product with no stream keeps the board's mode.
+CONFIG_CAMERA_OV2640_DVP_YUV422_YUYV_320x240_25FPS=y
+CONFIG_CAMERA_OV2640_DVP_DEFAULT_FMT_YUV422_YUYV_320x240_25FPS=y

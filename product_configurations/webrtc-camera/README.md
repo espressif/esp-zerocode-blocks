@@ -136,6 +136,8 @@ Console commands: `webrtc-setup`, `webrtc-wifi`, `webrtc-status`, `help`, `chip`
 - **Transmit only.** media_stream has no receive-path video player on the
   ESP32-S3.
 - **BLE provisioning is off**; Wi-Fi is onboarded over the console.
-- **Audio** is untested.
+- **Video only on the S3** by default (`CONFIG_APP_WEBRTC_AUDIO=n` in webrtc's S3
+  profile): H.264 and Opus together starve CPU 1 past the task watchdog. Set
+  `CONFIG_APP_WEBRTC_AUDIO: "y"` in `extra_sdkconfig` to try audio.
 - CI builds it for esp32s3 (`ci_chips`) against the pinned KVS SDK
   (`KVS_SDK_REF` in `pins.env`); nothing in CI runs it on camera hardware.
