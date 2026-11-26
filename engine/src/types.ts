@@ -257,6 +257,10 @@ export interface Block {
   /** FRAMEWORK blocks only: behaviors every product with this framework gets
    *  unless it lists them itself or excludes them. */
   defaults?: string[]
+  /** FRAMEWORK blocks only: the partition table a product with this framework
+   *  uses when it names none. A table the product names
+   *  still wins. See applyFrameworkRules. */
+  partition_table?: string
   /** FRAMEWORK blocks only: partitions the product's table must carry for this
    *  framework (audio: `model`). See partitions.ts. */
   partitions?: string[]

@@ -21,7 +21,7 @@ import * as os from 'node:os'
 import * as path from 'node:path'
 import { parse as parseYaml } from 'yaml'
 import { chipCapabilities } from './hardware.js'
-import { minTableFlashMb, neededPartitions, normalizePartitionTableName, partitionTableProblem } from './partitions.js'
+import { minTableFlashMb, neededPartitions, normalizePartitionTableName, partitionTableProblem, tableFlashMb, VOICE_BIG_TRANSPORTS, voiceTable16 } from './partitions.js'
 import { productKeyLookup, unknownExcludes, withDefaults } from './defaults.js'
 import { checkDeviceDataDecl, collectDeviceData } from './device-data.js'
 import { networkLenders } from './network.js'
@@ -180,6 +180,13 @@ export function validateBlock(block: Block): ValidationResult {
 export function busDecls(node: BusDecl | BusDecl[] | undefined): BusDecl[] {
   if (node === undefined || node === null) return []
   return (Array.isArray(node) ? node : [node]).filter(d => d && typeof d === 'object')
+}
+
+/** The catalog's partition tables by name. */
+function partitionTablesOf(blocks: Map<string, Block>): Map<string, Block> {
+  const out = new Map<string, Block>()
+  for (const [id, b] of blocks) if (id.startsWith('partition-tables/')) out.set(id.slice('partition-tables/'.length), b)
+  return out
 }
 
 /** What the product resolves `key` to — instance blocks, then what
@@ -680,7 +687,7 @@ export function validateProduct(
     warnings.push({ level: 'warning', ...ctx, message: `exclude: '${id}' is not a default of this product` })
   }
   // The same normalization the generator applies — see framework-rules.ts.
-  const ruledGiven = applyFrameworkRules(given, frameworkBlocks)
+  const ruledGiven = applyFrameworkRules(given, frameworkBlocks, partitionTablesOf(blocks))
   const product = withDefaults(ruledGiven, frameworkBlocks, baseDefaults)
 
   if (!product.id) {
@@ -715,23 +722,21 @@ export function validateProduct(
   }
   // The partitions the frameworks need (`partitions:`), against what the
   // product's table carries (`provides_partitions:`).
-  const tables = new Map<string, Block>()
-  for (const [id, b] of blocks) if (id.startsWith('partition-tables/')) tables.set(id.slice('partition-tables/'.length), b)
   const tableProblem = partitionTableProblem(
     product.partition_table,
     neededPartitions(frameworks, (f) => blocks.get(`frameworks/${f}`)),
-    tables,
+    partitionTablesOf(blocks),
     minTableFlashMb(frameworks),
   )
   if (tableProblem) errors.push({ level: 'error', ...ctx, message: tableProblem })
   if (frameworks.includes('audio')) {
     const table = normalizePartitionTableName(product.partition_table ?? '')
-    const bigTransports = ['matter', 'rainmaker', 'ble_mesh'].filter((f) => frameworks.includes(f))
-    if (bigTransports.length > 0 && table !== '16mb-voice') {
+    const bigTransports = VOICE_BIG_TRANSPORTS.filter((f) => frameworks.includes(f))
+    if (bigTransports.length > 0 && (tableFlashMb(blocks.get(`partition-tables/${table}`)) ?? 0) < 16) {
       errors.push({
         level: 'error',
         ...ctx,
-        message: `audio + ${bigTransports.join('+')} needs 16MB flash (98% OTA-slot fill measured on 8mb-voice) — set partition_table: 16mb-voice`,
+        message: `audio + ${bigTransports.join('+')} needs 16MB flash (98% OTA-slot fill measured on 8mb-voice) — set partition_table: ${voiceTable16(frameworks, (f) => blocks.get(`frameworks/${f}`), partitionTablesOf(blocks))}`,
       })
     }
   }

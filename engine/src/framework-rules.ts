@@ -18,17 +18,27 @@
  *                    one in the Wi-Fi owner list beside it (network.ts) inits
  *                    after it and takes its borrow_sdkconfig — it waits for the
  *                    owner's IP instead of starting Wi-Fi itself.
+ *   partition table  when the product names none: the first table holding
+ *                    every partition its frameworks need (partitions.ts), else
+ *                    a framework's own table.
  *
  * Each of these used to be a validator error telling the composer to fix it by
  * hand — the same fix every time.
  */
 import { networkLenders } from './network.js'
+import { minTableFlashMb, neededPartitions, pickPartitionTable } from './partitions.js'
 import type { Block, Product } from './types.js'
 
 /** `product` with its frameworks' rules applied. `frameworkBlocks` is keyed by
  *  framework name; a framework missing from it contributes nothing (the
  *  validator reports it). */
-export function applyFrameworkRules(product: Product, frameworkBlocks: Map<string, Block>): Product {
+export function applyFrameworkRules(
+  product: Product,
+  frameworkBlocks: Map<string, Block>,
+  /** The bundled partition tables by name; with them, a product that names no
+   *  table gets one holding every partition its frameworks need. */
+  tables?: Map<string, Block>,
+): Product {
   const given = product.frameworks ?? []
   const present = new Set(given)
   const after = new Map<string, Set<string>>()        // framework -> frameworks it inits after
@@ -59,6 +69,12 @@ export function applyFrameworkRules(product: Product, frameworkBlocks: Map<strin
   }
 
   const frameworks = orderFrameworks(given, after)
+  let partition = product.partition_table
+  if (!partition) {
+    const own = frameworks.map(f => frameworkBlocks.get(f)?.partition_table).filter((t): t is string => !!t)
+    const need = new Set(neededPartitions(frameworks, (f) => frameworkBlocks.get(f)).keys())
+    partition = (tables && pickPartitionTable(need, own, tables, minTableFlashMb(frameworks))) || own[0]
+  }
   // The derived keys are their own layer, below the product's fragments and
   // extra_sdkconfig: merged into extra_sdkconfig, a product key that overrides
   // one would keep the derived key's place, and a later member of the same
@@ -66,9 +82,11 @@ export function applyFrameworkRules(product: Product, frameworkBlocks: Map<strin
   const hasDerived = Object.keys(derived).length > 0
   // derived_sdkconfig is the engine's: a value the product wrote itself is
   // dropped (the validator warns that it is not a product key).
-  const changed = frameworks.some((f, i) => f !== given[i]) || hasDerived || product.derived_sdkconfig !== undefined
+  const changed = frameworks.some((f, i) => f !== given[i]) ||
+    partition !== product.partition_table || hasDerived || product.derived_sdkconfig !== undefined
   if (!changed) return product
   const out: Product = { ...product, frameworks }
+  if (partition) out.partition_table = partition
   if (hasDerived) out.derived_sdkconfig = derived
   else delete out.derived_sdkconfig
   return out

@@ -729,6 +729,11 @@ for bd in sorted((ROOT / 'code_blocks' / 'frameworks').iterdir()):
             for f in rule.get('any') or []:
                 if not (ROOT / 'code_blocks' / 'frameworks' / str(f) / 'block.yml').is_file():
                     err(f'frameworks/{bd.name}', f'with_frameworks.any: "{f}" is not a framework (code_blocks/frameworks/)')
+    # A framework's own partition_table must be a bundled table, or every
+    # product of the framework fails at generation.
+    pt = fd.get('partition_table')
+    if pt is not None and not (ROOT / 'code_blocks' / 'partition-tables' / str(pt) / 'partitions.csv').is_file():
+        err(f'frameworks/{bd.name}', f'partition_table: "{pt}" is not a bundled partition table (code_blocks/partition-tables/)')
 
 # DEPRECATED COMPONENTS: base_firmware/deprecated_components.yml is read by the
 # platform's component tools, so its shape is checked here, and no block may

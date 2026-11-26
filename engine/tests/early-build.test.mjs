@@ -29,6 +29,17 @@ function scaffold(t, { flashMb = 4, devices = '' } = {}) {
   })
   writeBlock('frameworks/voice', { early_build: { partition_table: '8mb-voice', min_flash_mb: 8 } })
   writeBlock('frameworks/net', {})
+  writeBlock('frameworks/audio', { partitions: ['model'], early_build: { partition_table: '8mb-voice' } })
+  writeBlock('frameworks/matter', {})
+  for (const [name, mb] of [['8mb-voice', 8], ['16mb-voice', 16]]) {
+    const dir = join(blocks, 'partition-tables', name)
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(join(dir, 'block.yml'), JSON.stringify({
+      id: `partition-tables/${name}`, kind: 'partition_table', description: name,
+      sdkconfig: { [`CONFIG_ESPTOOLPY_FLASHSIZE_${mb}MB`]: 'y' }, provides_partitions: ['nvs', 'ota_0', 'model'],
+    }))
+    writeFileSync(join(dir, 'partitions.csv'), 'nvs, data, nvs, , 0x6000,\n')
+  }
   const boardDir = join(root, 'boards', 'pack', 'demo_board')
   mkdirSync(boardDir, { recursive: true })
   writeFileSync(join(boardDir, 'board_info.yaml'), 'board: demo_board\nchip: esp32s3\n')
@@ -69,4 +80,12 @@ test('a partition table is set, and a board below min_flash_mb is skipped', asyn
   const small = scaffold(t, { flashMb: 4 })
   const skip = await earlyBuildComposition(small.paths, { frameworks: ['voice'], chip: 'esp32s3', board: small.board })
   assert.match(skip.skip, /needs 8 MB of flash; the board has 4 MB/)
+})
+
+test('voice beside a big transport warms up on the 16 MB table the product would get', async (t) => {
+  const { paths, board } = scaffold(t, { flashMb: 16 })
+  const both = await earlyBuildComposition(paths, { frameworks: ['audio', 'matter'], chip: 'esp32s3', board })
+  assert.equal(both.product.partition_table, '16mb-voice')
+  const alone = await earlyBuildComposition(paths, { frameworks: ['audio'], chip: 'esp32s3', board })
+  assert.equal(alone.product.partition_table, '8mb-voice')
 })

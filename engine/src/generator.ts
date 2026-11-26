@@ -30,7 +30,6 @@ import { loadBlock, loadBoardFile, type CatalogPaths } from './loader.js'
 import { boardProvidesBus, boardsRoot, deviceRequirementMisses, findBoardDir } from './validator.js'
 import { CHIP_MODULES, normalizeChipTarget } from './hardware.js'
 import { loadBaseDefaults, withDefaults } from './defaults.js'
-import { minTableFlashMb, neededPartitions, normalizePartitionTableName, partitionTableProblem } from './partitions.js'
 import { DEVICE_DATA_FILE, type DeviceDataRow, collectDeviceData, deviceDataCsv } from './device-data.js'
 import {
   collectParamIds,
@@ -48,6 +47,7 @@ import { genAppWebuiCpp } from './frameworks/webui.js'
 import { genAppMqttCpp } from './frameworks/mqtt.js'
 import { genAppAgentsCpp } from './frameworks/agents.js'
 import { genAppAudioCpp } from './frameworks/audio.js'
+import { minTableFlashMb, neededPartitions, normalizePartitionTableName, partitionTableProblem, tableFlashMb, VOICE_BIG_TRANSPORTS, voiceTable16 } from './partitions.js'
 import { applyFrameworkRules } from './framework-rules.js'
 
 // Kept on this module's public surface: the platform and the tests import them from here.
@@ -194,10 +194,11 @@ export async function generate(paths: GeneratorPaths, input: GenerateInput): Pro
   const asGiven = input.product.partition_table
     ? { ...input.product, partition_table: normalizePartitionTableName(input.product.partition_table) }
     : { ...input.product }
-  // What the frameworks say about each other (init order, pairing sdkconfig),
-  // then the defaults — see framework-rules.ts.
+  // What the frameworks say about each other (init order, pairing sdkconfig,
+  // their partition table), then the defaults — see framework-rules.ts.
   const frameworkBlocks = await loadFrameworkBlocks(paths, asGiven.frameworks ?? [])
-  const ruled = applyFrameworkRules(asGiven, frameworkBlocks)
+  const partitionTables = await loadPartitionTables(paths)
+  const ruled = applyFrameworkRules(asGiven, frameworkBlocks, partitionTables)
   const baseDefaults = await loadBaseDefaults(paths.baseFirmwareDir)
   const product = withDefaults(ruled, frameworkBlocks, baseDefaults)
 
@@ -400,22 +401,16 @@ export async function generate(paths: GeneratorPaths, input: GenerateInput): Pro
   //  - audio + a big transport doesn't fit 8mb-voice's 2.25MB OTA slots
   //    (MEASURED: minimal Matter+esp-sr = 2,313,680B in 2,359,296B — 98%);
   //    16mb-voice (3.5MB slots) is the deliberate path for 16MB hardware.
-  // The partitions the frameworks need (`partitions:`, voice's `model`),
-  // against what the product's table carries (`provides_partitions:`).
-  const tableProblem = partitionTableProblem(
-    product.partition_table,
-    neededPartitions(product.frameworks, (f) => frameworkBlocks.get(f)),
-    await loadPartitionTables(paths),
-    minTableFlashMb(product.frameworks),
-  )
+  const partitionNeed = neededPartitions(product.frameworks, (f) => frameworkBlocks.get(f))
+  const tableProblem = partitionTableProblem(product.partition_table, partitionNeed, partitionTables, minTableFlashMb(product.frameworks))
   if (tableProblem) throw new Error(`product '${product.id}': ${tableProblem}`)
   if (product.frameworks.includes('audio')) {
-    const bigTransports = ['matter', 'rainmaker', 'ble_mesh'].filter(f => product.frameworks.includes(f))
-    if (bigTransports.length > 0 && product.partition_table !== '16mb-voice') {
+    const bigTransports = VOICE_BIG_TRANSPORTS.filter(f => product.frameworks.includes(f))
+    if (bigTransports.length > 0 && (tableFlashMb(partitionTables.get(product.partition_table ?? '')) ?? 0) < 16) {
       throw new Error(
         `product '${product.id}' combines audio with ${bigTransports.join('+')} — that needs ` +
         `16MB flash (audio+${bigTransports[0]} fills 98% of 8mb-voice's OTA slot, measured). ` +
-        `Set partition_table: 16mb-voice (requires a 16MB board).`,
+        `Set partition_table: ${voiceTable16(product.frameworks, (f) => frameworkBlocks.get(f), partitionTables)} (requires a 16MB board).`,
       )
     }
     //  - NO per-chip rule: audio alone is ~1.35 MB on the esp32s3, esp32p4 and
@@ -458,7 +453,7 @@ export async function generate(paths: GeneratorPaths, input: GenerateInput): Pro
     }
     if (needed > boardFacts.flashBytes && (named || !product.partition_table)) {
       throw new Error(
-        `product '${product.id}' sets partition_table '${product.partition_table ?? '(default)'}', ` +
+        `product '${product.id}' ${asGiven.partition_table || !product.partition_table ? 'sets' : 'gets, from what its frameworks need,'} partition_table '${product.partition_table ?? '(default)'}', ` +
         `which needs ${mib(needed)} of flash, but board '${bmgrBoard}' has ` +
         `${mib(boardFacts.flashBytes)} (${boardFacts.flashSymbol} in ` +
         `${path.join(boardFacts.dir, BOARD_SDKCONFIG)}). The board owns the flash size; ` +
@@ -1568,7 +1563,7 @@ export function partitionTableEnd(csv: string): number {
 
 /** The bundled partition-table blocks by name — what partitions.ts matches
  *  framework needs against. */
-async function loadPartitionTables(paths: GeneratorPaths): Promise<Map<string, Block>> {
+export async function loadPartitionTables(paths: GeneratorPaths): Promise<Map<string, Block>> {
   const out = new Map<string, Block>()
   for (const name of await bundledPartitionTables(paths)) {
     try { out.set(name, await loadBlock(paths, `partition-tables/${name}`)) } catch { /* not a block */ }

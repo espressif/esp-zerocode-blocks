@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // What a framework says about the others in a product (with_frameworks,
-// the network it rides).
+// partition_table, the network it rides).
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { join, dirname } from 'node:path'
@@ -48,6 +48,11 @@ test('a pairing adds its sdkconfig as a layer of its own, under the product\'s k
   assert.equal(kept.derived_sdkconfig.CONFIG_APP_WEBRTC_NETWORK_EXTERNAL, 'y')
   const alone = eng.applyFrameworkRules(product({ frameworks: ['vision', 'webrtc'] }), fw(['vision', 'webrtc']))
   assert.equal(alone.derived_sdkconfig, undefined)
+})
+
+test("a framework's partition table is used only when the product names none", () => {
+  assert.equal(eng.applyFrameworkRules(product({ frameworks: ['vision'] }), fw(['vision'])).partition_table, '8mb-camera')
+  assert.equal(eng.applyFrameworkRules(product({ frameworks: ['vision'], partition_table: '16mb' }), fw(['vision'])).partition_table, '16mb')
 })
 
 test('a framework later in the Wi-Fi owner list rides an earlier one: after it, with its borrow keys', () => {
