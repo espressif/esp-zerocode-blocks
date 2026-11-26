@@ -22,10 +22,10 @@ board_choice_prefixes: [CONFIG_CAMERA_*_DEFAULT_FMT_]
 # that runs the camera itself (drivers/ml_person_detect) cannot sit beside
 # vision: the validator refuses the second camera owner.
 defaults: [device_types/camera]
-# The partition table a vision product gets when it names none: 8 MB, 2 x 3.125 MB
-# OTA slots and the `storage` SPIFFS partition the KVS app_common component
-# mounts. Every board vision claims has 8 MB of flash or more.
-partition_table: 8mb-camera
+# The partition table a vision product gets when it names none: 8 MB with
+# 2 x 3 MB OTA slots (a motion product on the S3 measures about 1.2 MB). Every
+# board vision claims has 8 MB of flash or more.
+partition_table: 8mb
 # The board's camera is brought up by media_stream through the board's BSP, not
 # by esp-board-manager — so on a board product the board manager leaves the
 # camera device alone, and with it every device and bus that shares the
@@ -72,7 +72,7 @@ board_device_sdkconfig:
       CONFIG_MEDIA_STREAM_DVP_D6_PIN: "{{config.dvp_config.data_io.data_io_6}}"
       CONFIG_MEDIA_STREAM_DVP_D7_PIN: "{{config.dvp_config.data_io.data_io_7}}"
 early_build:
-  partition_table: 8mb-camera
+  partition_table: 8mb
   min_flash_mb: 8
 
 # This is a "framework" block. The generator processes product.frameworks:

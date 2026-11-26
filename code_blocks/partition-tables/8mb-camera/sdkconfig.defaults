@@ -1,9 +1,0 @@
-# The table ends at the 8MB boundary; base_firmware defaults every target to
-# 4MB, so the block that ships the layout also ships the matching flash size
-# (choice symbol — emitted after the base file's 4MB, so it wins).
-#
-# Only the choice member, deliberately. CONFIG_ESPTOOLPY_FLASHSIZE (the string)
-# is a SUBSTRING of CONFIG_ESPTOOLPY_FLASHSIZE_4MB, which every per-chip base file
-# sets — the generator's naive `existing.includes(k)` filter would therefore drop
-# it silently. Kconfig derives the string from the choice anyway.
-CONFIG_ESPTOOLPY_FLASHSIZE_8MB="y"

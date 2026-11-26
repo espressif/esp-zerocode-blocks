@@ -6,7 +6,7 @@
 # Plain kconfig syntax: this file is copied verbatim, so bools are unquoted.
 
 # Flash mode/speed only. Flash SIZE belongs to the partition table
-# (partition-tables/8mb-camera ships it). The S3-EYE ships 8 MB.
+# (partition-tables/8mb ships it). The S3-EYE ships 8 MB.
 CONFIG_ESPTOOLPY_FLASHMODE_QIO=y
 CONFIG_ESPTOOLPY_FLASHFREQ_80M=y
 
