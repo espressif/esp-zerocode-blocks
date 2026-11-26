@@ -86,6 +86,8 @@ Other product.yml fields:
 - `sdkconfig_fragments: [coredump]` — picks sdkconfig-fragment blocks
 - `extra_sdkconfig: { CONFIG_X: y }` — final per-product overrides
 - `ci_chips: [esp32c6]` — chips CI builds this product on (absent = CI picks)
+- `frame_routes: [{ from: CAMERA, to: VIEW }]` — frames from a source instance
+  into a sink instance (see **Frames and frame routes**)
 
 **A product.yml NEVER names a board.** The catalog says what a product DOES;
 what hardware it runs on is a property of a user's product, and lives in a
@@ -458,6 +460,38 @@ gap is latent by nature: the block is fine in every product it has been tried
 in and breaks the day it is the only one in its file. Two blocks still carried
 it when the rule was written — `drivers/ds18b20` and
 `behaviors/identify_relay_click` — and the rule found exactly those two.
+
+## Frames and frame routes
+
+The contract is `base_firmware/components/app_config/include/app_frame.h`.
+A frame says what it is: raw pixels (`rgb565`, `rgb565_be`, `rgb888`, `gray8`,
+with size and stride) or one encoded unit (`h264`, `h265`, `mjpeg`), plus
+`APP_FRAME_SYNC` where a reader can start (an encoded unit that decodes on its
+own; every raw frame). A block that PRODUCES frames declares `frame_source:
+{symbol, header, component, formats}` and exports a `const app_frame_source_t`
+(open/acquire/release, optional set_active); one that CONSUMES them declares
+`frame_sink: {show, header, component, formats, width, height, fps, active,
+needs_route}` (strings are templates rendered with its cfg; width/height/fps are
+C expressions) and exports `esp_err_t <show>(const app_frame_t *)`. A product
+connects them by prefix and nothing else:
+
+```yaml
+frame_routes:
+  - { from: CAMERA, to: MOTION }                 # instance prefixes
+  - { from: CAMERA, to: VIEW, fps: 10, format: rgb565 }   # format: when both sides offer several
+```
+
+The generator writes `components/app_frames` (one pump task per route: open the
+source with the negotiated format at the sink's size and rate, acquire → show →
+release) and splices `app_frames_init()` into app_main after the frameworks; a
+product without routes is byte-identical. The format is the route's own, else
+the sink's first that the source delivers. A sink with `active` is asked before
+every pull: while it answers false the pump pulls nothing and calls the source's
+`set_active(false)`, and the source stops delivering to that route.
+`checkFrameRoutes` (engine/src/frame-routes.ts) is the one resolver for the
+validator and the generator: an unknown prefix, the wrong side, a malformed
+route, a sink fed twice, no format in common, or a `needs_route` sink left
+unrouted is an error naming the product's sources and sinks.
 
 ## Boards (`board.yaml` + `bmgr:`)
 

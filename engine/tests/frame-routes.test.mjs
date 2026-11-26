@@ -1,0 +1,202 @@
+#!/usr/bin/env node --test
+// SPDX-FileCopyrightText: 2026 Espressif Systems (Shanghai) CO LTD
+//
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * Unit tests for `frame_routes:` — a frame source instance's frames into a
+ * frame sink instance, both named by prefix (app_frame.h has the contract).
+ *
+ * What each test is really guarding:
+ *
+ *   - a route that names nothing, or names the wrong side, is refused at
+ *     VALIDATION with the sources and sinks the product does have — the
+ *     failure it replaces is a screen that stays black on the bench;
+ *   - the generator writes the pump only for a product that routes, so every
+ *     other product's app_main.cpp is byte-identical to before;
+ *   - the pump asks the source for what the SINK wants (a format both sides
+ *     support, the sink's rendered size and rate), which is what lets a
+ *     converting source do the work;
+ *   - a sink with no other input (needs_route) composed without a route is
+ *     refused — it would build, boot and never see a frame.
+ */
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, existsSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, dirname } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const ROOT = dirname(dirname(dirname(fileURLToPath(import.meta.url))))
+const { generate, validateProduct } = await import(join(ROOT, 'engine/dist/index.js'))
+
+/* ── fixtures ────────────────────────────────────────────────────────── */
+
+const SOURCE = {
+  id: 'drivers/fx_source', kind: 'driver', description: 'a frame source',
+  frame_source: { symbol: 'fx_frames', header: 'fx_source.h', component: 'app_fx', formats: ['rgb565', 'rgb888', 'h264'] },
+}
+const SINK = {
+  id: 'drivers/fx_sink', kind: 'driver', description: 'a frame sink',
+  params: { width: { type: 'int', default: 64 }, height: { type: 'int', default: 48 } },
+  frame_sink: {
+    show: '{{prefix_lc}}_show', header: 'app_config.h', component: 'app_display',
+    formats: ['gray8', 'rgb565'], width: '{{cfg.width}}', height: '{{cfg.height}}',
+  },
+}
+const GREY_SINK = { ...SINK, id: 'drivers/fx_grey_sink', frame_sink: { ...SINK.frame_sink, formats: ['gray8'] } }
+const WRITER = {
+  id: 'drivers/fx_writer', kind: 'driver', description: 'takes anything, only from a route',
+  frame_sink: { show: '{{prefix_lc}}_show', active: '{{prefix_lc}}_active', header: 'app_config.h', component: 'app_logic', needs_route: true },
+}
+const PLAIN = { id: 'drivers/fx_plain', kind: 'driver', description: 'neither' }
+
+const BLOCKS = new Map([SOURCE, SINK, GREY_SINK, WRITER, PLAIN].map((b) => [b.id, b]))
+
+const product = (instances, frame_routes) => ({
+  id: 'fx-product', name: 'fx', description: 'fx', keywords: [], frameworks: [], instances,
+  ...(frame_routes === undefined ? {} : { frame_routes }),
+})
+const inst = (block, prefix, cfg = {}) => ({ block, prefix, cfg })
+const both = [inst('drivers/fx_source', 'CAM'), inst('drivers/fx_sink', 'VIEW')]
+
+const errs = (p) => validateProduct(p, BLOCKS).errors.map((e) => e.message).filter((m) => /frame_routes/.test(m))
+const warns = (p) => validateProduct(p, BLOCKS).warnings.map((e) => e.message).filter((m) => /frame_routes/.test(m))
+
+/* ── validation ──────────────────────────────────────────────────────── */
+
+test('a route from a source to a sink is valid', () => {
+  assert.deepEqual(errs(product(both, [{ from: 'CAM', to: 'VIEW', fps: 10 }])), [])
+  assert.deepEqual(warns(product(both, [{ from: 'CAM', to: 'VIEW' }])), [])
+})
+
+test('a route to a prefix nobody has names the sinks the product does have', () => {
+  const m = errs(product(both, [{ from: 'CAM', to: 'SCREEN' }]))
+  assert.equal(m.length, 1)
+  assert.match(m[0], /no instance has the prefix 'SCREEN'.*frame sinks in this product: VIEW \(drivers\/fx_sink\)/)
+})
+
+test('a route from an instance that is not a frame source is refused', () => {
+  const p = product([...both, inst('drivers/fx_plain', 'PLAIN')], [{ from: 'PLAIN', to: 'VIEW' }])
+  assert.match(errs(p)[0], /'PLAIN' is drivers\/fx_plain, which is not a frame source.*CAM \(drivers\/fx_source\)/)
+})
+
+test('frame_routes must be a list of from/to maps', () => {
+  assert.match(errs(product(both, { from: 'CAM', to: 'VIEW' }))[0], /frame_routes must be a list/)
+  assert.match(errs(product(both, [{ from: 'CAM' }]))[0], /needs from: and to:/)
+  assert.match(errs(product(both, [{ from: 'CAM', to: 'VIEW', rate: 5 }]))[0], /unknown key\(s\) rate/)
+  assert.match(errs(product(both, [{ from: 'CAM', to: 'VIEW', fps: 0 }]))[0], /fps must be a whole number/)
+})
+
+test('one sink fed by two routes is refused', () => {
+  const p = product([...both, inst('drivers/fx_source', 'CAM2')],
+    [{ from: 'CAM', to: 'VIEW' }, { from: 'CAM2', to: 'VIEW' }])
+  assert.match(errs(p).at(-1), /VIEW is fed by 2 routes \(from CAM, CAM2\)/)
+})
+
+test('a sink and a source with no format in common are refused', () => {
+  const p = product([inst('drivers/fx_source', 'CAM'), inst('drivers/fx_grey_sink', 'G')], [{ from: 'CAM', to: 'G' }])
+  assert.match(errs(p)[0], /CAM delivers rgb565\/rgb888\/h264 and G takes gray8 — nothing in common/)
+})
+
+test('a route may name its format, which both sides must support', () => {
+  const ok = product([inst('drivers/fx_source', 'CAM'), inst('drivers/fx_writer', 'REC')], [{ from: 'CAM', to: 'REC', format: 'h264' }])
+  assert.deepEqual(errs(ok), [])
+  const bad = product(both, [{ from: 'CAM', to: 'VIEW', format: 'h264' }])
+  assert.match(errs(bad)[0], /format h264 — CAM delivers rgb565\/rgb888\/h264 and VIEW takes gray8\/rgb565/)
+  assert.match(errs(product(both, [{ from: 'CAM', to: 'VIEW', format: 'jpeg' }]))[0], /format 'jpeg' is not one of/)
+})
+
+test('a sink that needs a route and has none is refused, naming a source to route', () => {
+  const p = product([inst('drivers/fx_source', 'CAM'), inst('drivers/fx_writer', 'REC')])
+  assert.match(errs(p)[0], /drivers\/fx_writer \(prefix=REC\) takes its frames from a route and has none[\s\S]*- \{ from: CAM, to: REC \}/)
+})
+
+/* ── generation ──────────────────────────────────────────────────────── */
+
+const APP_MAIN = `#include "app_driver.h"
+{{main_includes}}
+
+extern "C" void app_main(void)
+{
+{{main_init}}
+}
+`
+
+function scaffold(t) {
+  const root = mkdtempSync(join(tmpdir(), 'zc-gen-frames-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const base = join(root, 'base_firmware')
+  mkdirSync(join(base, 'main'), { recursive: true })
+  writeFileSync(join(base, 'main/app_main.cpp'), APP_MAIN)
+  writeFileSync(join(base, 'main/CMakeLists.txt'), 'idf_component_register(SRCS "app_main.cpp"\n    PRIV_REQUIRES app_driver\n)\n')
+  writeFileSync(join(base, 'main/idf_component.yml'), 'dependencies: {}\n')
+  writeFileSync(join(base, 'partitions.csv'), 'factory, app, factory, 0x10000, 0x100000,\n')
+  writeFileSync(join(base, 'sdkconfig.defaults'), '# base\n')
+  const templates = join(root, 'templates')
+  mkdirSync(join(templates, 'product_configurations'), { recursive: true })
+  for (const b of BLOCKS.values()) {
+    mkdirSync(join(templates, 'code_blocks', b.id), { recursive: true })
+    writeFileSync(join(templates, 'code_blocks', b.id, 'block.yml'), JSON.stringify(b, null, 2))
+  }
+  return { paths: { templatesDir: templates, baseFirmwareDir: base }, outDir: join(root, 'out') }
+}
+
+test('a routing product gets the pump, asking the source for a shared format at the sink\'s size', async (t) => {
+  const { paths, outDir } = scaffold(t)
+  const p = product([inst('drivers/fx_source', 'CAM'), inst('drivers/fx_sink', 'VIEW', { width: 224 }), inst('drivers/fx_writer', 'REC')],
+    [{ from: 'CAM', to: 'VIEW', fps: 10 }, { from: 'CAM', to: 'REC', format: 'h264' }])
+  await generate(paths, { product: p, board: null, chip: 'esp32s3', outDir })
+
+  const cpp = readFileSync(join(outDir, 'components/app_frames/app_frames.cpp'), 'utf-8')
+  assert.match(cpp, /#include "fx_source\.h"/)
+  // gray8 is the sink's first choice, but the source cannot deliver it: rgb565.
+  assert.match(cpp, /\{ "CAM -> VIEW", &fx_frames, view_show, NULL,\s+\{ APP_FRAME_RGB565, \(uint16_t\)\(224\), \(uint16_t\)\(48\), \(uint8_t\)\(10\), "CAM -> VIEW" \} \}/)
+  assert.match(cpp, /\{ "CAM -> REC", &fx_frames, rec_show, rec_active,\s+\{ APP_FRAME_H264, \(uint16_t\)\(0\), \(uint16_t\)\(0\), \(uint8_t\)\(0\), "CAM -> REC" \} \}/)
+  // The route task can start the camera, so it gets the stack the camera's own start path needs,
+  // and a refused set_active leaves the state unchanged so the next pass retries it.
+  assert.match(cpp, /xTaskCreate\(zc_frame_route_task, "zc_route", 8192,/)
+  assert.match(cpp, /if \(set_err != ESP_OK\) \{[\s\S]*?continue;\s*\}\s*refused = false;\s*first = false;\s*on = want;/)
+  const cmake = readFileSync(join(outDir, 'components/app_frames/CMakeLists.txt'), 'utf-8')
+  assert.match(cmake, /PRIV_REQUIRES app_config app_fx app_display app_logic/)
+
+  const main = readFileSync(join(outDir, 'main/app_main.cpp'), 'utf-8')
+  assert.match(main, /#include "app_frames.h"/)
+  assert.match(main, /ESP_ERROR_CHECK\(app_frames_init\(\)\);/)
+  assert.match(readFileSync(join(outDir, 'main/CMakeLists.txt'), 'utf-8'), /PRIV_REQUIRES .*app_frames/)
+})
+
+test('a product without routes gets no pump and an untouched app_main', async (t) => {
+  const { paths, outDir } = scaffold(t)
+  await generate(paths, { product: product(both), board: null, chip: 'esp32s3', outDir })
+  assert.equal(existsSync(join(outDir, 'components/app_frames')), false)
+  const main = readFileSync(join(outDir, 'main/app_main.cpp'), 'utf-8')
+  assert.doesNotMatch(main, /frames/)
+})
+
+test('generation refuses an unresolved route even without validation', async (t) => {
+  const { paths, outDir } = scaffold(t)
+  await assert.rejects(
+    generate(paths, { product: product(both, [{ from: 'NOPE', to: 'VIEW' }]), board: null, chip: 'esp32s3', outDir }),
+    /no instance has the prefix 'NOPE'/,
+  )
+})
+
+/* ── a source with a limited number of raw consumers ─────────────────── */
+
+test('one raw route too many for its source is refused, naming the key that would fit it; encoded routes do not count', () => {
+  const CAM = { ...SOURCE, id: 'drivers/fx_cam', frame_source: { ...SOURCE.frame_source, max_raw: { sdkconfig: 'CONFIG_FX_BUFFERS', default: 6, minus: 4 } } }
+  const blocks = new Map([...BLOCKS, [CAM.id, CAM]])
+  const sinks = ['A', 'B', 'C'].map((p) => inst('drivers/fx_sink', p))
+  const p = (n, over = {}) => ({
+    ...product([inst('drivers/fx_cam', 'CAM'), ...sinks.slice(0, n), inst('drivers/fx_writer', 'REC')],
+      [...sinks.slice(0, n).map((s) => ({ from: 'CAM', to: s.prefix })), { from: 'CAM', to: 'REC', format: 'h264' }]),
+    ...over,
+  })
+  const routeErrs = (prod) => validateProduct(prod, blocks).errors.map((e) => e.message).filter((m) => /raw routes/.test(m))
+  assert.deepEqual(routeErrs(p(2)), [])
+  const m = routeErrs(p(3))
+  assert.equal(m.length, 1)
+  assert.match(m[0], /CAM feeds 3 raw routes \(to A, B, C\) and has room for 2 \(CONFIG_FX_BUFFERS=6 − 4\) — set extra_sdkconfig CONFIG_FX_BUFFERS: 7 to fit them/)
+  assert.deepEqual(routeErrs(p(3, { extra_sdkconfig: { CONFIG_FX_BUFFERS: 7 } })), [])
+})

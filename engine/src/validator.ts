@@ -25,6 +25,7 @@ import { minTableFlashMb, neededPartitions, normalizePartitionTableName, partiti
 import { productKeyLookup, unknownExcludes, withDefaults } from './defaults.js'
 import { checkDeviceDataDecl, collectDeviceData } from './device-data.js'
 import { networkLenders } from './network.js'
+import { checkFrameRoutes } from './frame-routes.js'
 import { applyFrameworkRules } from './framework-rules.js'
 import {
   type Block,
@@ -644,7 +645,7 @@ export function redundantNetwork(
 /** The keys a product.yml may carry (the Product interface). Anything else
  *  is ignored by the generator — silently, until now: a product asked for
  *  PSRAM under `sdkconfig:` and built without it. */
-export const PRODUCT_KEYS = ['id', 'name', 'description', 'keywords', 'internal', 'frameworks', 'instances', 'exclude', 'ci_chips', 'partition_table', 'sdkconfig_fragments', 'extra_sdkconfig', 'product_metadata', 'params'] as const
+export const PRODUCT_KEYS = ['id', 'name', 'description', 'keywords', 'internal', 'frameworks', 'instances', 'exclude', 'ci_chips', 'partition_table', 'sdkconfig_fragments', 'extra_sdkconfig', 'product_metadata', 'params', 'frame_routes'] as const
 
 /** The known key an unknown one most likely meant: a known key that contains
  *  it or that it contains (`sdkconfig` → `extra_sdkconfig`, `sdkconfig_fragment`
@@ -709,6 +710,19 @@ export function validateProduct(
   ]
   for (const message of collectDeviceData(deviceDataBlocks).errors) {
     errors.push({ level: 'error', ...ctx, message })
+  }
+
+  // FRAME ROUTES — a source's frames into a sink, both named by prefix. Over
+  // the instances after defaults, so vision's default camera (CAMERA) is a
+  // source a product can route without listing it. Same resolver as the
+  // generator (frame-routes.ts).
+  {
+    const ends = product.instances
+      .filter(i => i.block && blocks.get(i.block))
+      .map(i => ({ prefix: i.prefix, block: blocks.get(i.block)! }))
+    const routes = checkFrameRoutes((given as { frame_routes?: unknown }).frame_routes, ends, productKeyLookup(product, blocks))
+    for (const message of routes.errors) errors.push({ level: 'error', ...ctx, message })
+    for (const message of routes.warnings) warnings.push({ level: 'warning', ...ctx, message })
   }
 
   // FLASH-BUDGET GATES (audio) — same rules the generator enforces, surfaced

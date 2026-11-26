@@ -31,7 +31,7 @@ import {
 import { loadBlock, loadBoardFile, type CatalogPaths } from './loader.js'
 import { boardProvidesBus, boardsRoot, deviceRequirementMisses, findBoardDir } from './validator.js'
 import { CHIP_MODULES, normalizeChipTarget } from './hardware.js'
-import { loadBaseDefaults, withDefaults } from './defaults.js'
+import { loadBaseDefaults, productKeyLookup, withDefaults } from './defaults.js'
 import { DEVICE_DATA_FILE, type DeviceDataRow, collectDeviceData, deviceDataCsv } from './device-data.js'
 import {
   collectParamIds,
@@ -51,6 +51,7 @@ import { genAppAgentsCpp } from './frameworks/agents.js'
 import { genAppAudioCpp } from './frameworks/audio.js'
 import { minTableFlashMb, neededPartitions, normalizePartitionTableName, partitionTableProblem, tableFlashMb, VOICE_BIG_TRANSPORTS, voiceTable16 } from './partitions.js'
 import { applyFrameworkRules } from './framework-rules.js'
+import { checkFrameRoutes, type ResolvedRoute, type RouteEnd } from './frame-routes.js'
 
 // Kept on this module's public surface: the platform and the tests import them from here.
 export { normalizePartitionTableName } from './partitions.js'
@@ -281,7 +282,24 @@ export async function generate(paths: GeneratorPaths, input: GenerateInput): Pro
   // — when the board carries a panel — app_display.cpp, and nothing else, so
   // that a product with no board definition and one with it differ only there.
   const boardExtras: RenderedInstance[] = bmgrBoard ? [boardRendered(bmgrBoard, boardFacts)] : []
-
+  // Frame routes: the validator's resolver again, because a host may generate
+  // without validating — and an unresolved route builds and boots to a black
+  // screen. Like the board, the pump is a synthetic contributor that reaches
+  // only main (its init) and its own component.
+  // A route's size limit can name a Kconfig key the product sets in a fragment.
+  const fragmentBlocks = new Map<string, Block>()
+  for (const frag of product.sdkconfig_fragments ?? []) {
+    try { fragmentBlocks.set(`sdkconfig-fragments/${frag}`, await loadBlock(paths, `sdkconfig-fragments/${frag}`)) } catch { /* reported with the sdkconfig */ }
+  }
+  const frameCheck = checkFrameRoutes(
+    product.frame_routes,
+    rendered.filter(r => r.prefix).map(r => ({ prefix: r.prefix, block: r.block, cfg: r.cfg })),
+    productKeyLookup(product, fragmentBlocks),
+  )
+  if (frameCheck.errors.length) {
+    throw new Error(`product '${product.id}': ${frameCheck.errors.join('\n')}`)
+  }
+  const framesExtras: RenderedInstance[] = frameCheck.routes.length ? [framesRendered(frameCheck.routes)] : []
   const deviceData = collectDeviceData(rendered.map(r => ({ id: r.block.id, block: r.block })), input.deviceData)
   if (deviceData.errors.length > 0) {
     throw new Error(`product '${product.id}' has invalid device data declarations:\n  - ${deviceData.errors.join('\n  - ')}`)
@@ -366,7 +384,9 @@ export async function generate(paths: GeneratorPaths, input: GenerateInput): Pro
   // The board's INCLUDE goes first in main_includes; its INIT is not in
   // main_init at all — it renders into {{board_init}}, which sits above
   // app_driver_init(). See boardRendered().
-  const mainRendered = [...boardExtras, ...rendered]
+  // The frame routes last: their init runs after the frameworks that produce
+  // and show the frames are up.
+  const mainRendered = [...boardExtras, ...rendered, ...framesExtras]
   appMain = appMain.replace('{{main_includes}}', collectSlot(mainRendered, 'main_includes'))
   appMain = appMain.replace('{{main_init}}', collectSlot(mainRendered, 'main_init', 4))
   const boardInit = collectSlot(boardExtras, 'board_init', 4)
@@ -381,7 +401,14 @@ export async function generate(paths: GeneratorPaths, input: GenerateInput): Pro
   )
   await fs.writeFile(mainPath, appMain)
 
-  await applyCmakePrivRequires(outDir, [...rendered, ...boardExtras])
+  if (framesExtras.length) {
+    const app = genAppFrames(frameCheck.routes)
+    await writeFileMk(path.join(outDir, 'components/app_frames/CMakeLists.txt'), app.cmake)
+    await writeFileMk(path.join(outDir, 'components/app_frames/include/app_frames.h'), app.header)
+    await writeFileMk(path.join(outDir, 'components/app_frames/app_frames.cpp'), app.source)
+  }
+
+  await applyCmakePrivRequires(outDir, [...rendered, ...boardExtras, ...framesExtras])
 
   // Record the resolved bmgr board where the BUILD step can read it without
   // re-parsing anything. The build runs against the generated tree alone (the
@@ -1729,6 +1756,188 @@ function boardDisplayNodeInit(board: string, lcd: BoardDevice, touch: BoardDevic
         }
     }
 }`
+}
+
+/** The frame-route pump's contribution to main: its include and its init. */
+function framesRendered(routes: ResolvedRoute[]): RenderedInstance {
+  return {
+    block: {
+      id: '_frames',
+      kind: 'framework',
+      description: `${routes.length} frame route(s)`,
+      cmake_priv_requires: { main: ['app_frames'] },
+    },
+    prefix: 'FRAMES',
+    cfg: {},
+    slots: {
+      main_includes: '#include "app_frames.h"',
+      main_init:
+        '/* Frame routes (template.yaml frame_routes:) — after the frameworks that\n' +
+        ' * produce and show the frames are up. */\n' +
+        'ESP_ERROR_CHECK(app_frames_init());',
+    },
+  }
+}
+
+/** A frame_sink size or rate: a C expression (a number, or a template
+ *  rendered with the sink's cfg — `{{cfg.width}}`, `{{prefix}}_FPS`). Empty =
+ *  0, no preference. */
+function sinkExpr(value: unknown, end: RouteEnd): string {
+  if (value === undefined || value === null || value === '') return '0'
+  return substitute(String(value), { cfg: end.cfg ?? {}, prefix: end.prefix, prefix_lc: end.prefix.toLowerCase() }).trim() || '0'
+}
+
+/**
+ * components/app_frames — one pump task per route. It opens the source asking
+ * for the negotiated format at the sink's size and rate, then hands each frame
+ * to the sink's show function and gives it back. A sink with an `active`
+ * function is asked before every pull; while it answers false the pump pulls
+ * nothing and tells the source (set_active), so a camera stream nobody records
+ * gives the camera back.
+ */
+function genAppFrames(routes: ResolvedRoute[]): { cmake: string; header: string; source: string } {
+  const render = (text: string, end: RouteEnd) =>
+    substitute(text, { cfg: end.cfg ?? {}, prefix: end.prefix, prefix_lc: end.prefix.toLowerCase() })
+  const headers = new Set<string>()
+  const components = new Set<string>(['app_config'])
+  const rows: string[] = []
+  for (const { route, from, to, format } of routes) {
+    const src = from.block.frame_source!
+    const sink = to.block.frame_sink!
+    headers.add(render(src.header, from))
+    headers.add(render(sink.header, to))
+    components.add(render(src.component, from))
+    components.add(render(sink.component, to))
+    const fps = route.fps !== undefined ? String(route.fps) : sinkExpr(sink.fps, to)
+    const active = sink.active ? render(sink.active, to) : 'NULL'
+    rows.push(
+      `    { "${route.from} -> ${route.to}", &${render(src.symbol, from)}, ${render(sink.show, to)}, ${active},\n` +
+      `      { APP_FRAME_${format.toUpperCase()}, (uint16_t)(${sinkExpr(sink.width, to)}), ` +
+      `(uint16_t)(${sinkExpr(sink.height, to)}), (uint8_t)(${fps}), "${route.from} -> ${route.to}" } },`)
+  }
+  const cmake = `# GENERATED from the product's frame_routes: — see app_frames.cpp.
+idf_component_register(
+    SRCS "app_frames.cpp"
+    INCLUDE_DIRS "include"
+    PRIV_REQUIRES ${[...components].join(' ')}
+)
+`
+  const header = `#pragma once
+
+#include "esp_err.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/** Start one pump task per frame route. Never blocks; a route whose source
+ *  refuses to open logs why and stays idle. */
+esp_err_t app_frames_init(void);
+
+#ifdef __cplusplus
+}
+#endif
+`
+  const source = `/*
+ * GENERATED from the product's frame_routes: — do not edit; change the routes.
+ *
+ * Each route pulls frames from a source (an app_frame_source_t) and hands them
+ * to a sink's show function (app_frame.h has the contract). The source is
+ * asked for the format, size and rate the sink wants, so a source that
+ * converts in hardware does the work once, before the frame reaches the sink.
+ */
+#include "app_frames.h"
+#include "app_frame.h"
+#include "app_config.h"
+${[...headers].filter(h => h !== 'app_config.h').map(h => `#include "${h}"`).join('\n')}
+
+#include <freertos/FreeRTOS.h>
+#include <freertos/task.h>
+#include <esp_log.h>
+
+static const char *TAG = "app_frames";
+
+typedef struct {
+    const char               *name;
+    const app_frame_source_t *source;
+    app_frame_show_fn         show;
+    app_frame_active_fn       active;   /* NULL = always wants frames */
+    app_frame_want_t          want;
+} zc_frame_route_t;
+
+static const zc_frame_route_t s_routes[] = {
+${rows.join('\n')}
+};
+
+static void zc_frame_route_task(void *arg)
+{
+    const zc_frame_route_t *r = (const zc_frame_route_t *)arg;
+    void *h = NULL;
+    esp_err_t err = r->source->open(&r->want, &h);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "%s: the source refused to open (%s) — nothing flows on this route",
+                 r->name, esp_err_to_name(err));
+        vTaskDelete(NULL);
+        return;
+    }
+    ESP_LOGI(TAG, "%s: format %d, %ux%u, %u fps", r->name, (int)r->want.format,
+             r->want.width, r->want.height, r->want.fps);
+    /* on: what the source was last told and accepted. A refused change (the
+     * camera failed to start) is retried, and logged once until it succeeds. */
+    bool on = false;
+    bool first = true;
+    bool refused = false;
+    for (;;) {
+        const bool want = r->active ? r->active() : true;
+        if (first || want != on) {
+            esp_err_t set_err = r->source->set_active ? r->source->set_active(h, want) : ESP_OK;
+            if (set_err != ESP_OK) {
+                if (!refused) {
+                    ESP_LOGW(TAG, "%s: the source refused to %s (%s) — retrying", r->name,
+                             want ? "start" : "stop", esp_err_to_name(set_err));
+                }
+                refused = true;
+                vTaskDelay(pdMS_TO_TICKS(1000));
+                continue;
+            }
+            refused = false;
+            first = false;
+            on = want;
+        }
+        if (!on) {
+            vTaskDelay(pdMS_TO_TICKS(100));
+            continue;
+        }
+        app_frame_t frame = {};
+        err = r->source->acquire(h, &frame, 500);
+        if (err == ESP_ERR_TIMEOUT) {
+            continue;
+        }
+        if (err != ESP_OK) {
+            vTaskDelay(pdMS_TO_TICKS(200));
+            continue;
+        }
+        /* A sink that is not ready yet (its screen still coming up) refuses
+         * the frame; the next one is tried. */
+        (void)r->show(&frame);
+        r->source->release(h, &frame);
+    }
+}
+
+/* 8 KB: the first set_active or acquire can start the camera on this task —
+ * sensor probe, ISP and encoder setup — the path webrtc's boot task also
+ * gives 8 KB. */
+esp_err_t app_frames_init(void)
+{
+    for (size_t i = 0; i < sizeof(s_routes) / sizeof(s_routes[0]); i++) {
+        if (xTaskCreate(zc_frame_route_task, "zc_route", 8192, (void *)&s_routes[i], 4, NULL) != pdPASS) {
+            ESP_LOGE(TAG, "%s: no memory for its task", s_routes[i].name);
+        }
+    }
+    return ESP_OK;
+}
+`
+  return { cmake, header, source }
 }
 
 function boardRendered(board: string, facts: BoardFacts | null): RenderedInstance {
