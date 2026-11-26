@@ -42,17 +42,6 @@ if [ -n "${BMGR_PATH:-}" ] && [ ! -d "$BMGR_PATH/esp_board_manager" ]; then
   echo "esp-board-manager: $BMGR_REF → $BMGR_PATH"
 fi
 
-# Only on a chip some KVS-consuming framework claims — a framework whose
-# component manifest names ${KVS_SDK_PATH} — so the other lanes skip the clone.
-kvs_chips() {
-  for m in code_blocks/frameworks/*/components/*/idf_component.yml; do
-    grep -q 'KVS_SDK_PATH' "$m" || continue
-    sed -n 's/^chips: *\[\(.*\)\]/\1/p' "$(dirname "$m")/../../block.yml" | tr ',' ' '
-  done
-}
-if [ -n "${KVS_SDK_PATH:-}" ]; then
-  case " $(kvs_chips | tr '\n' ' ') " in
-    *" $CHIP "*) KVS_SDK_REF="$KVS_SDK_REF" scripts/ci-kvs-sdk.sh ;;
-    *) echo "kvs-sdk: no framework on $CHIP consumes it — skipped" ;;
-  esac
-fi
+# Only on a chip some KVS-consuming framework claims, so the other lanes skip
+# the clone.
+KVS_SDK_REF="$KVS_SDK_REF" scripts/ci-kvs-sdk.sh --for-chip "$CHIP"

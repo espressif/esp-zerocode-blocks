@@ -129,7 +129,8 @@ build_row() {                       # label, product[, chip]
   local log="_logs/$product-$chip.ci.log"
   start=$(date +%s)
   local row
-  if scripts/test-product.sh "$product" --build "$chip" >"$log" 2>&1; then
+  if scripts/ci-kvs-sdk.sh --for-chip "$chip" >"$log" 2>&1 &&
+     scripts/test-product.sh "$product" --build "$chip" >>"$log" 2>&1; then
     row="$(printf '%-6s %-12s %-26s %ss' PASS "$label" "$product" "$(( $(date +%s) - start ))")"
   else
     row="$(printf '%-6s %-12s %-26s %ss  log=%s' FAIL "$label" "$product" "$(( $(date +%s) - start ))" "$log")"

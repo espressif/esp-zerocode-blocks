@@ -112,11 +112,15 @@ validate:blocks:
     # `npm run build` to refresh engine/dist before generating anything.
     - npm ci
     # The KVS WebRTC SDK at its pin (pins.env). A current worker image carries
-    # it at KVS_SDK_PATH and this is a no-op; an image built before the pin
-    # existed gets a shallow clone in the workspace instead of every webrtc
-    # product failing configure on an unset variable.
+    # it at KVS_SDK_PATH; an image built before the pin existed gets a shallow
+    # clone in the workspace — fetched just before a build on a chip a
+    # KVS-consuming framework claims (ci-kvs-sdk.sh --for-chip), never for the
+    # other lanes.
     - export KVS_SDK_PATH="${KVS_SDK_PATH:-$CI_PROJECT_DIR/.kvs-sdk}"
-    - scripts/ci-kvs-sdk.sh
+    # esp-board-manager the same way: an image built before it carried the
+    # board packs gets them in the workspace, fetched (ci-bmgr.sh) only before a
+    # board product is built.
+    - if [ ! -d "${BMGR_PATH:-/nonexistent}/esp_boards" ]; then export BMGR_PATH="$CI_PROJECT_DIR/.bmgr"; fi
   after_script:
     # build-product.sh writes the compiler logs under _generated/_logs; the
     # wrapper logs are already in _logs/. Never fail the job here: this runs
@@ -160,6 +164,7 @@ build:affected:
         echo "Scaffold/engine/CI changed — every product is downstream. Full framework sweep on $CANARY_CHIP."
         # Plus, per framework with no chip-portable product (vision, webrtc),
         # one board product on a chip it declares.
+        scripts/ci-bmgr.sh
         ZC_SWEEP_BOARD_REPS=1 exec scripts/ci-build-frameworks.sh "$CANARY_CHIP"
       fi
       rc=0
@@ -184,15 +189,13 @@ build:affected:
             *) chip="${chips%%,*}"; echo "note: $p does not claim $CANARY_CHIP — building $chip" ;;
           esac
         fi
-        # A board product resolves its board from the worker's esp-board-manager
-        # checkout (BMGR_PATH, baked by Dockerfile.ci). A worker image built
-        # before that clone existed has none — the same SKIP the nightly sweep
-        # reports (ci-build-frameworks.sh), naming what is missing, rather than
-        # a FAIL no MR can fix. Rebuild image:idf-worker to lift it.
-        if [ -f "product_configurations/$p/board.yaml" ] && [ ! -d "${ZC_BOARDS_DIR:-${BMGR_PATH:-/nonexistent}}/esp_boards" ]; then
-          echo "SKIP $p: board product, no board packs on this worker (rebuild image:idf-worker)"; continue
+        # A board product resolves its board from esp-board-manager's board
+        # packs (BMGR_PATH): the worker image's, else fetched at the pin now.
+        if [ -f "product_configurations/$p/board.yaml" ]; then
+          scripts/ci-bmgr.sh || { rc=1; continue; }
         fi
         echo "=== $p on $chip"
+        scripts/ci-kvs-sdk.sh --for-chip "$chip" || { rc=1; continue; }
         scripts/test-product.sh "$p" --build "$chip" || rc=1
       done
       exit $rc

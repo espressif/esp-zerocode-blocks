@@ -22,7 +22,26 @@
 #
 # KVS_SDK_REF comes from the environment (the image job passes it as a build
 # arg) or pins.env.
+#
+#   scripts/ci-kvs-sdk.sh --for-chip <chip>
+#
+# does it only when a framework that consumes the SDK (its component manifest
+# names ${KVS_SDK_PATH}) claims that chip, and only with KVS_SDK_PATH set — so a
+# build lane for any other chip never reaches GitHub.
 set -euo pipefail
+if [ "${1:-}" = --for-chip ]; then
+  chip="${2:?--for-chip needs a chip}"
+  [ -n "${KVS_SDK_PATH:-}" ] || exit 0
+  cd "$(dirname "$0")/.."
+  for m in code_blocks/frameworks/*/components/*/idf_component.yml; do
+    grep -q 'KVS_SDK_PATH' "$m" || continue
+    case " $(sed -n 's/^chips: *\[\(.*\)\]/\1/p' "$(dirname "$m")/../../block.yml" | tr ',' ' ') " in
+      *" $chip "*) exec "$0" ;;
+    esac
+  done
+  echo "kvs-sdk: no framework on $chip consumes it — skipped"
+  exit 0
+fi
 : "${KVS_SDK_PATH:?KVS_SDK_PATH must name the directory to check the SDK out into}"
 if [ -z "${KVS_SDK_REF:-}" ]; then
   # shellcheck disable=SC1091
