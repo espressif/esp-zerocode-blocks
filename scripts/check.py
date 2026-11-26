@@ -76,9 +76,9 @@ for bj in sorted(ROOT.glob('code_blocks/*/*/block.yml')):
             err(bid, 'target: must be a chip name (e.g. esp32h2)')
         else:
             block_targets[bid] = tgt
-    # `requires_frameworks: [fw, …]` — the block works only beside one of
-    # them (the engine's validator refuses a product without); each must be a
-    # framework folder.
+    # `requires_frameworks: [fw, …]` — the block works only beside every one
+    # of them (the engine's validator refuses a product without); each must be
+    # a framework folder other than the block itself.
     rf = d.get('requires_frameworks')
     if rf is not None:
         if not (isinstance(rf, list) and rf and all(isinstance(f, str) for f in rf)):
@@ -87,6 +87,8 @@ for bj in sorted(ROOT.glob('code_blocks/*/*/block.yml')):
             for f in rf:
                 if not (ROOT / 'code_blocks' / 'frameworks' / f / 'block.yml').is_file():
                     err(bid, f'requires_frameworks names "{f}", which is not a framework')
+                elif bid == f'frameworks/{f}':
+                    err(bid, 'requires_frameworks names the framework itself')
     for name, spec in (d.get('driver_params') or {}).items():
         if not isinstance(spec, dict) or 'type' not in spec:
             err(bid, f'driver_param "{name}" needs a type')
@@ -628,6 +630,35 @@ for by in sorted(ROOT.glob('code_blocks/frameworks/*/block.yml')):
             text = re.sub(pat, ' ', text, flags=re.I)
             if any(f.name.startswith(f'{fw}_') for f in (dt / 'slots').glob('*')):
                 err(f'frameworks/{fw}', f'facts.{k} says "{human}" is not carried, but device_types/{dt.name} has {fw}_* slots')
+
+# INCOMPATIBLE_FRAMEWORKS: a framework block may name frameworks that cannot
+# share a product with it. A name that is not a framework never matches, and
+# the pair it meant is silently allowed — catch the typo here, at the block.
+_fw_names = {d.name for d in (ROOT / 'code_blocks' / 'frameworks').iterdir()
+             if (d / 'block.yml').is_file()}
+for by in sorted((ROOT / 'code_blocks' / 'frameworks').glob('*/block.yml')):
+    fd = yaml.safe_load(by.read_text()) or {}
+    fid = f'frameworks/{by.parent.name}'
+    inc = fd.get('incompatible_frameworks')
+    if inc is not None:
+        if not isinstance(inc, list) or not all(isinstance(f, str) for f in inc):
+            err(fid, '`incompatible_frameworks` must be a list of framework names')
+            inc = []
+        for f in inc:
+            if f not in _fw_names:
+                err(fid, f'incompatible_frameworks: "{f}" is not a framework (code_blocks/frameworks/)')
+            elif f == by.parent.name:
+                err(fid, 'incompatible_frameworks names the framework itself')
+    # INCOMPATIBLE REASONS: each key names a framework this block's
+    # incompatible_frameworks lists, and says why in one sentence.
+    reasons = fd.get('incompatible_reasons')
+    if reasons is not None:
+        if not isinstance(reasons, dict) or not all(isinstance(v, str) and v.strip() for v in reasons.values()):
+            err(fid, 'incompatible_reasons must map a framework name to one sentence')
+        else:
+            for k in reasons:
+                if k not in (inc or []):
+                    err(fid, f'incompatible_reasons.{k}: {k} is not in incompatible_frameworks')
 
 # DEFAULTS: base_firmware/defaults.yml and a framework's `defaults:` name
 # behaviors every product gets, so each must be a chip-agnostic behavior that

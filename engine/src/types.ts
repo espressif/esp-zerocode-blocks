@@ -269,11 +269,56 @@ export interface Block {
   /** At most one instance per product (it owns fixed C symbols or one
    *  radio). */
   singleton?: boolean
-  /** The block works only beside one of these frameworks: its code is all in
-   *  that framework's slots, so without it the block generates nothing and
-   *  the product is silently without it. */
+  /** Frameworks this block cannot work without — every one listed. A block
+   *  whose code is all in one framework's slots (behaviors/mqtt_republish:
+   *  [mqtt]) would otherwise generate nothing. Checked by unmetFrameworks(). */
   requires_frameworks?: string[]
+  /** FRAMEWORK blocks only: frameworks that cannot share a product with this
+   *  one (two stacks for one radio, two owners of the microphone). Either side
+   *  may declare a pair. Checked by incompatibleFrameworkPairs(), which the
+   *  validator and the generator both call. It must match esp-zerocode-ai's
+   *  shared/src/frameworks/profiles.ts `incompatibleWith`: on a disagreement
+   *  the platform's picker refuses early, or the engine refuses late. */
+  incompatible_frameworks?: string[]
+  /** Why, for any of those pairs: `{ <framework>: <one sentence> }`, said in the
+   *  refusal. Either side may give it; check.py refuses a key that is not in
+   *  this block's incompatible_frameworks. */
+  incompatible_reasons?: Record<string, string>
   slots?: Record<string, string>
+}
+
+/** Pairs of `frameworks` that cannot share a product, as [a, b] sorted, each
+ *  once — from either side's incompatible_frameworks. */
+export function incompatibleFrameworkPairs(frameworks: readonly string[], block: (name: string) => Block | undefined): Array<[string, string]> {
+  const pairs = new Map<string, [string, string]>()
+  for (const f of frameworks) {
+    for (const g of block(f)?.incompatible_frameworks ?? []) {
+      if (g === f || !frameworks.includes(g)) continue
+      const pair = [f, g].sort() as [string, string]
+      pairs.set(pair.join(' '), pair)
+    }
+  }
+  return [...pairs.values()]
+}
+
+/** The refusal for one pair from incompatibleFrameworkPairs, with the reason
+ *  either side gives (incompatible_reasons). ONE message for the validator and
+ *  the generator. */
+export function incompatibleFrameworksMessage([a, b]: [string, string], block: (name: string) => Block | undefined): string {
+  const why = block(a)?.incompatible_reasons?.[b] ?? block(b)?.incompatible_reasons?.[a]
+  return `frameworks ${a} and ${b} cannot be combined yet${why ? `: ${why}` : ''}. Pick one of them.`
+}
+
+/** The frameworks `block` requires that `frameworks` does not compose. */
+export function unmetFrameworks(block: Block, frameworks: readonly string[]): string[] {
+  return (block.requires_frameworks ?? []).filter(f => !frameworks.includes(f))
+}
+
+/** The one-line error for a block missing frameworks it requires. */
+export function missingFrameworksMessage(blockId: string, missing: string[]): string {
+  const many = missing.length > 1
+  return `${blockId} works only with the ${missing.join(' and ')} framework${many ? 's' : ''}, ` +
+    `which this product does not select — add ${many ? 'them' : 'it'} to frameworks:, or drop the block`
 }
 
 /** One value a block's firmware reads from the `fctry` partition. */

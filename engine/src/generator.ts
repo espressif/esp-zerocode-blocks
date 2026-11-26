@@ -23,9 +23,11 @@ import {
   type ValueType,
   bmgrBoardOf,
   boardTakesOver,
+  incompatibleFrameworkPairs,
+  incompatibleFrameworksMessage,
 } from './types.js'
 import { loadBlock, loadBoardFile, type CatalogPaths } from './loader.js'
-import { boardProvidesBus, boardsRoot, deviceRequirementMisses, findBoardDir, frameworkConflicts } from './validator.js'
+import { boardProvidesBus, boardsRoot, deviceRequirementMisses, findBoardDir } from './validator.js'
 import { CHIP_MODULES, normalizeChipTarget } from './hardware.js'
 import { loadBaseDefaults, withDefaults } from './defaults.js'
 import { DEVICE_DATA_FILE, type DeviceDataRow, collectDeviceData, deviceDataCsv } from './device-data.js'
@@ -189,9 +191,10 @@ export async function generate(paths: GeneratorPaths, input: GenerateInput): Pro
   const asGiven = input.product.partition_table
     ? { ...input.product, partition_table: normalizePartitionTableName(input.product.partition_table) }
     : { ...input.product }
+  const frameworkBlocks = await loadFrameworkBlocks(paths, asGiven.frameworks ?? [])
   const product = withDefaults(
     asGiven,
-    await loadFrameworkBlocks(paths, asGiven.frameworks ?? []),
+    frameworkBlocks,
     await loadBaseDefaults(paths.baseFirmwareDir),
   )
 
@@ -232,11 +235,12 @@ export async function generate(paths: GeneratorPaths, input: GenerateInput): Pro
   // lines survive, and the device list decides whether a block whose hardware
   // the board already has keeps its own init (see BmgrMapping.provided_by).
   // Null = no reachable pack, and every gate below then behaves as it did.
-  // Framework pairs that boot into an abort or a dead radio (see
-  // frameworkConflicts) — refused before anything is written.
-  const conflicts = frameworkConflicts(product.frameworks ?? [])
+  // Framework pairs that boot into an abort or a dead radio (the framework
+  // blocks' incompatible_frameworks) — refused before anything is written.
+  const pairBlock = (f: string) => frameworkBlocks.get(f)
+  const conflicts = incompatibleFrameworkPairs(product.frameworks ?? [], pairBlock)
   if (conflicts.length > 0) {
-    throw new Error(`product '${product.id}': ${conflicts.join(' ')}`)
+    throw new Error(`product '${product.id}': ${conflicts.map(c => incompatibleFrameworksMessage(c, pairBlock)).join(' ')}`)
   }
 
   const boardFacts = bmgrBoard ? await loadBoardFacts(paths, bmgrBoard) : null

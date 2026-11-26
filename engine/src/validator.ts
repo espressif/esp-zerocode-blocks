@@ -32,6 +32,10 @@ import {
   type ValueType,
   bmgrBoardOf,
   boardTakesOver,
+  incompatibleFrameworkPairs,
+  incompatibleFrameworksMessage,
+  missingFrameworksMessage,
+  unmetFrameworks,
 } from './types.js'
 
 export interface ValidationIssue {
@@ -440,43 +444,6 @@ export function boardPinOwners(boardDir: string): Map<number, BoardPinOwner> {
   return out
 }
 
-/**
- * Framework pairs that cannot share one image yet. Each is a boot-time failure
- * no build catches, so the engine refuses the composition rather than emit a
- * firmware that aborts or loses its radio on the bench. The platform's registry
- * (zerocode-ai shared/src/frameworks/profiles.ts) should say the same; until it
- * does, this is what stops the pair.
- *
- *   matter + rainmaker — app_rainmaker_init always runs app_network_init, which
- *     calls esp_wifi_init under ESP_ERROR_CHECK. Listed after Matter (whose
- *     chip stack initialised Wi-Fi synchronously) that is ESP_ERR_INVALID_STATE
- *     and an abort; listed before it, both still run a BLE commissioning /
- *     provisioning stack on one NimBLE host. RainMaker has no shared-network
- *     mode to defer with. The pair itself is supported upstream
- *     (esp-rainmaker examples/matter): Matter owns Wi-Fi and BLE, and RainMaker
- *     joins through it with a certificate claimed from a host BEFORE
- *     commissioning, which is not a self-claim. This catalog does not build
- *     that yet, so the refusal says "not yet", not "never".
- *   ble_mesh + matter — ble_mesh calls nimble_port_init itself, and Matter's
- *     sidecar turns OBSERVER/CENTRAL off (mesh cannot scan: ble_gap_disc
- *     compiles to "not supported") and sets USE_BLE_ONLY_FOR_COMMISSIONING, so
- *     CHIP deinits NimBLE and releases BT memory after commissioning.
- *   ble_mesh + rainmaker — the same two NimBLE owners: RainMaker's BLE
- *     provisioning and the mesh host.
- */
-const FRAMEWORK_CONFLICTS: ReadonlyArray<readonly [string, string, string]> = [
-  ['matter', 'rainmaker', 'here both bring up Wi-Fi and BLE onboarding, and RainMaker has no shared-network mode (esp_wifi_init aborts on the second call). Supported upstream, RainMaker joins through Matter with a certificate claimed before commissioning, which this catalog does not build yet'],
-  ['matter', 'ble_mesh', 'both own the NimBLE host; Matter turns BLE scanning off and tears NimBLE down after commissioning'],
-  ['rainmaker', 'ble_mesh', 'both own the NimBLE host (RainMaker BLE provisioning and the mesh stack)'],
-]
-
-/** One message per conflicting pair among `frameworks`; empty when the mix is fine. */
-export function frameworkConflicts(frameworks: readonly string[]): string[] {
-  return FRAMEWORK_CONFLICTS
-    .filter(([a, b]) => frameworks.includes(a) && frameworks.includes(b))
-    .map(([a, b, why]) => `frameworks ${a} and ${b} cannot be combined yet: ${why}. Pick one of them.`)
-}
-
 /** LEDC sharing conflicts among a product's instances, one message each.
  *
  *  Every chip has four LEDC timers, and a timer has ONE frequency: whichever
@@ -561,9 +528,9 @@ export function networkIssues(
   return out
 }
 
-/** A block listed without any of the frameworks it `requires_frameworks`:
- *  every line of it lives in that framework's slots, so it would generate
- *  nothing at all. */
+/** A framework or block listed without every framework it `requires_frameworks`
+ *  (mqtt_republish, whose code is all in mqtt's slots, without mqtt): it would
+ *  fail in CMake or generate nothing at all. */
 export function missingFrameworks(
   instances: ReadonlyArray<{ block?: string }>,
   blocks: ReadonlyMap<string, Block>,
@@ -571,10 +538,9 @@ export function missingFrameworks(
 ): string[] {
   const out: string[] = []
   for (const id of new Set(instances.map((i) => i.block).filter((b): b is string => !!b))) {
-    const need = blocks.get(id)?.requires_frameworks ?? []
-    if (need.length && !need.some((f) => frameworks.includes(f))) {
-      out.push(`${id} works only with the ${need.join(' or ')} framework, which this product does not select — add ${need.length > 1 ? 'one of them' : 'it'} to frameworks:, or drop the block`)
-    }
+    const block = blocks.get(id)
+    const missing = block ? unmetFrameworks(block, frameworks) : []
+    if (missing.length) out.push(missingFrameworksMessage(id, missing))
   }
   return out
 }
@@ -722,8 +688,11 @@ export function validateProduct(
   // FLASH-BUDGET GATES (audio) — same rules the generator enforces, surfaced
   // at catalog-validation time so a bad product never reaches a build.
   const frameworks = product.frameworks ?? []
-  for (const message of frameworkConflicts(frameworks)) {
-    errors.push({ level: 'error', ...ctx, message })
+  // Framework pairs that boot into an abort or a dead radio — declared on the
+  // framework blocks (incompatible_frameworks).
+  const frameworkBlock = (f: string) => blocks.get(`frameworks/${f}`)
+  for (const pair of incompatibleFrameworkPairs(frameworks, frameworkBlock)) {
+    errors.push({ level: 'error', ...ctx, message: incompatibleFrameworksMessage(pair, frameworkBlock) })
   }
   if (frameworks.includes('audio')) {
     const table = product.partition_table ?? ''
@@ -1004,7 +973,9 @@ export function validateProduct(
   for (const message of networkIssues(product.instances, blocks, frameworkBlocks)) {
     errors.push({ level: 'error', ...ctx, message })
   }
-  for (const message of missingFrameworks(product.instances, blocks, product.frameworks ?? [])) {
+  // Declared framework requirements, of the frameworks and the instances alike.
+  const requirers = [...(product.frameworks ?? []).map((f) => ({ block: `frameworks/${f}` })), ...(product.instances ?? [])]
+  for (const message of missingFrameworks(requirers, blocks, product.frameworks ?? [])) {
     errors.push({ level: 'error', ...ctx, message })
   }
   for (const message of duplicateCSymbols(product.instances, blocks)) {
