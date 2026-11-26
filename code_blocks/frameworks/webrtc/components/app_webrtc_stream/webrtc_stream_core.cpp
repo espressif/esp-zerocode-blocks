@@ -186,7 +186,11 @@ esp_err_t zc_webrtc_run_on_internal_stack(void (*fn)(void *), void *arg,
      * Reachable from a post_init / webrtc_init slot, deep in the bring-up, so
      * the job runs on top of the frames already there: only if the stack has
      * room for it (the high-water mark is the least free it has had, so this
-     * errs on the safe side). */
+     * errs on the safe side). The credential fetch (FETCH_STACK, 7168) plus the
+     * 1024-byte margin is the worker's whole 8192-byte stack, so a fetch can
+     * never take this branch: a block whose post_init triggers one gets
+     * ESP_ERR_INVALID_SIZE. FETCH_STACK itself is an estimate, not a measured
+     * high-water mark. */
     if (xTaskGetCurrentTaskHandle() == s_worker_task) {
         UBaseType_t free_bytes = uxTaskGetStackHighWaterMark(NULL) * sizeof(StackType_t);
         if (free_bytes < stack_bytes + 1024) {

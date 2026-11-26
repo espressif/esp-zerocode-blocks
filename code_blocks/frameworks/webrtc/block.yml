@@ -1,4 +1,4 @@
-description: AWS Kinesis Video Streams WebRTC transport — streams the vision camera's H.264 (plus Opus audio) to a browser viewer over KVS signaling. Owns no camera (frameworks/vision does, and gives every product one by default). Signs in with an AWS IoT certificate that is device data, written into fctry when the device is flashed; nothing secret is compiled in.
+description: AWS Kinesis Video Streams WebRTC transport — streams the vision camera's H.264 to a browser viewer over KVS signaling — video only on the ESP32-S3 by default (CONFIG_APP_WEBRTC_AUDIO turns the Opus microphone track on). Owns no camera (frameworks/vision does, and gives every product one by default). Signs in with an AWS IoT certificate that is device data, written into fctry when the device is flashed; nothing secret is compiled in.
 # Chips this framework has been BUILT for (a real ESP-IDF build of a product
 # using it). CI skips the framework on any other chip; the platform's
 # registry must agree — see CLAUDE.md § Chips.

@@ -1,7 +1,9 @@
 # WebRTC Camera
 
-AWS Kinesis Video Streams WebRTC camera: H.264 video + Opus audio streamed to a
-browser viewer over KVS signaling. Standalone — no RainMaker.
+AWS Kinesis Video Streams WebRTC camera: H.264 video streamed to a browser
+viewer over KVS signaling (video only on the ESP32-S3 by default;
+`CONFIG_APP_WEBRTC_AUDIO` adds the Opus microphone track). Standalone — no
+RainMaker.
 
 Board: **ESP32-S3-EYE** — OV2640 on DVP, 8 MB flash, 8 MB octal PSRAM, native
 Wi-Fi, console on USB-Serial-JTAG, and *software* H.264 at about 10 fps. Its

@@ -5,12 +5,6 @@
 #
 # Plain kconfig syntax: this file is copied verbatim, so bools are unquoted.
 
-# No co-processor. The SDK's webrtc_bridge pulls esp_hosted into an S3 tree, and
-# esp_hosted 3.x is on by default: its constructor starts an SDIO host at boot on
-# GPIO 19 — the S3's USB D-, which kills the USB-Serial-JTAG console and leaves
-# the board looking dead.
-CONFIG_ESP_HOSTED=n
-
 # NimBLE here is only for provisioning, which needs no BLE 5 (as in the SDK's
 # own S3 examples).
 CONFIG_BT_NIMBLE_50_FEATURE_SUPPORT=n

@@ -1,6 +1,6 @@
 id: webrtc-camera
 name: WebRTC Camera
-description: AWS Kinesis Video Streams WebRTC camera — H.264 video and Opus audio streamed to a browser viewer over KVS signaling. Builds for ESP32-S3 (software H.264, native Wi-Fi). Standalone, no RainMaker; the AWS IoT identity is device data written when the device is flashed, Wi-Fi is onboarded over the console (webrtc-setup).
+description: AWS Kinesis Video Streams WebRTC camera — H.264 video streamed to a browser viewer over KVS signaling (video only on the ESP32-S3; CONFIG_APP_WEBRTC_AUDIO adds the microphone). Builds for ESP32-S3 (software H.264, native Wi-Fi). Standalone, no RainMaker; the AWS IoT identity is device data written when the device is flashed, Wi-Fi is onboarded over the console (webrtc-setup).
 keywords: [webrtc, camera, kvs, aws, streaming, video]
 # This is the WHOLE composition a streaming camera needs. vision owns the CAMERA
 # (and gives the product one — device_types/camera at 1280x720@30 — by default),

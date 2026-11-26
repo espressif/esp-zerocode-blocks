@@ -31,7 +31,7 @@ Catalog of all code_blocks and product_configurations under
 | `device_type` | 60 | Cross-framework device types — light, dimmable_light, fan, thermostat, occupancy_sensor, … (per-framework bindings via matter_* slots; rainmaker_* planned) |
 | `behavior` | 45 | Runtime patterns — NVS persistence, OTA, factory reset, LED patterns, console commands, watchdogs, … |
 | `peripheral` | 7 | Shared bus/unit init — I2C, SPI, OneWire, UART, ADC, GPIO ISR service, PCNT |
-| `framework` | 16 | matter / rainmaker / zigbee / ble_mesh / audio / mqtt / aws_iot / display / vision / ble_hid / espnow / webui / agents / sound / ml / lm — each owns its `app_<framework>/` component |
+| `framework` | 17 | matter / rainmaker / zigbee / ble_mesh / audio / mqtt / aws_iot / display / vision / webrtc / ble_hid / espnow / webui / agents / sound / ml / lm — each owns its `app_<framework>/` component |
 | `partition_table` | 7 | 2mb / 4mb / 8mb / 8mb-voice / 16mb-voice / 8mb-camera / 16mb-voice-camera partition CSVs |
 | `sdkconfig_fragment` | 13 | Named sdkconfig modes (production, secure_boot, coredump, power_management, matter_thread, …) |
 
@@ -331,6 +331,14 @@ Detectors are frame-sink BEHAVIOR blocks reporting on the param bus
 block on its own route, zero generator change. Chips:
 esp32s3 and esp32p4.
 
+### WebRTC (1)
+`webrtc-camera` — `frameworks: [vision, webrtc]`: the one camera streamed as
+H.264 to a browser viewer over AWS Kinesis Video Streams WebRTC. The device
+signs in with an AWS IoT certificate flashed as device data (`zc_webrtc` in
+`fctry`); Wi-Fi is onboarded over the console (`webrtc-setup`). Video only on
+the S3 by default. Chip: esp32s3 (the P4 needs the hosted radio). Board sample:
+`s3-eye-webrtc-camera`.
+
 ## Model catalogue (`models/`)
 
 `models/<id>.yml` describes every model `frameworks/ml` can run — where the
@@ -557,10 +565,11 @@ The CI exercisers of the esp-board-manager path (CLAUDE.md → Boards):
   the board-panel adapter's `lvgl_port_add_disp_rgb` branch (an RGB panel
   bound with the plain call aborted at boot).
 - `s3-eye-webrtc-camera` — the CAMERA-ON-A-BOARD sample: `frameworks:
-  [vision, webrtc]` and nothing else on the S3-EYE. The board's camera and codecs are driven by the
-  frameworks through the board's BSP, so the amend `gen_skip`s them and every
-  bus they share (`drives_board_devices`); each framework's
-  `sdkconfig.defaults.board.<board>` carries the board profile.
+  [vision, webrtc]` and nothing else on the S3-EYE. Vision derives the camera
+  from the board definition (`board_device_sdkconfig`), the amend `gen_skip`s
+  only the camera device, and the board manager keeps its bus and the
+  microphone; webrtc's `sdkconfig.over_board.esp32s3` puts the OV2640 in its
+  QVGA mode for the encoder. Video only.
 
 ### BLE Mesh (2 — a KIT)
 `ble-mesh-light`, `ble-mesh-switch` — the first `frameworks: [ble_mesh]`

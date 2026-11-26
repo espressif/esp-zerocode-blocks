@@ -8,5 +8,13 @@
 # video). A DVP sensor cannot be scaled, so its compiled-in mode IS the stream:
 # QVGA at 25 fps, which the encoder takes at 10 fps. Only webrtc products: a
 # vision product with no stream keeps the board's mode.
+#
+# The OV2640 ONLY. Boards with another sensor (the CoreS3's GC0308, the
+# Korvo-2's SC030IOT) keep their board mode beside webrtc. Both spellings of the
+# mode: esp_cam_sensor 2.0.x (what esp_video ~2.0 resolves today) writes
+# `320x240`, later releases `320X240`; the one the component does not define is
+# ignored with a warning.
 CONFIG_CAMERA_OV2640_DVP_YUV422_YUYV_320x240_25FPS=y
 CONFIG_CAMERA_OV2640_DVP_DEFAULT_FMT_YUV422_YUYV_320x240_25FPS=y
+CONFIG_CAMERA_OV2640_DVP_YUV422_YUYV_320X240_25FPS=y
+CONFIG_CAMERA_OV2640_DVP_DEFAULT_FMT_YUV422_YUYV_320X240_25FPS=y

@@ -15,7 +15,7 @@
 ## "Environment variable KVS_SDK_PATH is not set".
 ##
 ## Everything else (kvs_utils, credential, state_machine, libwebsockets,
-## esp_usrsctp, webrtc_bridge, esp_h264, esp_video, bsp_selector, lvgl, …)
+## esp_usrsctp, esp_h264, esp_video, bsp_selector, lvgl, …)
 ## resolves transitively from these components' own manifests.
 dependencies:
   esp_webrtc_utils:
@@ -38,8 +38,9 @@ dependencies:
     path: ${KVS_SDK_PATH}/components/media_stream
     version: "*"
 
-  # Provides app_wifi_prov + app_storage, the SPIFFS cert image, and the
-  # AWS_* / ESP_WIFI_* Kconfig symbols this product configures via menuconfig.
+  # Provides app_wifi_prov, app_storage (the SPIFFS image in the `storage`
+  # partition), the SNTP time sync (app_time.h) and the ESP_WIFI_* Kconfig
+  # symbols.
   app_common:
     path: ${KVS_SDK_PATH}/examples/common_components/app_common
     version: "*"
