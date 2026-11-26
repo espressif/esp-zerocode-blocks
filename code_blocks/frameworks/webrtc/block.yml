@@ -40,6 +40,14 @@ with_frameworks:
     extra_sdkconfig:
       CONFIG_APP_WEBRTC_AUDIO: "n"
 partition_table: 8mb-camera
+# Cannot share a product with (must match esp-zerocode-ai profiles.ts
+# incompatibleWith):
+incompatible_frameworks: [matter]
+incompatible_reasons:
+  # Matter's config cuts mbedTLS to a TLS client with no GCM, no DTLS cookies,
+  # no clock and a few curves, and drops VFS directories (so mbedTLS's file
+  # API); WebRTC needs a DTLS server, SRTP's GCM and the rest.
+  matter: "Matter's reduced mbedTLS has no DTLS server or GCM, which the WebRTC stream needs"
 early_build:
   partition_table: 8mb-camera
   min_flash_mb: 8
