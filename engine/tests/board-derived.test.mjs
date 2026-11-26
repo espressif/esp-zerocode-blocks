@@ -26,7 +26,8 @@ const VISION = {
         CONFIG_FREQ: '{{peripheral.i2c.frequency ?? 100000}}',
         CONFIG_XCLK: '{{config.dvp_config.xclk_io ?? -1}}',
         CONFIG_D7: '{{config.dvp_config.data_io.data_io_7}}',
-        CONFIG_RESET: '{{config.dvp_config.reset_io}}',
+        CONFIG_RESET: '{{config.dvp_config.reset_io ?? -1}}',
+        CONFIG_LITERAL_ON: true,
         CONFIG_BUS: '"{{peripheral.i2c.name}}"',
       },
     },
@@ -45,10 +46,14 @@ test('a board with no profile gets its camera from the board definition', () => 
   const keys = Object.fromEntries(eng.boardDerivedSdkconfig(VISION, 'kv2', facts([dvpCamera], [I2C])))
   assert.deepEqual(keys, {
     CONFIG_BSP_SELECT_ESP_BSP_DEVKIT: 'y', CONFIG_SCL: '18', CONFIG_PORT: '1', CONFIG_FREQ: '400000',
-    CONFIG_XCLK: '40', CONFIG_D7: '39', CONFIG_BUS: '"i2c_master"',
+    CONFIG_XCLK: '40', CONFIG_D7: '39', CONFIG_BUS: '"i2c_master"', CONFIG_RESET: '-1', CONFIG_LITERAL_ON: 'y',
   })
-  // reset_io is not stated and has no fallback: left to the component's default.
-  assert.ok(!('CONFIG_RESET' in keys))
+})
+
+test('a required path the board does not state is refused, naming it', () => {
+  const noD7 = { ...dvpCamera, config: { dvp_config: { xclk_io: 40, data_io: {} } } }
+  assert.throws(() => eng.boardDerivedSdkconfig(VISION, 'kv2', facts([noD7], [I2C])),
+    /board 'kv2''s camera 'camera' states no config\.dvp_config\.data_io\.data_io_7 \(for CONFIG_D7\)/)
 })
 
 test('a board without the device, or on a bus the framework cannot map, is refused by name', () => {
@@ -139,4 +144,23 @@ test('the validator refuses a board with none of the device a framework configur
   }).errors.map((e) => e.message)
   assert.match(on('fx_module').join('\n'), /frameworks\/vision needs the board's camera, and board 'fx_module' declares none/)
   assert.ok(!on('fx_cam').some((m) => /declares none/.test(m)))
+  // A framework with a profile for the board needs nothing from its definition
+  // (listAllBlocks records the profiles as board_profiles).
+  blocks.set('frameworks/vision', { ...VISION, board_profiles: ['fx_module'] })
+  assert.ok(!on('fx_module').some((m) => /declares none/.test(m)))
+})
+
+test('listAllBlocks records a framework\'s board profiles', async (t) => {
+  const { mkdtempSync, mkdirSync, writeFileSync, rmSync } = await import('node:fs')
+  const { tmpdir } = await import('node:os')
+  const root = mkdtempSync(join(tmpdir(), 'zc-profiles-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const fw = join(root, 'code_blocks/frameworks/fx')
+  mkdirSync(fw, { recursive: true })
+  writeFileSync(join(fw, 'block.yml'), 'id: frameworks/fx\nkind: framework\ndescription: fx\n')
+  writeFileSync(join(fw, 'sdkconfig.defaults.board.b_two'), '')
+  writeFileSync(join(fw, 'sdkconfig.defaults.board.a_one'), '')
+  writeFileSync(join(fw, 'sdkconfig.defaults.esp32s3'), '')
+  const all = await eng.listAllBlocks({ templatesDir: root })
+  assert.deepEqual(all.find((b) => b.id === 'frameworks/fx').block.board_profiles, ['a_one', 'b_two'])
 })

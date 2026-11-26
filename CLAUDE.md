@@ -308,7 +308,7 @@ Beyond slots, a block can also contribute:
 | `partition_table` | Framework blocks only: the table a product with this framework gets when it names none, if it holds every partition the frameworks need (`partitions` below). Otherwise the engine picks the smallest bundled table that holds them, at 16 MB or more for voice beside matter, rainmaker or ble_mesh. A table the product names wins. |
 | `network` | Framework blocks only: `{ borrow_sdkconfig: {…} }`, what this framework needs set to ride the network of a framework before it in `engine/src/network.ts`'s Wi-Fi owner list. The engine adds it as a pairing key and inits this framework after the owner |
 | `drives_board_devices` | Framework blocks only: board device TYPES the framework brings up itself through its own BSP (a camera framework: `camera`). On a board product the amend `gen_skip`s those devices, every device sharing a bus with one (unless a block binds it by name), and every peripheral left unused — esp_board_manager_init() would otherwise take the I2C/I2S lines the BSP needs |
-| `board_device_sdkconfig` | Framework blocks only: Kconfig keys DERIVED from a board device, for a board the framework has no `sdkconfig.defaults.board.<bmgr board>` for — `{ <device type>: { <sub_type or *>: { CONFIG_X: <literal or {{path}}> } } }`, paths into the device's `config.*`, `sub_type`, `name` and `peripheral.<type>.*` (`boardDerivedSdkconfig`). The framework then reaches the board's buses through the board manager, and only the device itself is skipped. The validator refuses a board that declares no such device; `check.py` refuses a type not in `drives_board_devices` |
+| `board_device_sdkconfig` | Framework blocks only: Kconfig keys DERIVED from a board device, for a board the framework has no `sdkconfig.defaults.board.<bmgr board>` for — `{ <device type>: { <sub_type or *>: { CONFIG_X: <literal or {{path}}> } } }`, paths into the device's `config.*`, `sub_type`, `name` and `peripheral.<type>.*` (`boardDerivedSdkconfig`). A path the board does not state is refused at generation unless the value gives a fallback (`{{path ?? -1}}`); a YAML boolean literal is a Kconfig `y`/`n`. The framework then reaches the board's buses through the board manager, and only the device itself is skipped. The validator refuses a board that declares no such device; `check.py` refuses a type not in `drives_board_devices` |
 
 **`requires_frameworks:` is how a composition rule becomes data.** Declare it
 when a block's slots render only into one framework's files, or its component
@@ -1105,7 +1105,9 @@ Watch out for these common authoring pitfalls:
    framework ships `sdkconfig.over_board.<chip>`: keys it must have even over the
    board's (a sensor mode its encoder needs). On a board product the engine
    writes them as the bmgr amend's own `sdkconfig.defaults.board`, which bmgr
-   appends after the board's.
+   appends after the board's. A key the product sets itself (extra_sdkconfig, a
+   fragment, a derived pairing key) is still the product's: that over_board
+   line is dropped.
    **Flash size is not one of these.** The partition-table block owns
    `CONFIG_ESPTOOLPY_FLASHSIZE_*` and ships it in its own `sdkconfig.defaults`; a
    framework asserting it would force that size on every product composing the

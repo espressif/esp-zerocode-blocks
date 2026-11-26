@@ -282,6 +282,10 @@ export interface Block {
    *  `frequency`). So any board whose definition states the device builds
    *  without a hand-written profile. See boardDerivedSdkconfig. */
   board_device_sdkconfig?: Record<string, Record<string, Record<string, string | number | boolean>>>
+  /** FRAMEWORK blocks only, set by the loader (never authored): the bmgr
+   *  boards this framework has a `sdkconfig.defaults.board.<board>` profile
+   *  for. */
+  board_profiles?: string[]
   /** FRAMEWORK blocks only: what this framework needs set when it BORROWS
    *  another framework's network (network.ts decides who owns it) — a layer
    *  under the product's own keys (Product.derived_sdkconfig). */

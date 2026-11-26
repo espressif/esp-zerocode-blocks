@@ -1274,7 +1274,10 @@ export function validateProduct(
   if (bmgrBoard && boardDir) {
     const declaredTypes = new Set(boardDeclaredDevices(boardDir).map(d => d.type))
     for (const name of frameworks) {
-      for (const type of Object.keys(blocks.get(`frameworks/${name}`)?.board_device_sdkconfig ?? {})) {
+      const fw = blocks.get(`frameworks/${name}`)
+      // A profile for this board says it all; generate() derives only without one.
+      if (fw?.board_profiles?.includes(bmgrBoard)) continue
+      for (const type of Object.keys(fw?.board_device_sdkconfig ?? {})) {
         if (declaredTypes.has(type)) continue
         errors.push({
           level: 'error',

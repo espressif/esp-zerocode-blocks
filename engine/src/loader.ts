@@ -191,6 +191,12 @@ export async function listAllBlocks(
       try {
         const text = await fs.readFile(file, 'utf-8')
         const block = parseYaml(text) as Block
+        if (kind === 'framework') {
+          const profiles = (await fs.readdir(path.join(kindPath, name)))
+            .map(f => /^sdkconfig\.defaults\.board\.(.+)$/.exec(f)?.[1])
+            .filter((b): b is string => !!b)
+          if (profiles.length) block.board_profiles = profiles.sort()
+        }
         out.push({ id: `${kindDirName}/${name}`, kind, block })
       } catch {
         // ignore non-block entries

@@ -467,6 +467,14 @@ export async function generate(paths: GeneratorPaths, input: GenerateInput): Pro
   // bmgr's board_manager.defaults, which loads AFTER the tree's
   // sdkconfig.defaults, so these ride the amend instead: bmgr appends an amend's
   // sdkconfig.defaults.board after the board's. Board products only.
+  // A key the product sets itself (extra_sdkconfig, a fragment, a derived
+  // pairing key) is the product's: its over_board line is dropped, as a
+  // sidecar's is, so a product key always wins.
+  const productOwn = new Set([
+    ...Object.keys(product.derived_sdkconfig ?? {}),
+    ...Object.keys(product.extra_sdkconfig ?? {}),
+    ...[...fragmentBlocks.values()].filter(b => targetMatches(b, chip)).flatMap(b => Object.keys(b.sdkconfig ?? {})),
+  ])
   const overBoard: string[] = []
   if (bmgrBoard) {
     for (const r of frameworkRendered) {
@@ -476,7 +484,11 @@ export async function generate(paths: GeneratorPaths, input: GenerateInput): Pro
       } catch {
         continue
       }
-      overBoard.push(`# ${r.block.id} (${OVER_BOARD}.${chip})`, ...body.replace(/\n*$/, '').split('\n'))
+      const kept = body.replace(/\n*$/, '').split('\n').filter((line) => {
+        const key = sdkconfigLineKey(line)
+        return key === null || !productOwn.has(key)
+      })
+      overBoard.push(`# ${r.block.id} (${OVER_BOARD}.${chip})`, ...kept)
     }
   }
   const amend = buildBoardAmend(
@@ -748,7 +760,9 @@ export async function generate(paths: GeneratorPaths, input: GenerateInput): Pro
     }
   }
 
-  // 5. The product's own keys, last.
+  // 5. The product's own keys, last. derived_sdkconfig is among them on purpose:
+  // a pairing rule (with_frameworks, a network borrow) is about THIS product's
+  // composition, so it beats every framework's chip or board sidecar.
   const productLines = Object.entries(productContrib).map(([k, v]) => `${k}=${v}`)
   if (productLines.length > 0) {
     await fs.appendFile(
@@ -1763,8 +1777,16 @@ export function boardDerivedSdkconfig(
         `${block.id} cannot derive (it maps ${Object.keys(bySub).join(', ')})`)
     }
     for (const [key, raw] of Object.entries(entry)) {
-      const v = renderDeviceValue(String(raw), dev, facts)
-      if (v !== null) out.push([key, v])
+      // A YAML boolean literal is a Kconfig bool, as a device-sourced one is.
+      const text = typeof raw === 'boolean' ? (raw ? 'y' : 'n') : String(raw)
+      const v = renderDeviceValue(text, dev, facts)
+      if (typeof v !== 'string') {
+        throw new Error(
+          `${block.id}: board '${bmgrBoard}''s ${type} '${dev.name}' states no ${v.missing} (for ${key}) — ` +
+          `add it to the board definition, or give the key a fallback ({{${v.missing} ?? …}}) in ` +
+          `${block.id}'s board_device_sdkconfig`)
+      }
+      out.push([key, v])
     }
   }
   return out
@@ -1772,19 +1794,20 @@ export function boardDerivedSdkconfig(
 
 /** One board_device_sdkconfig value: a literal with any number of
  *  `{{path}}` / `{{path ?? fallback}}` in it (a string Kconfig value keeps its
- *  quotes around one). null when a path is unstated and has no fallback. */
-function renderDeviceValue(raw: string, dev: BoardDevice, facts: BoardFacts): string | null {
-  let missing = false
+ *  quotes around one). `{ missing }` names the first path the board does not
+ *  state that has no fallback. */
+function renderDeviceValue(raw: string, dev: BoardDevice, facts: BoardFacts): string | { missing: string } {
+  let missing: string | null = null
   const out = raw.replace(/\{\{\s*([\w.]+)\s*(?:\?\?\s*(.*?))?\s*\}\}/g, (_m, expr: string, fallback?: string) => {
     const v = deviceValue(dev, facts, expr)
     if (v === undefined || v === null || typeof v === 'object') {
-      if (fallback === undefined) missing = true
+      if (fallback === undefined && missing === null) missing = expr
       return fallback ?? ''
     }
     if (typeof v === 'boolean') return v ? 'y' : 'n'
     return String(v)
   })
-  return missing ? null : out
+  return missing === null ? out : { missing }
 }
 
 /** A dotted path into a board device: `config.*`, `sub_type`, `name`, or
