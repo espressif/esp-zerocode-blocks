@@ -273,6 +273,12 @@ export interface Block {
    *  whose code is all in one framework's slots (behaviors/mqtt_republish:
    *  [mqtt]) would otherwise generate nothing. Checked by unmetFrameworks(). */
   requires_frameworks?: string[]
+  /** FRAMEWORK blocks only: partitions the product's table must carry for this
+   *  framework (audio: `model`). See partitions.ts. */
+  partitions?: string[]
+  /** PARTITION-TABLE blocks only: the partitions its partitions.csv carries
+   *  (check.py holds the two together). */
+  provides_partitions?: string[]
   /** FRAMEWORK blocks only: frameworks that cannot share a product with this
    *  one (two stacks for one radio, two owners of the microphone). Either side
    *  may declare a pair. Checked by incompatibleFrameworkPairs(), which the

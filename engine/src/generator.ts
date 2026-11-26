@@ -30,6 +30,7 @@ import { loadBlock, loadBoardFile, type CatalogPaths } from './loader.js'
 import { boardProvidesBus, boardsRoot, deviceRequirementMisses, findBoardDir } from './validator.js'
 import { CHIP_MODULES, normalizeChipTarget } from './hardware.js'
 import { loadBaseDefaults, withDefaults } from './defaults.js'
+import { minTableFlashMb, neededPartitions, normalizePartitionTableName, partitionTableProblem } from './partitions.js'
 import { DEVICE_DATA_FILE, type DeviceDataRow, collectDeviceData, deviceDataCsv } from './device-data.js'
 import {
   collectParamIds,
@@ -49,6 +50,7 @@ import { genAppAgentsCpp } from './frameworks/agents.js'
 import { genAppAudioCpp } from './frameworks/audio.js'
 
 // Kept on this module's public surface: the platform and the tests import them from here.
+export { normalizePartitionTableName } from './partitions.js'
 export { type CatalogFeatures, CURRENT_CATALOG, detectCatalogFeatures, wifiOwner } from './generator-common.js'
 export { genAppAgentsCpp, genAppAudioCpp, genAppMatterCpp, genAppMqttCpp, genAppWebuiCpp }
 
@@ -397,15 +399,16 @@ export async function generate(paths: GeneratorPaths, input: GenerateInput): Pro
   //  - audio + a big transport doesn't fit 8mb-voice's 2.25MB OTA slots
   //    (MEASURED: minimal Matter+esp-sr = 2,313,680B in 2,359,296B — 98%);
   //    16mb-voice (3.5MB slots) is the deliberate path for 16MB hardware.
-  const VOICE_TABLES = ['8mb-voice', '16mb-voice']
+  // The partitions the frameworks need (`partitions:`, voice's `model`),
+  // against what the product's table carries (`provides_partitions:`).
+  const tableProblem = partitionTableProblem(
+    product.partition_table,
+    neededPartitions(product.frameworks, (f) => frameworkBlocks.get(f)),
+    await loadPartitionTables(paths),
+    minTableFlashMb(product.frameworks),
+  )
+  if (tableProblem) throw new Error(`product '${product.id}': ${tableProblem}`)
   if (product.frameworks.includes('audio')) {
-    if (!VOICE_TABLES.includes(product.partition_table ?? '')) {
-      throw new Error(
-        `product '${product.id}' uses the audio framework but partition_table is ` +
-        `'${product.partition_table ?? '(default)'}' — voice models need a 'model' partition. ` +
-        `Set partition_table: 8mb-voice (or 16mb-voice with a Wi-Fi transport).`,
-      )
-    }
     const bigTransports = ['matter', 'rainmaker', 'ble_mesh'].filter(f => product.frameworks.includes(f))
     if (bigTransports.length > 0 && product.partition_table !== '16mb-voice') {
       throw new Error(
@@ -1540,14 +1543,14 @@ export function partitionTableEnd(csv: string): number {
   return end
 }
 
-/** `partition-tables/2mb`, `code_blocks/partition-tables/2mb/partitions.csv`
- *  and `2mb` all name the bundled table `2mb`. */
-export function normalizePartitionTableName(name: string): string {
-  return name.trim()
-    .replace(/^(\.\/)+/, '')
-    .replace(/^(code_blocks\/)?partition-tables\//, '')
-    .replace(/\/partitions\.csv$/, '')
-    .replace(/\/+$/, '')
+/** The bundled partition-table blocks by name — what partitions.ts matches
+ *  framework needs against. */
+async function loadPartitionTables(paths: GeneratorPaths): Promise<Map<string, Block>> {
+  const out = new Map<string, Block>()
+  for (const name of await bundledPartitionTables(paths)) {
+    try { out.set(name, await loadBlock(paths, `partition-tables/${name}`)) } catch { /* not a block */ }
+  }
+  return out
 }
 
 /** The bundled partition tables (directories holding a partitions.csv), sorted. */

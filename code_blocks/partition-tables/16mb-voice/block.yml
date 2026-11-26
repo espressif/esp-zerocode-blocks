@@ -11,3 +11,7 @@ description: "16 MB layout with an esp-sr `model` partition and full-size OTA sl
 # 3.5 MB OTA slots (Matter + esp-sr + a real product's behaviors with ~35%
 # headroom), the measured 3.375 MB model slot, and ~1.5 MB spare for future
 # data partitions.
+
+# The partitions this table carries — what the engine matches framework
+# `partitions:` needs against. check.py holds it to partitions.csv.
+provides_partitions: [esp_secure_cert, nvs, nvs_keys, otadata, phy_init, ota_0, ota_1, model, fctry]

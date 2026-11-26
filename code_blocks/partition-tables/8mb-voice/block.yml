@@ -16,3 +16,7 @@ description: "8 MB layout with an esp-sr `model` partition. Required by any prod
 # at flash time — the merged image ran past 8 MB), so verify with
 # idf.py merge-bin when the model set changes. A second language or extra
 # wake words need 16 MB flash.
+
+# The partitions this table carries — what the engine matches framework
+# `partitions:` needs against. check.py holds it to partitions.csv.
+provides_partitions: [esp_secure_cert, nvs, nvs_keys, otadata, phy_init, ota_0, ota_1, model, fctry]
