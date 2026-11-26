@@ -344,7 +344,7 @@ export async function generate(paths: GeneratorPaths, input: GenerateInput): Pro
 
   await fs.rm(outDir, { recursive: true, force: true })
   await copyTree(paths.baseFirmwareDir, outDir)
-  const features = await detectCatalogFeatures(paths.baseFirmwareDir)
+  const features = await detectCatalogFeatures(paths.baseFirmwareDir, paths.templatesDir)
 
   for (const r of frameworkRendered) {
     const blockComponentsDir = path.join(paths.templatesDir, 'code_blocks', r.block.id, 'components')

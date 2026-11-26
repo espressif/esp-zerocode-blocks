@@ -20,9 +20,3 @@ esp_err_t app_vision_init(void)
     ESP_LOGI(TAG, "Vision framework: stub (not active)");
     return ESP_OK;
 }
-
-void zc_vision_emit(int event_id, int value)
-{
-    (void)event_id;
-    (void)value;
-}

@@ -277,6 +277,7 @@ indent.
 | `logic_includes` / `logic_statics` / `logic_init` | `app_logic/<concern>.cpp` — grouped by concern (persist / indicator / console / diagnostics / factory_reset / control / …); each behavior's `logic_init` becomes a `static <name>_init()`, run by the slim `app_logic.cpp` orchestrator | sensor poll tasks, button handlers, console cmd registration, NVS persist |
 | `logic_start` | the same concern file, as a `static <name>_start()` run by `zc_behaviors_start()`, which `app_main` calls right AFTER `app_logic_init()` | what must happen once the product's listeners are registered and every saved value is restored: the button press that woke the device from deep sleep |
 | `main_includes` / `main_init` | `app_main.cpp` | per-framework `#include` + init call (framework blocks only) |
+| `vision_includes` / `vision_statics` / `vision_camera_cfg` / `vision_node_init` | `components/app_vision/app_vision.cpp` (only with `vision`) | the CAMERA. `camera_cfg` states the requested capture profile (a camera device type fills it); `node_init` is where a consumer opens a raw sink and starts its task — it runs BEFORE the camera, so a sink is guaranteed the first frame. A detector is a frame sink in `app_logic` that sets a driver param (`motion_param`), not a vision slot |
 
 ## Block top-level fields
 
@@ -297,6 +298,7 @@ Beyond slots, a block can also contribute:
 | `device_data` | Any block: the per-device values its firmware reads from the `fctry` NVS partition — `{ namespace, keys: [{ key, type: data\|file, encoding, default?, label?, required? }] }` (`engine/src/device-data.ts`). A declaration, never a value: `default` is only a non-secret pre-fill and a `file` key has none. The generator merges every block's keys, then the product's own (`generate()`'s `deviceData` input — the platform passes the keys its spec declares, under the namespace `zc_app`, which no block may use), into `device_data.csv` at the tree root: an `nvs_partition_gen` CSV with blank values, written only when there are keys. The platform builds its flash form from it and writes the entered values to `fctry` in the browser. Two blocks may share a key only by declaring it identically — anything else fails validation. |
 | `needs_internet` / `provides_internet` | A block that talks to an internet service and brings no network (`behaviors/telegram_notify`) says `needs_internet: true`; a block or framework that brings up a station says `provides_internet: true` (`behaviors/wifi_station`, matter, rainmaker, mqtt, agents, aws_iot). The validator refuses a product with a needer and no provider, and warns on a provider behavior beside a framework that brings up its station in its own init (matter, rainmaker, mqtt, agents: it stands aside at run time). It refuses a provider behavior beside aws_iot alone (aws_iot defers to a station already up, so its own network setup would configure nothing), beside espnow, and beside webui alone (its own access point). `generate()` refuses a needer on a chip with Thread and no Wi-Fi (esp32h2). |
 | `singleton` | At most one instance per product (the block owns fixed C symbols or the radio). Checked by the validator. |
+| `replaces` | Block ids this block took over when they were removed. A product still listing one is refused with this block named instead of a bare "unknown block"; `check.py` fails a name that is still a block. |
 | `requires_frameworks` | Every framework the block cannot work without, on any kind of block — a block whose code lives entirely in a framework's slots (`behaviors/mqtt_republish`: `[mqtt]`), or a framework that links another's component (`frameworks/webrtc`: `[vision]`). The validator and the generator refuse a product missing one, naming what to add; `check.py` checks each name is a framework — see below |
 | `incompatible_frameworks` / `incompatible_reasons` | Framework blocks only: frameworks that cannot share a product with this one, and optionally why (`{ <framework>: <sentence> }`, said in the refusal). Either side may declare a pair. The lists must match esp-zerocode-ai `profiles.ts` `incompatibleWith`; nothing compares them yet. If they disagree, the platform's picker refuses a pair early and the engine refuses it late, at `apply_template`. |
 | `partitions` / `provides_partitions` | A framework lists the partitions it needs (`audio`: `[model]`); a partition table lists the ones its `partitions.csv` has (`check.py` holds the two together, and `BASE_PARTITIONS` in `engine/src/partitions.ts` to `base_firmware/partitions.csv`). The validator and the generator refuse a product whose table, or the base layout when it names none, lacks a needed partition, and name the smallest bundled table that has them. |
@@ -508,6 +510,112 @@ every declared `frame_source:` / `frame_sink:` (keys, formats, `max_raw`), and
 fails a block or framework sidecar that sets a `max_raw` key to anything but
 its `default`, since the validator cannot see a framework's sidecar values.
 A sink's `show` and `active` run on the route's pump task.
+
+## The camera: one camera, every consumer a sink
+
+There is exactly one camera implementation: `frameworks/vision`'s
+`zc_camera.cpp`, driving media_stream's capture pump. Every application is a
+SINK on it — the KVS SDK is built that way, and vision adds no layer of its own:
+
+```
+video_pump_task ──► raw-frame bus (video_raw_sink)
+                     ├─ "h264-enc"  the SDK's encoder sink ──► encoded bus (video_sink)
+                     │                                          └─ a streaming transport
+                     └─ detectors, previews, inference   (zc_camera_raw_sink_open)
+```
+
+| Piece | Owns | Why there |
+|---|---|---|
+| `frameworks/vision` | THE camera (`zc_camera_*`: lifecycle, raw sinks, the encoded interface); detectors report on the param bus, not through it | it is the subsystem, and only a framework block can ship a `components/` subtree — hence the `${KVS_SDK_PATH}` media_stream dependency |
+| `device_types/camera` | "this product HAS a camera": the capture geometry as instance `params`; on a RainMaker node that streams, also the `esp.device.camera` binding (per-node channel, credentials from the node certificate) | a device_type is an INSTANCE block, so geometry stops being target-agnostic Kconfig |
+| `behaviors/display_frame` | ANY picture on the screen: a display card (or `full_screen`) showing whatever frame `<prefix>_show()` is handed, converted and scaled to fit. A frame SINK — it knows no source and no status | a camera preview is `frame_routes: - {from: CAMERA, to: VIEW}`, not a camera block; it never cleans the display framework's screen |
+
+**Frame routes** (see **Frames and frame routes**): `device_types/camera` is the source (`zc_camera_frames`: every route is
+a CONVERTED raw sink — media_stream's hardware converter, counted against the
+camera-buffer budget; the encoded stream goes to a streaming transport, not a
+route). Sinks: `behaviors/display_frame` (any raw frame on the screen) and
+`behaviors/motion_frame_diff` (grey/RGB565 at its own size and rate;
+`needs_route`). A new producer (a thermal array, a decoder) or consumer is a block with the
+declaration — no engine change.
+
+**Consumer APIs, so product code never needs an SDK header.**
+- RAW frames (detectors, previews, inference): `zc_camera_raw_sink_open/acquire/release` — converted to the size and fourcc asked for.
+- The camera-buffer budget: each raw sink claims ONE buffer; `zc_camera_raw_sink_open` refuses one that would leave the H.264 encoder short (it needs 2), so the camera always starts. The S3 sidecar sets `CONFIG_MEDIA_STREAM_CAM_BUFFER_COUNT=6`: two raw consumers beside the encoder.
+
+**Which camera block to compose.** Detecting: `device_types/camera` +
+`[vision]` (+ `rainmaker` / `mqtt` to report) + a detector such as
+`behaviors/motion_frame_diff` — see `camera-motion-sensor`.
+
+**Nothing in the camera stack is target-specific, and it must stay that way.**
+The camera is whatever media_stream's pump runs on, and vision claims those
+chips in `chips:`: esp32s3 (DVP, software H.264 at about 10 fps QVGA, esp_imgfx
+converter). What differs per chip is what every camera on that chip needs, in
+each framework's `sdkconfig.defaults.<chip>`; a new chip is a sidecar, a
+`chips:` / `ci_chips` edit and a real build, no code. Do not add
+`CONFIG_IDF_TARGET_*` branches or per-target clamps to vision. Every
+vision product needs `KVS_SDK_PATH`.
+
+What differs per BOARD — which sensor, which BSP, which pins, the console — is
+never in a chip file:
+- a board product gets it from its board definition, plus
+  `sdkconfig.defaults.board.<bmgr board>` where a framework has a profile for
+  the board (a BSP select and its quirks);
+- a board with no profile is DERIVED from its definition by the framework's
+  `board_device_sdkconfig` (vision: the camera's pins and I2C bus, no BSP —
+  `esp_bsp_devkit` selected so media_stream's no-BSP path runs, the bus
+  shared with the board manager);
+- a product with no board gets the reference board in
+  `sdkconfig.defaults.boardless.<chip>`.
+
+On S3 the sensor's board-selected mode fixes the capture size (a DVP sensor
+cannot be scaled), so `device_types/camera`'s geometry is a request the SDK
+answers with a warning.
+
+**One camera owner per image, declared as data.** A block that brings a camera
+says `owns_camera: true` — `device_types/camera`, and `drivers/ml_person_detect`
+(in the ml framework, which runs its own esp32-camera sensor) — and the
+validator refuses two in one product. `esp_camera_init()` called twice
+reassigns the global `cam_obj`, orphans the first instance's live ISR handle and
+frees the first camera's sensor state — a use-after-free in an ISR that builds,
+links and boots. The vision framework counts as an owner even with no camera instance (it opens
+the capture for every sink and stream), so an `owns_camera` block that does not
+require vision is refused beside it. `check.py` fails a block whose slots call `esp_camera_init()`
+without the declaration. Detectors are sinks, never owners.
+
+Consequences worth not re-deriving:
+
+- **A consumer opens its sink in `vision_node_init`, which runs BEFORE the
+  camera starts.** The SDK lets a sink register before capture is initialised,
+  and one registered before the pump starts gets the first frame. The generated
+  `app_vision_init()` then calls `zc_camera_start_if_consumers()`.
+- **A sink opened later starts the camera for itself** (`zc_camera_ensure_started()`),
+  so a preview at run time never waits on a viewer.
+- **Vision starts the camera only if a RAW consumer exists** (a raw route
+  starts it when the route wants frames, and retries a start that failed). The
+  SDK switches its encoder off while no encoded sink is enabled, but a running
+  camera still captures; a streaming-only product leaves the start to its
+  transport, per session, instead of capturing from boot for nobody.
+- **`zc_camera_get_active_resolution()` answers only while capture runs.**
+  `zc_camera_encoded_if()` hands out the SDK's capture interface with start/stop
+  counted, because the SDK answers BEFORE capture with a guess — its own
+  1920x1080 default. Not running means "use `zc_camera_get_profile()`", which is
+  the right capture request; reading the guess instead made every
+  streaming-only product ask for 1080p whatever its camera params said.
+
+**Ask for the format you want, not the one the sensor emits.** A raw sink names a
+fourcc and a size; the converter scales, colour-converts and centre-crops in one
+pass and hands back a small private buffer, so a detector asking for `RGB565` at
+160x120 needs to know nothing about the sensor's layout (the S3's YUYV). On
+the S3 the converter is esp_imgfx in software, on the sink's own task. **zc_camera accepts RGB565 or RGB24 only** — a
+`GREY` request is refused at open; derive luma from RGB565 in the detector
+(`behaviors/motion_frame_diff`).
+
+**Refusals come at open, and acquire only paces.** `zc_camera_raw_sink_open()`
+fails — with `*out` left NULL — for a format the converter cannot produce, the
+sink limit, or the camera-buffer budget; the consumer logs and stays idle.
+After that `acquire()` returns `ESP_OK` (a frame) or `ESP_ERR_TIMEOUT` (not yet —
+it already blocked for the timeout, even before the camera started, so just
+retry). Anything else is unexpected: back off a poll interval, never spin.
 
 ## Boards (`board.yaml` + `bmgr:`)
 
@@ -1011,6 +1119,20 @@ requirements only into a line that STARTS with `PRIV_REQUIRES` (it used to take
 the first occurrence anywhere, comments included). Tested by
 `engine/tests/product-cmake.test.mjs` (a `cmake -P` stand-in for the scan).
 
+**Out-of-tree SDKs.** A framework whose dependencies are not on the ESP Component
+Registry consumes them as local `path:` deps written as `${SOME_SDK_PATH}` in a
+**component-level** `idf_component.yml` (see pitfall 8). That variable must already
+be exported when `idf.py` runs — **the build environment provides it** (ZeroCode AI's
+image and the CI images bake the SDK at `KVS_SDK_REF` and export it; never `git_clone`
+it into a product) — because
+the component manager expands it while resolving dependencies *inside* `project()`,
+before any component's own `CMakeLists.txt`. There is no configure-time hook to fetch
+source with: nothing in the firmware tree can supply the path late, and an unset
+variable fails resolution with an explicit "Environment variable X is not set".
+Repos the platform clones itself land in `../third_party/<name>`, a sibling of the
+firmware tree, which `base_firmware/CMakeLists.txt` adds to `EXTRA_COMPONENT_DIRS`.
+See `frameworks/vision` and `scripts/ci-kvs-sdk.sh` for the pattern.
+
 Watch out for these common authoring pitfalls:
 1. **Cross-TU statics.** `logic_*` slots are now grouped by concern into
    separate files under `app_logic/` (e.g. `persist.cpp`, `indicator.cpp`),
@@ -1117,6 +1239,22 @@ Watch out for these common authoring pitfalls:
    framework regardless of the table chosen. Ship only the choice member; Kconfig
    derives the `CONFIG_ESPTOOLPY_FLASHSIZE` string from it. See
    `partition-tables/8mb-voice`.
+8. **A block-level `idf_component.yml` supports only scalar version specs.**
+   `assemble_blocks.py` folds it into `block.yml` as `name: "version"` pairs, so
+   `path:` / `override_path:` / `rules:` / `$CONFIG{}` gates are destroyed. If a
+   framework needs those (e.g. local path deps on an out-of-tree SDK), put a
+   **component-level** `idf_component.yml` inside `components/app_<id>/` — it is
+   copied verbatim and the component manager honours it exactly as it would
+   `main/idf_component.yml`. See `frameworks/vision`. (Only the four
+   authoring sidecars at the *block root* are stripped during assembly.)
+9. **Console backend is not always UART.** `app_console.cpp` selects the REPL by
+   Kconfig — `esp_console_dev_uart_config_t` and its config macro only exist under
+   `CONFIG_ESP_CONSOLE_UART_DEFAULT/_CUSTOM`, so hardcoding UART fails to compile
+   on USB-Serial-JTAG boards (the ESP32-S3-EYE, or any product using
+   `sdkconfig-fragments/usb_serial_console`). Note `app_console.h` has no
+   `extern "C"` guard and is compiled as C++, so a `.c` translation unit cannot
+   link against `app_console_register_cmd()` — framework/behavior sources that
+   register commands must be C++.
 
 See `INVENTORY.md` for the current catalog.
 

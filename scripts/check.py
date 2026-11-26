@@ -192,10 +192,7 @@ for bj in sorted(ROOT.glob('code_blocks/*/*/block.yml')):
     # driver_init, so blessing them as providers would bless a race — they are
     # deliberately outside the bus contract in both directions.
     # See CLAUDE.md → Shared buses ("Two things this deliberately does NOT do").
-    # camera_motion_v4l2 is the same shape in a vision node-init slot: it adopts
-    # an existing bus on its SCCB port, else esp_video creates one.
-    BUS_EXEMPT = {'drivers/display_touch_cst9220', 'drivers/display_touch_ft5x06',
-                  'drivers/camera_motion_v4l2'}
+    BUS_EXEMPT = {'drivers/display_touch_cst9220', 'drivers/display_touch_ft5x06'}
     bus_users = sorted(n for n in slot_names if BUS_CALLS.search(slot_text[n]))
     if bus_users and bid not in BUS_EXEMPT and not (d.get('requires_bus') or d.get('provides_bus')):
         err(bid, f'slots/{bus_users[0]} performs bus transactions but the block declares '
@@ -715,6 +712,20 @@ for key, (owner, default) in sorted(max_raw_keys.items()):
             if v is not None and str(v).strip().strip('"') != str(default):
                 err(bid, f'sets {key}={v}, but {owner}\'s frame_source.max_raw counts its room from '
                          f'default {default}: change both together')
+
+# REPLACES: a block may name the removed blocks it took over, so a product still
+# listing one is pointed at it. A name that is still a block was not removed.
+for by in sorted(ROOT.glob('code_blocks/*/*/block.yml')):
+    rep = (yaml.safe_load(by.read_text()) or {}).get('replaces')
+    if rep is None:
+        continue
+    bid = f'{by.parent.parent.name}/{by.parent.name}'
+    if not isinstance(rep, list) or not all(isinstance(r, str) for r in rep):
+        err(bid, '`replaces` must be a list of block ids')
+        continue
+    for r in rep:
+        if (ROOT / 'code_blocks' / r / 'block.yml').is_file():
+            err(bid, f'replaces: "{r}" is still a block — only a removed block can be replaced')
 
 # INCOMPATIBLE_FRAMEWORKS: a framework block may name frameworks that cannot
 # share a product with it. A name that is not a framework never matches, and

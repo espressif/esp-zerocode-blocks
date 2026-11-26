@@ -306,8 +306,8 @@ export interface Block {
    *  See applyFrameworkRules. */
   with_frameworks?: FrameworkRule[]
   /** This block brings a camera into the image, and an image has exactly one:
-   *  a block whose slots run esp_camera_init() / esp_video_init() itself
-   *  (drivers/camera_motion_dvp). The validator refuses two owners; check.py
+   *  device_types/camera (vision's default camera), or a block whose slots
+   *  run esp_camera_init() / esp_video_init() itself. The validator refuses two owners; check.py
    *  refuses an esp_camera_init() caller that does not declare it. */
   owns_camera?: boolean
   /** Per-device values this block's firmware reads from the `fctry` NVS
@@ -322,6 +322,9 @@ export interface Block {
   /** At most one instance per product (it owns fixed C symbols or one
    *  radio). */
   singleton?: boolean
+  /** Block ids this block took over when they were removed: the validator
+   *  names this block when a product still lists one of them. */
+  replaces?: string[]
   /** Frameworks this block cannot work without — every one listed. A block
    *  whose code is all in one framework's slots (behaviors/mqtt_republish:
    *  [mqtt]) would otherwise generate nothing. Checked by unmetFrameworks().

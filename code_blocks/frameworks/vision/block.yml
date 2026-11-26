@@ -1,48 +1,171 @@
-description: "Vision framework — the device perceives through a camera and drives the param bus from what it sees. v1 ships frame-difference motion detection; richer detectors (person/face via esp-who) layer on as additional driver blocks."
+description: "Vision framework — the camera. Owns the one camera (media_stream's capture pump) and makes every consumer a sink on it: a streaming transport takes encoded H.264, a detector or preview takes hardware-scaled frames. Detectors are frame sinks that report on the param bus. Needs KVS_SDK_PATH."
 # Chips this framework has been BUILT for (a real ESP-IDF build of a product
 # using it). CI skips the framework on any other chip; the platform's
 # registry must agree — see CLAUDE.md § Chips.
-chips: [esp32, esp32s3, esp32s31]
-# Needs a radio? false — entirely on-device, nothing off the board. On the
-# ESP32-P4 the radio is a companion chip over ESP-Hosted; a product with no
-# radio framework gets no hosted stack at all (the generator drops it).
+#
+# The camera is media_stream's pump: esp32s3 (DVP, software H.264 and an
+# esp_imgfx converter). Each chip's profile is the sdkconfig.defaults.<chip>
+# beside this file.
+chips: [esp32s3]
+# Needs a radio? false — the camera and every detector are entirely on-device.
+# A product that also STREAMS composes frameworks/webrtc, and that one declares
+# the radio.
 radio: false
+# The camera sensor's default mode is a Kconfig choice spelled per sensor and
+# interface; a board's pick and this block's are one setting.
+board_choice_prefixes: [CONFIG_CAMERA_*_DEFAULT_FMT_]
+# What a product with this framework gets without asking: the camera itself
+# (device_types/camera at its default geometry) — every vision product needs
+# exactly one camera owner, so composing `frameworks: [vision]` is enough. A
+# product that composes device_types/camera itself (other cfg) keeps it and gets
+# no default; `exclude: [device_types/camera]` leaves it out explicitly. A block
+# that runs the camera itself (drivers/ml_person_detect) cannot sit beside
+# vision: the validator refuses the second camera owner.
+defaults: [device_types/camera]
+# The partition table a vision product gets when it names none: 8 MB, 2 x 3.125 MB
+# OTA slots and the `storage` SPIFFS partition the KVS app_common component
+# mounts. Every board vision claims has 8 MB of flash or more.
+partition_table: 8mb-camera
+# The board's camera is brought up by media_stream through the board's BSP, not
+# by esp-board-manager — so on a board product the board manager leaves the
+# camera device alone, and with it every device and bus that shares the
+# camera's I2C (two masters on one bus is a camera that never starts).
+# Per-board profiles: sdkconfig.defaults.board.<bmgr board> beside this file.
+drives_board_devices: [camera]
+# A board with no profile here still builds, from what its definition states:
+# the camera device's pins (board_devices.yaml), the I2C bus it references
+# (board_peripherals.yaml) and the sensor the board selects in its own
+# sdkconfig.defaults.board. No esp-bsp board describes it: esp_bsp_devkit is
+# selected (bsp_selector refuses none), which sets MEDIA_STREAM_NO_BSP, so
+# media_stream brings the sensor up from these pins itself (esp_video_init), on
+# the board manager's own I2C bus (APP_VISION_CAMERA_BOARD_BUS, handed over by
+# zc_camera) — so only the camera device is left to vision, and whatever else
+# shares the bus (a codec, a touch panel, an IO expander) stays the board's.
+board_device_sdkconfig:
+  camera:
+    dvp:
+      CONFIG_BSP_SELECT_ESP_BSP_DEVKIT: "y"
+      CONFIG_BSP_SELECT_GLIB: "n"
+      CONFIG_BSP_ERROR_CHECK: "n"
+      CONFIG_ESP_VIDEO_ENABLE_DVP_VIDEO_DEVICE: "y"
+      CONFIG_MEDIA_STREAM_ENABLE_DVP_CAM_SENSOR: "y"
+      CONFIG_MEDIA_STREAM_DVP_SCCB_I2C_FREQ: "{{peripheral.i2c.frequency ?? 100000}}"
+      CONFIG_MEDIA_STREAM_SCCB_I2C_INIT_BY_APP: "y"
+      CONFIG_MEDIA_STREAM_SCCB_I2C_PORT_INIT_BY_APP: "{{peripheral.i2c.config.port ?? 0}}"
+      CONFIG_MEDIA_STREAM_SCCB_I2C_SCL_PIN_INIT_BY_APP: "{{peripheral.i2c.config.pins.scl}}"
+      CONFIG_MEDIA_STREAM_SCCB_I2C_SDA_PIN_INIT_BY_APP: "{{peripheral.i2c.config.pins.sda}}"
+      CONFIG_APP_VISION_CAMERA_BUS_FROM_BOARD: "y"
+      CONFIG_APP_VISION_CAMERA_BOARD_BUS: '"{{peripheral.i2c.name}}"'
+      CONFIG_MEDIA_STREAM_DVP_CAM_SENSOR_RESET_PIN: "{{config.dvp_config.reset_io ?? -1}}"
+      CONFIG_MEDIA_STREAM_DVP_CAM_SENSOR_PWDN_PIN: "{{config.dvp_config.pwdn_io ?? -1}}"
+      CONFIG_MEDIA_STREAM_DVP_XCLK_PIN: "{{config.dvp_config.xclk_io ?? -1}}"
+      CONFIG_MEDIA_STREAM_DVP_XCLK_FREQ: "{{config.dvp_config.xclk_freq}}"
+      CONFIG_MEDIA_STREAM_DVP_PCLK_PIN: "{{config.dvp_config.pclk_io}}"
+      CONFIG_MEDIA_STREAM_DVP_VSYNC_PIN: "{{config.dvp_config.vsync_io}}"
+      CONFIG_MEDIA_STREAM_DVP_DE_PIN: "{{config.dvp_config.de_io}}"
+      CONFIG_MEDIA_STREAM_DVP_D0_PIN: "{{config.dvp_config.data_io.data_io_0}}"
+      CONFIG_MEDIA_STREAM_DVP_D1_PIN: "{{config.dvp_config.data_io.data_io_1}}"
+      CONFIG_MEDIA_STREAM_DVP_D2_PIN: "{{config.dvp_config.data_io.data_io_2}}"
+      CONFIG_MEDIA_STREAM_DVP_D3_PIN: "{{config.dvp_config.data_io.data_io_3}}"
+      CONFIG_MEDIA_STREAM_DVP_D4_PIN: "{{config.dvp_config.data_io.data_io_4}}"
+      CONFIG_MEDIA_STREAM_DVP_D5_PIN: "{{config.dvp_config.data_io.data_io_5}}"
+      CONFIG_MEDIA_STREAM_DVP_D6_PIN: "{{config.dvp_config.data_io.data_io_6}}"
+      CONFIG_MEDIA_STREAM_DVP_D7_PIN: "{{config.dvp_config.data_io.data_io_7}}"
+early_build:
+  partition_table: 8mb-camera
+  min_flash_mb: 8
 
 # This is a "framework" block. The generator processes product.frameworks:
 # [vision] by loading it, copying its components/ subtree into the output,
 # and rendering its main_includes / main_init slots into app_main.cpp.
 #
-# ARCHITECTURE — detectors live in DRIVER blocks, the framework is the event
-# spine. Framework blocks carry no cfg, so camera pins (a DVP camera needs
-# ~16 of them) live in an instance block (drivers/camera_motion_dvp). That
-# block owns esp_camera_init + its detection task, and reports through the
-# fixed generated hook:
+# ── ONE JOB: THE CAMERA ──────────────────────────────────────────────────
 #
-#     void zc_vision_emit(int event_id, int value);   // app_vision.h
+# There is exactly one: media_stream's capture pump, driven by
+# components/app_vision/zc_camera.cpp. Every consumer is a SINK on it, through
+# the zc_camera_* API in components/app_vision/include/app_vision.h, or through
+# a frame route (frame_routes:) to any frame-sink block.
 #
-# which dispatches device-type / behavior slots (vision_event_cases — both
-# `event_id` and `value` are in scope). Event vocabulary so far:
-#     0 = motion      (value: 0/1)
-# Future detector blocks extend it (1 = person count, 2 = face id, …) without
-# touching the framework — the same extension story as new wake phrases.
+# What a detector sees is not this framework's business: it sets a driver param
+# (behaviors/motion_frame_diff's motion_param, drivers/ml_person_detect's
+# present_param) and whatever reacts reads that param — an occupancy device type,
+# a status widget. So a product can stream with no detector, or
+# detect with no transport (fully local, nothing leaves the device).
+#
+# ── ONE CAMERA, EVERY CONSUMER A SINK ────────────────────────────────────
+# The camera lives here rather than inside a transport because more than one
+# thing wants its frames at once — a WebRTC session, an occupancy detector, a
+# cloud archive — and there is one sensor and one encoder to go round. The SDK is
+# already built that way, so vision adds no layer of its own:
+#
+#     pump ──► raw-frame bus ──┬─ the SDK's H.264 encoder sink ──► encoded bus
+#                              │                                   └─ "webrtc", …
+#                              └─ detectors, previews, inference (raw sinks)
+#
+#   * ENCODED consumers (a streaming transport) take zc_camera_encoded_if() and
+#     hand it to their stack, which registers an encoded sink and starts capture
+#     per session. Capture is reference counted, so several holders are fine.
+#   * RAW consumers open zc_camera_raw_sink_open() from a `vision_node_init`
+#     slot, naming the fourcc and size they want, and pull frames from their own
+#     task. Each one IS a media_stream raw sink — no table, no second bus.
+#
+# One camera owner per image (`owns_camera`), and the validator enforces it.
+#
+# ── WHY IT LIVES IN A FRAMEWORK, AND WHAT IT NEEDS ───────────────────────
+# media_stream is not on the ESP Component Registry, so it is consumed as
+# `path: ${KVS_SDK_PATH}/components/media_stream`; only a COMPONENT-level
+# idf_component.yml can express a path dep (CLAUDE.md pitfall #7), and only a
+# framework block ships a components/ subtree. Every vision product therefore
+# needs KVS_SDK_PATH exported before idf.py runs.
+#
+# ── ASK FOR THE FORMAT YOU WANT ──────────────────────────────────────────
+# A raw sink names a fourcc and a size; the converter scales, colour-converts and
+# centre-crops in one pass and hands back a small private buffer. A detector
+# asking for RGB565 at 160x120 needs to know nothing about the sensor's native
+# layout. On S3 the converter is esp_imgfx in software, on the sink's own task.
+#
+# The converter outputs RGB565 or RGB24 ONLY — not GREY, not YUV. A GREY request
+# fails the open with ESP_ERR_NOT_SUPPORTED. A detector that wants luma asks for
+# RGB565 and derives it per pixel (behaviors/motion_frame_diff shows how).
+#
+# Each raw sink claims ONE camera buffer while it converts. The pool lends
+# CAM_BUFFER_COUNT - RESERVE buffers, the encoder always takes 2 when capture
+# starts, and zc_camera_raw_sink_open() keeps that share free: a sink that would
+# eat into it is refused (naming the COUNT that admits it) and the camera still
+# streams. The chip sidecars set COUNT 6 = two raw consumers beside the encoder.
+#
+# Refusals come back from zc_camera_raw_sink_open(), never later. After that,
+# acquire() answers ESP_OK (a frame) or ESP_ERR_TIMEOUT (not yet — it already
+# waited, just retry), so an acquire loop is paced by its own timeout.
+#
+# Per-sink `fps_limit` drops frames the consumer will not look at before they are
+# ever queued, so a 5 fps detector against a 30 fps camera costs five frames a
+# second, not thirty.
+#
+# ── WHO STARTS THE CAMERA ────────────────────────────────────────────────
+# Vision starts it when a RAW consumer exists — a detector has no session to
+# wait for, so nothing else would. A streaming-only product leaves the start to
+# its transport, per session: a camera running from boot with no viewer would
+# capture for nothing (the SDK keeps its encoder off while no encoded sink is
+# enabled).
+#
+# ── DETECTORS ARE BEHAVIOR BLOCKS ────────────────────────────────────────
+# Framework blocks carry no cfg, so a detector's thresholds and rates live in an
+# instance block: see behaviors/motion_frame_diff, a frame SINK that owns no
+# camera at all — the product routes the camera to it (frame_routes: - {from:
+# CAMERA, to: MOTION}) — and is therefore composable with a live stream off the
+# same sensor.
 #
 # WHY FRAME-DIFF FIRST, NOT esp-who: motion needs no model files, no model
-# partition (the audio framework's srmodels-vs-partition lesson), no
-# S3-only gating — it runs on the classic ESP32-CAM board people already
-# own. esp-who person/face detection is a later detector block with its own
-# partition + chip story.
-#
-# Chips: esp32 + esp32s3 only — the DVP camera interface. c3/c5/c6/h2 have no
-# camera peripheral. esp32p4 has one (plus MIPI-CSI) but a different driver
-# story, so it is out of scope for this block until someone builds it.
+# partition (the audio framework's srmodels-vs-partition lesson) and no
+# chip gating. esp-who person/face detection is a later detector block with its
+# own partition + chip story; it would open a second raw sink at the model's
+# input size and cost the encoder nothing, which is the point of the sink bus.
 
 # What the framework gives the owner and cannot do, in words a spec can
 # promise. Copied into every product's seed.
 facts:
-  detects: "The camera notices movement only, by comparing each picture with the one before; it does not recognise people, faces or objects."
-  privacy: "Pictures are never stored, streamed or sent anywhere, and the camera cannot be viewed; detection runs on the device with no network."
-  in_the_app: "Movement reaches an app or controller only through an occupancy sensor, which reads occupied or clear."
-  hold: "Once movement is seen, occupied holds for a set time after the last movement, so a brief pause does not flip it back to clear."
-  false_alarms: "Anything that changes enough of the picture counts as movement, such as a curtain in a breeze or a big change in light, so its sensitivity is tuned where it is installed."
-  camera: "It needs a parallel (DVP) camera module of the ESP32-CAM kind; a USB or MIPI ribbon camera is not supported."
-  no_camera: "If the camera is missing or fails to start, the device still boots and runs everything else, without motion detection."
+  camera: "One camera per device: the board's own camera on an ESP32-S3 board, set up from the board's definition."
+  privacy: "The camera on its own stores and sends nothing; pictures leave the device only through a streaming framework such as WebRTC, and nothing on the device keeps them."
+  detects: "Movement or a person is noticed only by a detector block, which reports it as a sensor reading; the camera itself recognises nothing."
+  no_camera: "If the camera is missing or fails to start, the device still boots and runs everything else, without the camera."

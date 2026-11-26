@@ -1,0 +1,83 @@
+description: "Camera device type — gives a product the camera and states its capture geometry. frameworks/vision composes one at its defaults, so list it only to change the geometry."
+
+# vision owns the camera and renders the vision_camera_cfg slot this block fills;
+# without it the block contributes nothing and the product has no camera.
+requires_frameworks: [vision]
+owns_camera: true
+# A frame source (app_frame.h): `frame_routes: - from: <this prefix>` pulls
+# raw frames converted in hardware to what the sink asks for. The encoded
+# stream goes to a streaming transport (zc_camera_encoded_if()), not a route.
+frame_source:
+  symbol: zc_camera_frames
+  header: app_vision.h
+  component: app_vision
+  formats: [rgb565, rgb888]
+  # Raw routes it can feed at once: the camera's buffers, less the two the SDK
+  # keeps back and the two the encoder needs (zc_camera.cpp, ZC_LOAN_CAP). The
+  # vision framework sets 6 buffers on every chip it claims, so two raw routes
+  # fit; a product that needs a third raises the count in extra_sdkconfig.
+  max_raw:
+    sdkconfig: CONFIG_MEDIA_STREAM_CAM_BUFFER_COUNT
+    default: 6
+    minus: 4
+
+# THIS BLOCK IS WHAT MAKES A PRODUCT HAVE A CAMERA.
+#
+# It is a device_type rather than a driver or a framework, and that is the whole
+# point of the camera split:
+#
+#   * A FRAMEWORK carries no instance `cfg`, so while the camera lived inside
+#     frameworks/webrtc_camera its geometry had to be Kconfig symbols —
+#     target-agnostic, settable only through a product's extra_sdkconfig, and
+#     invisible to anything reading the block catalog. As an instance block the
+#     same numbers are ordinary `params` with types, defaults and descriptions.
+#
+# The camera itself — media_stream's capture pump, with every consumer a sink —
+# lives in frameworks/vision (only a framework can ship the component that
+# depends on ${KVS_SDK_PATH}). This block is what says a product HAS one, and
+# what it should capture: one `vision_camera_cfg` slot calling
+# zc_camera_set_profile(), which runs before any consumer opens a sink and
+# before the sensor starts, and four params.
+#
+# ── REQUIRES frameworks/vision ───────────────────────────────────────────
+# `frameworks: [vision]`, always — vision owns the camera and the `vision_*`
+# slots this block fills. A streaming product is `[vision, webrtc]`: vision
+# captures, webrtc transports (webrtc without vision is refused — its
+# requires_frameworks).
+#
+# ── GEOMETRY IS A REQUEST, NOT A SETTING ─────────────────────────────────
+# The pump asks the sensor for width x height @ fps first; a sensor without that
+# mode compiled in (sdkconfig CONFIG_CAMERA_<SENSOR>_*) falls back down a fixed
+# list — 1920x1080, 1280x720, 800x600, 640x480, 320x240. Bitrate is not
+# honoured: it is LINK_BASE_BITRATE_BPS * height / 720, with GOP 15. The numbers
+# are still worth stating — they are what the sensor is asked for, and the capture
+# request a transport passes when a session starts the camera — but read
+# zc_camera_get_active_resolution() for the truth once capture runs; the
+# framework logs both at bring-up.
+#
+# One more consequence, from the SDK rather than from us: capture is REFERENCE
+# COUNTED and FIRST-WRITER-WINS. Whoever inits first sets the profile and a later
+# joiner's geometry is discarded with a warning. Vision inits first by
+# construction, so this block's profile is the one that counts.
+#
+# ── NO CLOUD BINDING HERE ────────────────────────────────────────────────
+# This block publishes no cloud device and supplies no credentials: a streaming
+# transport signs in with its own identity.
+
+params:
+  width:
+    type: int
+    default: 1280
+    description: "Requested capture width. A REQUEST: tried first, but only honoured if the sensor has that mode compiled in, otherwise it falls back down a fixed list (1920x1080, 1280x720, ...). 1280x720 is the KVS SDK's own default request; on the S3-EYE the OV2640's compiled-in 320x240 runs whatever is asked."
+  height:
+    type: int
+    default: 720
+    description: "Requested capture height. Keep the aspect ratio consistent with width — a mismatch is centre-cropped by the hardware converter, not letterboxed."
+  fps:
+    type: int
+    default: 30
+    description: "Requested frame rate. The sensor mode decides the real rate; read the boot log's running numbers."
+  bitrate_kbps:
+    type: int
+    default: 500
+    description: "Requested H.264 target bitrate in kbps. Matches the KVS SDK's own default, so a second consumer joining the refcounted capture agrees with the first instead of logging a profile mismatch."

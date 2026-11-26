@@ -128,6 +128,9 @@ def build() -> dict:
             'keywords': meta.get('keywords', []),
             'frameworks': meta.get('frameworks', []),
             'blocks': instance_blocks(meta.get('instances', [])),
+            # Which frame source feeds which sink — part of what the product IS
+            # (a camera preview is a route, not a block).
+            **({'frame_routes': meta['frame_routes']} if meta.get('frame_routes') else {}),
         })
 
     # models/<id>.yml — what frameworks/ml can actually run. Emitted verbatim

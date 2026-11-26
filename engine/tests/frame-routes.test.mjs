@@ -194,6 +194,34 @@ test('generation refuses an unresolved route even without validation', async (t)
   )
 })
 
+/* ── the real motion detector: a frame sink that reports on the param bus ── */
+
+test('motion_frame_diff needs no framework: it sinks a route and sets its own param', async (t) => {
+  const { parse } = await import('yaml')
+  const { readdirSync } = await import('node:fs')
+  const dir = join(ROOT, 'code_blocks/behaviors/motion_frame_diff')
+  const motion = { ...parse(readFileSync(join(dir, 'block.yml'), 'utf-8')), id: 'behaviors/motion_frame_diff', kind: 'behavior' }
+  // As the catalog assembles it: driver_params are params typed string, listed in param_refs.
+  motion.params = { ...motion.params, ...Object.fromEntries(Object.entries(motion.driver_params).map(([k, v]) => [k, { ...v, type: 'string' }])) }
+  motion.param_refs = Object.fromEntries(Object.entries(motion.driver_params).map(([k, v]) => [k, v.type]))
+  delete motion.driver_params
+  motion.slots = Object.fromEntries(readdirSync(join(dir, 'slots')).map((f) => [f.replace(/\.[ch]$/, ''), readFileSync(join(dir, 'slots', f), 'utf-8')]))
+  BLOCKS.set(motion.id, motion)
+  t.after(() => BLOCKS.delete(motion.id))
+  const p = product([inst('drivers/fx_source', 'CAM'),
+    inst('behaviors/motion_frame_diff', 'MOTION', { motion_param: 'APP_DRIVER_PARAM_MOTION' })], [{ from: 'CAM', to: 'MOTION' }])
+  assert.deepEqual(validateProduct(p, BLOCKS).errors.map((e) => e.message), [])
+
+  const { paths, outDir } = scaffold(t)
+  await generate(paths, { product: p, board: null, chip: 'esp32s3', outDir })
+  const logic = readdirSync(join(outDir, 'components/app_logic')).filter((f) => f.endsWith('.cpp'))
+    .map((f) => readFileSync(join(outDir, 'components/app_logic', f), 'utf-8')).join('\n')
+  assert.match(logic, /app_driver_set_param\(APP_DRIVER_PARAM_MOTION, v, APP_DRIVER_SOURCE_LOCAL\)/)
+  assert.match(logic, /esp_err_t motion_show\(const app_frame_t \*frame\)/)
+  assert.doesNotMatch(logic, /zc_vision_emit/)
+  assert.match(readFileSync(join(outDir, 'components/app_frames/app_frames.cpp'), 'utf-8'), /&fx_frames, motion_show, motion_active/)
+})
+
 /* ── a source with a limited number of raw consumers ─────────────────── */
 
 test('one raw route too many for its source is refused, naming the key that would fit it; encoded routes do not count', () => {

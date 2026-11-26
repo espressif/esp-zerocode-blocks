@@ -920,10 +920,14 @@ export function validateProduct(
     }
     const block = blocks.get(inst.block)
     if (!block) {
+      // A block that took over a removed one says so (`replaces:`), so a
+      // product still naming the old id is told what to compose instead.
+      const successor = [...blocks.values()].find((b) => b.replaces?.includes(inst.block))
       errors.push({
         level: 'error',
         ...ctx,
-        message: `instance references unknown block '${inst.block}'`,
+        message: `instance references unknown block '${inst.block}'` +
+          (successor ? ` — it was replaced by ${successor.id}: ${String(successor.description ?? '').trim()}` : ''),
       })
       continue
     }

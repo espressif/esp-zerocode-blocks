@@ -111,6 +111,12 @@ validate:blocks:
     # esp-board-manager checkout, BMGR_PATH), not these. test-product.sh runs
     # `npm run build` to refresh engine/dist before generating anything.
     - npm ci
+    # The KVS WebRTC SDK at its pin (pins.env). A current worker image carries
+    # it at KVS_SDK_PATH and this is a no-op; an image built before the pin
+    # existed gets a shallow clone in the workspace instead of every webrtc
+    # product failing configure on an unset variable.
+    - export KVS_SDK_PATH="${KVS_SDK_PATH:-$CI_PROJECT_DIR/.kvs-sdk}"
+    - scripts/ci-kvs-sdk.sh
   after_script:
     # build-product.sh writes the compiler logs under _generated/_logs; the
     # wrapper logs are already in _logs/. Never fail the job here: this runs
@@ -152,7 +158,9 @@ build:affected:
       fi
       if [ "$AFFECTED" = FULL ]; then
         echo "Scaffold/engine/CI changed — every product is downstream. Full framework sweep on $CANARY_CHIP."
-        exec scripts/ci-build-frameworks.sh "$CANARY_CHIP"
+        # Plus, per framework with no chip-portable product (vision, webrtc),
+        # one board product on a chip it declares.
+        ZC_SWEEP_BOARD_REPS=1 exec scripts/ci-build-frameworks.sh "$CANARY_CHIP"
       fi
       rc=0
       i=0
@@ -234,7 +242,7 @@ image:idf-worker:
   script:
     - docker login -u "$CI_REGISTRY_USER" -p "$CI_REGISTRY_PASSWORD" "$CI_REGISTRY"
     - . ./pins.env
-    - docker build -f Dockerfile.ci --build-arg "IDF_REF=$IDF_REF" --build-arg "BMGR_REF=$BMGR_REF" --build-arg "CHIPS=$(grep -v '^#' chips.txt | paste -sd, -)" -t "$CI_REGISTRY_IMAGE/idf-worker:latest" .
+    - docker build -f Dockerfile.ci --build-arg "IDF_REF=$IDF_REF" --build-arg "BMGR_REF=$BMGR_REF" --build-arg "KVS_SDK_REF=$KVS_SDK_REF" --build-arg "CHIPS=$(grep -v '^#' chips.txt | paste -sd, -)" -t "$CI_REGISTRY_IMAGE/idf-worker:latest" .
     - docker push "$CI_REGISTRY_IMAGE/idf-worker:latest"
   rules:
     - when: manual

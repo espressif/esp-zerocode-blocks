@@ -1,0 +1,22 @@
+# ESP32-S3-EYE — the camera half of the board profile for frameworks/vision.
+#
+# A per-BOARD sidecar: the generator merges it (verbatim, minus keys the board
+# definition or the product sets) after this block's sdkconfig.defaults.<chip>
+# whenever the product's board resolves to the bmgr board `esp32_s3_eye`. Ported from
+# the KVS port's examples/*/sdkconfig.defaults.s3_eye.esp32s3; flash size and the
+# partition table are NOT here (the board definition and the partition-table
+# block own them), nor are slave_flasher's keys (this tree never embeds a
+# co-processor image — the companion is flashed separately).
+# The examples' LVGL 8 keys (LV_COLOR_16_SWAP, LV_DISP_DEF_REFR_PERIOD) are
+# left out: products here run LVGL 9, and byte order is the panel driver's.
+
+CONFIG_BSP_SELECT_ESP32_S3_EYE=y
+CONFIG_CAMERA_OV2640=y
+CONFIG_CAMERA_OV2640_AUTO_DETECT_DVP_INTERFACE_SENSOR=y
+CONFIG_CAMERA_OV2640_DVP_YUV422_YUYV_320x240_25FPS=y
+CONFIG_CAMERA_OV2640_DVP_DEFAULT_FMT_YUV422_YUYV_320x240_25FPS=y
+CONFIG_ESP_VIDEO_IF_VER_FLIP=y
+CONFIG_MEDIA_STREAM_CAM_BUFFER_COUNT=6
+CONFIG_BSP_LCD_DRAW_BUF_HEIGHT=40
+CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
+CONFIG_ESP_CONSOLE_SECONDARY_NONE=y

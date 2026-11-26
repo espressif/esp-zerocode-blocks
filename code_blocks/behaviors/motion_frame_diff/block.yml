@@ -1,0 +1,130 @@
+description: >-
+  Frame-difference motion detector. A frame SINK: route a frame source to it
+  (frame_routes: - from: CAMERA, to: <prefix>); it asks for small RGB565 (or
+  grey) frames at width x height, diffs their luma, and sets motion_param while
+  it sees motion. Off the camera it costs one hardware-converted raw sink, so it
+  composes with a live WebRTC stream off the same sensor.
+
+# The camera-owning motion detectors it took over. A product still naming one
+# is told to compose this block, device_types/camera and a frame route instead.
+replaces: [drivers/camera_motion_dvp, drivers/camera_motion_v4l2]
+
+# THE DETECTOR THE ONE-CAMERA DESIGN EXISTS TO MAKE POSSIBLE.
+#
+# A detector that owns its camera (esp_camera_init() or esp_video and a capture
+# loop of its own) is the sole camera owner of any product composing it: no
+# stream alongside, and a second esp_camera_init() is a use-after-free in an
+# ISR.
+#
+# This block owns NO camera, and does not even know there is one. It is a frame
+# SINK (app_frame.h): the product routes a source to it,
+#
+#   frame_routes:
+#     - { from: CAMERA, to: MOTION }
+#
+# and the generated pump asks that source for what this block declares below —
+# grey or RGB565 at width x height, at 1000/poll_ms frames a second. Off vision's
+# camera that is one CONVERTED raw sink, while the same camera may be feeding a
+# WebRTC viewer through the encoder sink. Any other source works too (a thermal
+# array delivering grey): a frame of another size is sampled to width x height.
+# Without a route it would never see a frame, so the validator refuses that.
+#
+# ── WHAT IT REPORTS ─────────────────────────────────────────────────────
+# One bool driver param, motion_param, true while motion is seen (and hold_ms
+# after). Everything that cares reads that param — an occupancy device type
+# (its occupied_param), a status widget —
+# so this block needs no framework of its own, two detectors are two params, and
+# a PIR beside it is a third.
+#
+# ── WHAT IT ASKS FOR, AND WHY THAT COSTS ALMOST NOTHING ──────────────────
+# A CONVERTED raw sink: RGB565 at `width` x `height`, rate-limited to the
+# poll interval. That is one hardware-converter pass — it scales,
+# colour-converts and centre-crops to the requested aspect ratio in a single
+# operation, writes a small private buffer, and hands the camera's buffer STRAIGHT
+# back to the driver. So this sink:
+#
+#   * pins no camera buffer, and therefore cannot starve the encoder of one;
+#   * costs no CPU for the conversion;
+#   * moves ~38 KB per frame at 160x120 instead of the 1.32 MiB a full 720p
+#     frame would;
+#   * drops unwanted frames BEFORE they are queued (fps_limit), so a 5 fps
+#     detector against a 30 fps camera does not receive 30 and discard 25.
+#
+# Luma is derived per pixel from RGB565 (BT.601 weights) into a packed 8-bit
+# reference frame. Not GREY: the converter outputs RGB565/RGB24 only, and a GREY
+# request is refused at open. GREY frames are still accepted if a converter ever
+# offers them.
+#
+# It also means this block needs no knowledge of pixel layout: asking for RGB565
+# is what makes it work on whatever layout the sensor emits, with no per-sensor
+# de-interleaving in the detector.
+#
+# ── TARGETS ──────────────────────────────────────────────────────────────
+# Whatever the camera runs on. Nothing here is target-specific; a refusal (a
+# format the converter cannot produce, the sink limit, the camera-buffer budget)
+# comes back from zc_camera_raw_sink_open(), this block logs once and stays
+# idle, and the product still builds, boots and streams.
+#
+# ── MEMORY ───────────────────────────────────────────────────────────────
+# One `width * height` byte reference frame in DRAM — 19 KB at the 160x120
+# default, the same budget the two blocks this replaces used, and deliberately
+# NOT in PSRAM: the comparison runs every poll interval and PSRAM reads would
+# make it markedly slower for no benefit. Raise the resolution and this grows
+# quadratically; 320x240 is 76 KB.
+
+frame_sink:
+  show: "{{prefix_lc}}_show"
+  header: app_config.h
+  component: app_logic
+  formats: [gray8, rgb565]
+  width: "{{prefix}}_W"
+  height: "{{prefix}}_H"
+  fps: "{{prefix}}_FPS"
+  active: "{{prefix_lc}}_active"
+  needs_route: true
+
+cmake_priv_requires:
+  app_logic: [esp_timer]
+
+params:
+  width:
+    type: int
+    default: 160
+    description: "Luma width the detector works at. The hardware converter scales to this, so it is independent of the capture resolution — 160x120 is plenty for occupancy and keeps the reference frame at 19 KB."
+  height:
+    type: int
+    default: 120
+    description: "Luma height. Together with width this sizes the DRAM reference frame (width * height bytes, at most 320x240 in all)."
+  pixel_threshold:
+    type: int
+    default: 25
+    description: "Per-pixel luma delta (0-255) that counts as changed. Lower is more sensitive to lighting drift."
+  area_threshold_pct:
+    type: int
+    default: 3
+    description: "Percent of pixels that must change for the frame to count as motion. Tune WITH pixel_threshold per install — a curtain in a breeze reads as motion at 3%."
+  hold_ms:
+    type: int
+    default: 10000
+    description: "How long motion stays asserted after the last detection, so brief stillness does not flap the event."
+  poll_ms:
+    type: int
+    default: 200
+    description: "Compare interval. The route asks its source for 1000/poll_ms frames a second (unless the route sets fps), so frames the detector will not look at are dropped at the source rather than delivered and thrown away."
+
+driver_params:
+  motion_param:
+    type: bool
+    required: true
+    description: "The bool driver param set true while motion is seen (and hold_ms after the last motion). Give the same param to whatever reacts — an occupancy device's occupied_param, a status widget."
+  enable_param:
+    type: bool
+    default: ""
+    description: "Optional bool driver param that arms the detector: while false it looks at nothing (its route stops pulling frames, so the camera converts none for it) and reports no motion. Empty = always on. Toggle it from a button (drivers/board_button target_param) to arm/disarm."
+
+# What the detector gives the owner and cannot do, in words a spec can promise.
+facts:
+  detects: "It notices movement only, by comparing each picture with the one before; it does not recognise people, faces or objects."
+  hold: "Once movement is seen, it stays reported for a set time after the last movement, so a brief pause does not flip it back to clear."
+  false_alarms: "Anything that changes enough of the picture counts as movement, such as a curtain in a breeze or a big change in light, so its sensitivity is tuned where it is installed."
+  on_device: "Detection runs on the device and needs no network; on its own it stores and sends no pictures."

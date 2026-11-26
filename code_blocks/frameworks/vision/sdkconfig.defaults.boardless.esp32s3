@@ -1,0 +1,32 @@
+# The reference board for an ESP32-S3 vision product that names NO board: the
+# ESP32-S3-EYE. Merged after sdkconfig.defaults.esp32s3 only when the product
+# has no board; a board product's camera, pins and console come from its board
+# definition instead.
+#
+# Plain kconfig syntax: this file is copied verbatim, so bools are unquoted.
+
+# Flash mode/speed only. Flash SIZE belongs to the partition table
+# (partition-tables/8mb-camera ships it). The S3-EYE ships 8 MB.
+CONFIG_ESPTOOLPY_FLASHMODE_QIO=y
+CONFIG_ESPTOOLPY_FLASHFREQ_80M=y
+
+# The S3-EYE carries 8 MB OCTAL PSRAM.
+CONFIG_SPIRAM_MODE_OCT=y
+CONFIG_SPIRAM_SPEED_80M=y
+
+# Camera: the S3-EYE BSP brings the OV2640 up over DVP. Its compiled-in mode
+# FIXES the capture size — device_types/camera's geometry is a request, and on
+# this sensor 320x240 YUYV is what runs (the encoder is passthrough on YUYV). The
+# software encoder holds about 10 fps at that size.
+CONFIG_BSP_SELECT_ESP32_S3_EYE=y
+CONFIG_CAMERA_OV2640=y
+CONFIG_CAMERA_OV2640_AUTO_DETECT_DVP_INTERFACE_SENSOR=y
+CONFIG_CAMERA_OV2640_DVP_YUV422_YUYV_320x240_25FPS=y
+# CONFIG_CAMERA_OV2640_DVP_YUV422_YUYV_640X480_6FPS is not set
+CONFIG_CAMERA_OV2640_DVP_DEFAULT_FMT_YUV422_YUYV_320x240_25FPS=y
+# CONFIG_ESP_VIDEO_IF_HOR_FLIP is not set
+CONFIG_ESP_VIDEO_IF_VER_FLIP=y
+
+# Console on the native USB port (the S3-EYE has no UART header).
+CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
+CONFIG_ESP_CONSOLE_SECONDARY_NONE=y
