@@ -1,0 +1,133 @@
+// SPDX-FileCopyrightText: 2026 Espressif Systems (Shanghai) CO LTD
+//
+// SPDX-License-Identifier: Apache-2.0
+
+// A framework with no profile for a board derives its settings from what the
+// board definition states (board_device_sdkconfig), and the board manager then
+// leaves it only the device — the bus stays shared. A device a framework drives
+// through its own BSP takes everything sharing its peripherals with it, and
+// never strands a device that depends on one it skipped.
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { join, dirname } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const ROOT = dirname(dirname(dirname(fileURLToPath(import.meta.url))))
+const eng = await import(join(ROOT, 'engine/dist/index.js'))
+
+const VISION = {
+  id: 'frameworks/vision', kind: 'framework', drives_board_devices: ['camera'],
+  board_device_sdkconfig: {
+    camera: {
+      dvp: {
+        CONFIG_BSP_SELECT_ESP_BSP_DEVKIT: 'y',
+        CONFIG_SCL: '{{peripheral.i2c.config.pins.scl}}',
+        CONFIG_PORT: '{{peripheral.i2c.config.port ?? 0}}',
+        CONFIG_FREQ: '{{peripheral.i2c.frequency ?? 100000}}',
+        CONFIG_XCLK: '{{config.dvp_config.xclk_io ?? -1}}',
+        CONFIG_D7: '{{config.dvp_config.data_io.data_io_7}}',
+        CONFIG_RESET: '{{config.dvp_config.reset_io}}',
+        CONFIG_BUS: '"{{peripheral.i2c.name}}"',
+      },
+    },
+  },
+}
+
+const facts = (devices, peripherals) => ({ dir: '/x', flashBytes: null, flashSymbol: null, keys: new Set(), devices, peripherals })
+const dvpCamera = {
+  name: 'camera', type: 'camera', subType: 'dvp', peripherals: ['i2c_master'],
+  peripheralRefs: [{ i2c_name: 'i2c_master', frequency: 400000 }],
+  config: { dvp_config: { xclk_io: 40, data_io: { data_io_7: 39 } } },
+}
+const I2C = { name: 'i2c_master', type: 'i2c', role: 'master', config: { port: 1, pins: { sda: 17, scl: 18 } } }
+
+test('a board with no profile gets its camera from the board definition', () => {
+  const keys = Object.fromEntries(eng.boardDerivedSdkconfig(VISION, 'kv2', facts([dvpCamera], [I2C])))
+  assert.deepEqual(keys, {
+    CONFIG_BSP_SELECT_ESP_BSP_DEVKIT: 'y', CONFIG_SCL: '18', CONFIG_PORT: '1', CONFIG_FREQ: '400000',
+    CONFIG_XCLK: '40', CONFIG_D7: '39', CONFIG_BUS: '"i2c_master"',
+  })
+  // reset_io is not stated and has no fallback: left to the component's default.
+  assert.ok(!('CONFIG_RESET' in keys))
+})
+
+test('a board without the device, or on a bus the framework cannot map, is refused by name', () => {
+  assert.throws(() => eng.boardDerivedSdkconfig(VISION, 'kv2', facts([], [I2C])), /board 'kv2' declares no camera device/)
+  assert.throws(() => eng.boardDerivedSdkconfig(VISION, 'kv2', facts([{ ...dvpCamera, subType: 'csi' }], [I2C])),
+    /has a camera on 'csi', which frameworks\/vision cannot derive \(it maps dvp\)/)
+  assert.deepEqual(eng.boardDerivedSdkconfig({ id: 'frameworks/x', kind: 'framework' }, 'kv2', facts([], [])), [])
+})
+
+const board = facts([
+  { name: 'camera', type: 'camera', peripherals: ['i2c_master', 'ldo_cam'] },
+  { name: 'audio_dac', type: 'audio_codec', peripherals: ['i2c_master', 'i2s_out'] },
+  { name: 'gpio_expander', type: 'gpio_expander', peripherals: ['i2c_master'] },
+  { name: 'display_lcd', type: 'display_lcd', peripherals: ['ldo_cam', 'spi_display'], dependsOn: ['gpio_expander'] },
+  { name: 'boot_button', type: 'button', peripherals: ['gpio_boot'] },
+], [
+  { name: 'i2c_master', type: 'i2c' }, { name: 'ldo_cam', type: 'ldo' }, { name: 'i2s_out', type: 'i2s' },
+  { name: 'spi_display', type: 'spi' }, { name: 'gpio_boot', type: 'gpio' },
+])
+const rendered = (block) => ({ block, prefix: '', cfg: {}, slots: {} })
+
+test('a framework sharing the board bus leaves the board everything but the device', () => {
+  const skips = eng.boardDeviceSkips([rendered(VISION)], [], board, new Set(['frameworks/vision']))
+  assert.deepEqual(skips.devices, ['camera'])
+  assert.deepEqual(skips.peripherals, [])
+})
+
+test('a framework owning the device through its BSP takes what shares any of its peripherals, and their dependants', () => {
+  const skips = eng.boardDeviceSkips([rendered(VISION)], [], board)
+  // display_lcd shares the camera's LDO, which the BSP powers itself; the
+  // IO expander sits on the camera's I2C.
+  assert.deepEqual(skips.devices.sort(), ['audio_dac', 'camera', 'display_lcd', 'gpio_expander'])
+  // A device sharing nothing, but depending on one that was skipped, goes too.
+  const viaExpander = facts([
+    ...board.devices.filter((d) => d.name !== 'display_lcd'),
+    { name: 'display_lcd', type: 'display_lcd', peripherals: ['spi_display'], dependsOn: ['gpio_expander'] },
+  ], board.peripherals)
+  assert.ok(eng.boardDeviceSkips([rendered(VISION)], [], viaExpander).devices.includes('display_lcd'))
+  const noExpander = facts(viaExpander.devices.map((d) => d.name === 'display_lcd' ? { ...d, dependsOn: [] } : d), board.peripherals)
+  assert.ok(!eng.boardDeviceSkips([rendered(VISION)], [], noExpander).devices.includes('display_lcd'))
+})
+
+test('what a product needs from the board and a BSP took away is refused, naming why', () => {
+  const display = { frameworks: ['vision', 'display'], instances: [] }
+  const skipped = (sharing) => eng.boardDeviceSkips([rendered(VISION)], [], board, sharing).devices
+  // The BSP powers the camera's LDO, so the panel on it cannot come up.
+  const m = eng.boardSkipConflicts(display, [], board, skipped(new Set()), new Set(), [rendered(VISION)])
+  assert.equal(m.length, 1)
+  assert.match(m[0], /the display framework draws on the board's panel 'display_lcd', which the board manager cannot bring up: it shares ldo_cam with the camera, which frameworks\/vision brings up through its BSP/)
+  // Sharing through the board manager takes only the camera: nothing to refuse.
+  const shared = new Set(['frameworks/vision'])
+  assert.deepEqual(eng.boardSkipConflicts(display, [], board, skipped(shared), shared, [rendered(VISION)]), [])
+  // A block binding a device on the camera's bus fights the BSP for it.
+  const codec = { block: { id: 'drivers/fx_codec', bmgr: { init: 'board_manager', provided_by: 'audio_codec', device_param: 'device' } }, prefix: 'SPK', cfg: { device: 'audio_dac' }, slots: {} }
+  const bound = eng.boardDeviceSkips([rendered(VISION)], [codec], board).devices
+  const c = eng.boardSkipConflicts({ frameworks: ['vision'] }, [codec], board, bound, new Set(), [rendered(VISION)])
+  assert.match(c.join('\n'), /drivers\/fx_codec \(prefix=SPK\) drives the board's 'audio_dac' on i2c_master, which frameworks\/vision also opens for its camera through its BSP/)
+})
+
+test('the validator refuses a board with none of the device a framework configures from it', async (t) => {
+  const { mkdtempSync, mkdirSync, writeFileSync, rmSync } = await import('node:fs')
+  const { tmpdir } = await import('node:os')
+  const root = mkdtempSync(join(tmpdir(), 'zc-boards-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const board = (name, devices) => {
+    const dir = join(root, name)
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(join(dir, 'board_info.yaml'), `board: ${name}\nchip: esp32s3\n`)
+    writeFileSync(join(dir, 'board_peripherals.yaml'), 'peripherals: []\n')
+    writeFileSync(join(dir, 'board_devices.yaml'), devices)
+  }
+  board('fx_module', 'devices: []\n')
+  board('fx_cam', 'devices:\n  - name: camera\n    type: camera\n    sub_type: dvp\n')
+  const blocks = new Map([['frameworks/vision', VISION], ['drivers/x', { id: 'drivers/x', kind: 'driver', description: 'x' }]])
+  const product = { id: 'p', name: 'p', description: 'p', frameworks: ['vision'], instances: [{ block: 'drivers/x', prefix: 'X', cfg: {} }] }
+  const on = (name) => eng.validateProduct(product, blocks, {
+    boardsDir: root,
+    board: { schema: 'zc-board/1', selected: name, chip: 'esp32s3', bmgr: { board: name, resolved_from: 'exact' } },
+  }).errors.map((e) => e.message)
+  assert.match(on('fx_module').join('\n'), /frameworks\/vision needs the board's camera, and board 'fx_module' declares none/)
+  assert.ok(!on('fx_cam').some((m) => /declares none/.test(m)))
+})

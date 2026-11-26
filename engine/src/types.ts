@@ -268,6 +268,20 @@ export interface Block {
   /** PARTITION-TABLE blocks only: the partitions its partitions.csv carries
    *  (check.py holds the two together). */
   provides_partitions?: string[]
+  /** FRAMEWORK blocks only: board device TYPES (board_devices.yaml `type:`)
+   *  this framework drives itself, through its own BSP — vision's `camera`,
+   *  webrtc's `audio_codec`. On a board product the board manager skips them and
+   *  what shares their buses (see boardDeviceSkips). */
+  drives_board_devices?: string[]
+  /** FRAMEWORK blocks only: Kconfig keys DERIVED from a board device, for a
+   *  board this framework has no `sdkconfig.defaults.board.<bmgr board>` for.
+   *  Keyed by device type, then `sub_type` (`*` = any). A value is a literal or
+   *  a `{{path}}` / `{{path ?? fallback}}` into the device: `config.*`,
+   *  `sub_type`, and `peripheral.<type>.*` — the board peripheral the device
+   *  references (its `config`, plus the reference's own fields such as
+   *  `frequency`). So any board whose definition states the device builds
+   *  without a hand-written profile. See boardDerivedSdkconfig. */
+  board_device_sdkconfig?: Record<string, Record<string, Record<string, string | number | boolean>>>
   /** FRAMEWORK blocks only: what this framework needs set when it BORROWS
    *  another framework's network (network.ts decides who owns it) — a layer
    *  under the product's own keys (Product.derived_sdkconfig). */

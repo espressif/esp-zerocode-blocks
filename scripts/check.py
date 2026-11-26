@@ -812,6 +812,22 @@ for bd in sorted((ROOT / 'code_blocks' / 'frameworks').iterdir()):
     if pt is not None and not (ROOT / 'code_blocks' / 'partition-tables' / str(pt) / 'partitions.csv').is_file():
         err(f'frameworks/{bd.name}', f'partition_table: "{pt}" is not a bundled partition table (code_blocks/partition-tables/)')
 
+    # BOARD-DERIVED SDKCONFIG: device type -> sub_type (or *) -> CONFIG_ key ->
+    # literal or {{path}} into the board device (see boardDerivedSdkconfig).
+    bds = fd.get('board_device_sdkconfig')
+    if bds is not None:
+        ok = isinstance(bds, dict) and all(
+            isinstance(subs, dict) and all(
+                isinstance(keys, dict) and all(isinstance(k, str) and k.startswith('CONFIG_') for k in keys)
+                for keys in subs.values())
+            for subs in bds.values())
+        if not ok:
+            err(f'frameworks/{bd.name}', 'board_device_sdkconfig must be {device type: {sub_type: {CONFIG_KEY: value}}}')
+        else:
+            for dtype in bds:
+                if dtype not in (fd.get('drives_board_devices') or []):
+                    err(f'frameworks/{bd.name}', f'board_device_sdkconfig: "{dtype}" is not in drives_board_devices')
+
 # DEPRECATED COMPONENTS: base_firmware/deprecated_components.yml is read by the
 # platform's component tools, so its shape is checked here, and no block may
 # depend on a listed component unless the entry names it under `allowed_in`.

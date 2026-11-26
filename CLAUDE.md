@@ -307,6 +307,8 @@ Beyond slots, a block can also contribute:
 | `with_frameworks` | Framework blocks only: the sdkconfig a pairing needs when another framework is in the product — `- { any: [<fw>…], extra_sdkconfig: {…} }`. The engine (`engine/src/framework-rules.ts`, before validation and generation alike) adds it as a layer under the product's own keys: a key the product sets, in a fragment or `extra_sdkconfig`, wins. Init order needs no rule: a framework inits after the frameworks it requires. A composer lists frameworks in any order and never writes the pairing keys |
 | `partition_table` | Framework blocks only: the table a product with this framework gets when it names none, if it holds every partition the frameworks need (`partitions` below). Otherwise the engine picks the smallest bundled table that holds them, at 16 MB or more for voice beside matter, rainmaker or ble_mesh. A table the product names wins. |
 | `network` | Framework blocks only: `{ borrow_sdkconfig: {…} }`, what this framework needs set to ride the network of a framework before it in `engine/src/network.ts`'s Wi-Fi owner list. The engine adds it as a pairing key and inits this framework after the owner |
+| `drives_board_devices` | Framework blocks only: board device TYPES the framework brings up itself through its own BSP (a camera framework: `camera`). On a board product the amend `gen_skip`s those devices, every device sharing a bus with one (unless a block binds it by name), and every peripheral left unused — esp_board_manager_init() would otherwise take the I2C/I2S lines the BSP needs |
+| `board_device_sdkconfig` | Framework blocks only: Kconfig keys DERIVED from a board device, for a board the framework has no `sdkconfig.defaults.board.<bmgr board>` for — `{ <device type>: { <sub_type or *>: { CONFIG_X: <literal or {{path}}> } } }`, paths into the device's `config.*`, `sub_type`, `name` and `peripheral.<type>.*` (`boardDerivedSdkconfig`). The framework then reaches the board's buses through the board manager, and only the device itself is skipped. The validator refuses a board that declares no such device; `check.py` refuses a type not in `drives_board_devices` |
 
 **`requires_frameworks:` is how a composition rule becomes data.** Declare it
 when a block's slots render only into one framework's files, or its component
@@ -1063,6 +1065,49 @@ Watch out for these common authoring pitfalls:
    review, but the stack **crashes at boot** (only functional_testing catches it,
    same class as #3/#4). Add only the EXTRA clusters the device needs on top of
    the endpoint, or build its cluster list manually if you need full control.
+7. **Two sdkconfig mechanisms, and which one a key belongs in.** The generated
+   tree has ONE `sdkconfig.defaults`, for the chosen chip, and no
+   `sdkconfig.defaults.<chip>` file. IDF takes the last assignment, so its order
+   is the precedence, low → high: `base_firmware/sdkconfig.defaults` < the chip
+   base block < framework, partition-table and instance-block `sdkconfig` maps <
+   framework per-target sidecars < framework per-board (or board-derived) sidecars < the product's
+   `sdkconfig_fragments` <
+   `extra_sdkconfig`. Being later is also how a key wins a Kconfig **choice**,
+   whose members conflict under *different key names*. A block map key the chip
+   base also sets is dropped (the chip base stays authoritative); a product key
+   never is. Board-owned keys are stripped from everything above the chip base.
+
+   Bool values in a block `sdkconfig.defaults` **must be quoted** (`CONFIG_X="y"`)
+   — the assembler runs `int(v)` on unquoted values and raises. A quoted value is
+   re-emitted UNQUOTED, which is right for hex and wrong for strings, which
+   kconfiglib then rejects — so a string Kconfig cannot be expressed there.
+
+   **Per-target sidecars** (`sdkconfig.defaults.<chip>` next to a FRAMEWORK's
+   `block.yml`) are merged **verbatim** for the selected chip only, apart from
+   lines naming a board-owned or product key. They sit above the key maps, so
+   they beat them, and below the product, so a product can always override one.
+   Use one when, and only when, the value is:
+   - **chip-specific** — a map is one flat set for every chip, so a PSRAM mode
+     that differs between chips cannot be a map;
+   - a key the **chip base block itself sets** (a map key yields to those);
+   - not a plain `KEY=value` — `# CONFIG_X is not set`, strings.
+
+   **Per-board sidecars** (`sdkconfig.defaults.board.<bmgr board>`, same place)
+   are merged after every per-target one when the product's board resolves to
+   that bmgr board, filtered the same way. For what differs between boards of
+   one chip: which sensor is on the connector, which BSP. A board with no such
+   sidecar gets the keys the framework's `board_device_sdkconfig` derives from
+   its definition, in the same place. A product with NO board gets
+   `sdkconfig.defaults.boardless.<chip>` after the chip sidecar instead: the
+   reference board a boardless product of that chip is built for. The board
+   definition's `sdkconfig.defaults.board` still loads after the whole file
+   (bmgr appends it), so a key the board sets is the board's.
+   **Flash size is not one of these.** The partition-table block owns
+   `CONFIG_ESPTOOLPY_FLASHSIZE_*` and ships it in its own `sdkconfig.defaults`; a
+   framework asserting it would force that size on every product composing the
+   framework regardless of the table chosen. Ship only the choice member; Kconfig
+   derives the `CONFIG_ESPTOOLPY_FLASHSIZE` string from it. See
+   `partition-tables/8mb-voice`.
 
 See `INVENTORY.md` for the current catalog.
 

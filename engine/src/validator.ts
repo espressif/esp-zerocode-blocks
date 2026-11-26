@@ -1266,6 +1266,25 @@ export function validateProduct(
     }
   }
 
+  // ── A framework that configures itself from the board ──────────────
+  // A framework with board_device_sdkconfig (vision: the camera's pins and bus)
+  // reads that device from the board definition at generation, and a board
+  // that declares none of it — a plain module board — fails there. Said here,
+  // where a written board.yaml or template.yaml is checked, instead.
+  if (bmgrBoard && boardDir) {
+    const declaredTypes = new Set(boardDeclaredDevices(boardDir).map(d => d.type))
+    for (const name of frameworks) {
+      for (const type of Object.keys(blocks.get(`frameworks/${name}`)?.board_device_sdkconfig ?? {})) {
+        if (declaredTypes.has(type)) continue
+        errors.push({
+          level: 'error',
+          ...ctx,
+          message: `frameworks/${name} needs the board's ${type}, and board '${bmgrBoard}' declares none — choose a board with a ${type}`,
+        })
+      }
+    }
+  }
+
   // ── Board-device adapters (bmgr.device_param) ──────────────────────
   //
   // A block that drives hardware the BOARD declares names it by cfg, and is
