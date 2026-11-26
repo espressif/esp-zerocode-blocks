@@ -1101,7 +1101,11 @@ Watch out for these common authoring pitfalls:
    `sdkconfig.defaults.boardless.<chip>` after the chip sidecar instead: the
    reference board a boardless product of that chip is built for. The board
    definition's `sdkconfig.defaults.board` still loads after the whole file
-   (bmgr appends it), so a key the board sets is the board's.
+   (bmgr appends it), so a key the board sets is the board's — unless a
+   framework ships `sdkconfig.over_board.<chip>`: keys it must have even over the
+   board's (a sensor mode its encoder needs). On a board product the engine
+   writes them as the bmgr amend's own `sdkconfig.defaults.board`, which bmgr
+   appends after the board's.
    **Flash size is not one of these.** The partition-table block owns
    `CONFIG_ESPTOOLPY_FLASHSIZE_*` and ships it in its own `sdkconfig.defaults`; a
    framework asserting it would force that size on every product composing the
