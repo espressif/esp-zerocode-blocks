@@ -1321,15 +1321,22 @@ async function applyCmakePrivRequires(outDir: string, rendered: RenderedInstance
       continue
     }
     const extrasList = [...set].join(' ')
-    const updated = body.replace(
-      /^(\s*PRIV_REQUIRES\s+)([^\n)]*)/m,
-      (_match, prefix: string, existing: string) => {
-        const have = new Set(existing.trim().split(/\s+/).filter(Boolean))
-        for (const e of set) have.add(e)
-        return `${prefix}${[...have].join(' ')}`
-      },
-    )
-    if (updated === body) {
+    // Merge into the first PRIV_REQUIRES keyword that starts a line (inside
+    // idf_component_register), its deps on that line or, when the keyword
+    // stands alone, the next. Anchored to the keyword: a comment, or a
+    // `list(APPEND PRODUCT_PRIV_REQUIRES ...)` line above the register call,
+    // is never taken for it. Whether a keyword was FOUND decides between merging
+    // and adding one, never whether the text changed: with every dep already
+    // listed the merge changes nothing, and taking that for "none found" added
+    // a second PRIV_REQUIRES that replaced the first one's list.
+    const keyword = /^([ \t]*PRIV_REQUIRES\b[ \t]*(?:\n[ \t]*)?)([^\n)]*)/m
+    const found = keyword.test(body)
+    const updated = body.replace(keyword, (_match, prefix: string, existing: string) => {
+      const have = new Set(existing.trim().split(/\s+/).filter(Boolean))
+      for (const e of set) have.add(e)
+      return `${prefix}${[...have].join(' ')}`
+    })
+    if (!found) {
       const inserted = body.replace(
         /idf_component_register\(([\s\S]*?)\)/,
         (m, inner: string) => `idf_component_register(${inner.trimEnd()}\n    PRIV_REQUIRES ${extrasList}\n)`,
@@ -1492,11 +1499,17 @@ export async function loadBoardFacts(paths: GeneratorPaths, board: string): Prom
  *  reachable pack) means no change at all — which is what keeps every
  *  boardless product's tree byte-identical. */
 function dropBoardOwned(map: Record<string, string>, facts: BoardFacts | null): void {
-  if (!facts) return
-  const activePrefixes = BOARD_CHOICE_PREFIXES.filter(p => [...facts.keys].some(k => k.startsWith(p)))
   for (const k of Object.keys(map)) {
-    if (facts.keys.has(k) || activePrefixes.some(p => k.startsWith(p))) delete map[k]
+    if (boardOwnsKey(k, facts)) delete map[k]
   }
+}
+
+/** Does the board decide this key — set it itself, or set a member of the
+ *  same choice? */
+function boardOwnsKey(key: string, facts: BoardFacts | null): boolean {
+  if (!facts) return false
+  if (facts.keys.has(key)) return true
+  return BOARD_CHOICE_PREFIXES.some(p => key.startsWith(p) && [...facts.keys].some(k => k.startsWith(p)))
 }
 
 function asStringMap(o: Record<string, unknown>): Record<string, string> {

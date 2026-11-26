@@ -735,8 +735,12 @@ bmgr:
 
 ## Generator
 
+The engine lives in-repo at `engine/src/` (`generator.ts` / `validator.ts` /
+`loader.ts`); `engine/dist/` is gitignored, so run `npm run build` first.
+
 ```bash
-pnpm exec tsx scripts/generate-template.ts <product-id>
+npm run build
+node scripts/generate.mjs <product-id> --chip <chip> [--out <dir>]
 ```
 
 Reads `product_configurations/<id>/product.yml` → loads instance blocks + framework
@@ -760,7 +764,7 @@ idf.py set-target esp32c6 && idf.py build
 ## Validation
 
 ```bash
-pnpm exec tsx scripts/validate-templates.ts --strict
+npm run build && node scripts/validate.mjs --strict
 ```
 
 Catches:
