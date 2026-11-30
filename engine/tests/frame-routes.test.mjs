@@ -131,6 +131,8 @@ function scaffold(t) {
   writeFileSync(join(base, 'main/app_main.cpp'), APP_MAIN)
   writeFileSync(join(base, 'main/CMakeLists.txt'), 'idf_component_register(SRCS "app_main.cpp"\n    PRIV_REQUIRES app_driver\n)\n')
   writeFileSync(join(base, 'main/idf_component.yml'), 'dependencies: {}\n')
+  mkdirSync(join(base, 'components/app_logic'), { recursive: true })
+  writeFileSync(join(base, 'components/app_logic/CMakeLists.txt'), 'idf_component_register(SRCS "app_logic.cpp"\n    PRIV_REQUIRES app_driver\n)\n')
   writeFileSync(join(base, 'partitions.csv'), 'factory, app, factory, 0x10000, 0x100000,\n')
   writeFileSync(join(base, 'sdkconfig.defaults'), '# base\n')
   const templates = join(root, 'templates')
@@ -160,10 +162,20 @@ test('a routing product gets the pump, asking the source for a shared format at 
   const cmake = readFileSync(join(outDir, 'components/app_frames/CMakeLists.txt'), 'utf-8')
   assert.match(cmake, /PRIV_REQUIRES app_config app_fx app_display app_logic/)
 
+  // A source that is not up yet is retried, not given up on.
+  assert.match(cpp, /while \(\(err = r->source->open\(&r->want, &h\)\) != ESP_OK\) \{[\s\S]*?vTaskDelay\(pdMS_TO_TICKS\(1000\)\);\s*\}/)
+  assert.doesNotMatch(cpp, /vTaskDelete/)
+
+  // The pumps start from logic_start (zc_behaviors_start, after every init), not from app_main.
   const main = readFileSync(join(outDir, 'main/app_main.cpp'), 'utf-8')
-  assert.match(main, /#include "app_frames.h"/)
-  assert.match(main, /ESP_ERROR_CHECK\(app_frames_init\(\)\);/)
-  assert.match(readFileSync(join(outDir, 'main/CMakeLists.txt'), 'utf-8'), /PRIV_REQUIRES .*app_frames/)
+  assert.doesNotMatch(main, /frames/)
+  const control = readFileSync(join(outDir, 'components/app_logic/control.cpp'), 'utf-8')
+  assert.match(control, /#include "app_frames.h"/)
+  assert.match(control, /void control_logic_start\(void\)\s*\{[^}]*zc_frame_routes_start\(\);/)
+  assert.match(control, /static void zc_frame_routes_start\(void\)\s*\{[^}]*app_frames_start\(\);/)
+  assert.match(readFileSync(join(outDir, 'components/app_frames/include/app_frames.h'), 'utf-8'), /void app_frames_start\(void\);/)
+  assert.match(readFileSync(join(outDir, 'components/app_logic/CMakeLists.txt'), 'utf-8'), /PRIV_REQUIRES .*app_frames/)
+  assert.doesNotMatch(readFileSync(join(outDir, 'main/CMakeLists.txt'), 'utf-8'), /app_frames/)
 })
 
 test('a product without routes gets no pump and an untouched app_main', async (t) => {

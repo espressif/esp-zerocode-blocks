@@ -299,7 +299,7 @@ export async function generate(paths: GeneratorPaths, input: GenerateInput): Pro
   if (frameCheck.errors.length) {
     throw new Error(`product '${product.id}': ${frameCheck.errors.join('\n')}`)
   }
-  const framesExtras: RenderedInstance[] = frameCheck.routes.length ? [framesRendered(frameCheck.routes)] : []
+  const framesStart: RenderedInstance[] = frameCheck.routes.length ? [framesRendered(frameCheck.routes)] : []
   const deviceData = collectDeviceData(rendered.map(r => ({ id: r.block.id, block: r.block })), input.deviceData)
   if (deviceData.errors.length > 0) {
     throw new Error(`product '${product.id}' has invalid device data declarations:\n  - ${deviceData.errors.join('\n  - ')}`)
@@ -348,7 +348,9 @@ export async function generate(paths: GeneratorPaths, input: GenerateInput): Pro
     if (!rendered.some(r => isFramework(r, fw.id))) continue
     for (const f of fw.files(glueCtx)) await writeFileMk(path.join(outDir, f.path), f.content)
   }
-  const appLogic = genAppLogic(rendered)
+  // The frame routes start last, from logic_start: after every block's and the
+  // product's own init, so each source and sink is up when its pump begins.
+  const appLogic = genAppLogic([...rendered, ...framesStart])
   await writeFileMk(
     path.join(outDir, 'components/app_logic/app_logic.cpp'),
     appLogic.orchestrator,
@@ -384,9 +386,7 @@ export async function generate(paths: GeneratorPaths, input: GenerateInput): Pro
   // The board's INCLUDE goes first in main_includes; its INIT is not in
   // main_init at all — it renders into {{board_init}}, which sits above
   // app_driver_init(). See boardRendered().
-  // The frame routes last: their init runs after the frameworks that produce
-  // and show the frames are up.
-  const mainRendered = [...boardExtras, ...rendered, ...framesExtras]
+  const mainRendered = [...boardExtras, ...rendered]
   appMain = appMain.replace('{{main_includes}}', collectSlot(mainRendered, 'main_includes'))
   appMain = appMain.replace('{{main_init}}', collectSlot(mainRendered, 'main_init', 4))
   const boardInit = collectSlot(boardExtras, 'board_init', 4)
@@ -401,14 +401,14 @@ export async function generate(paths: GeneratorPaths, input: GenerateInput): Pro
   )
   await fs.writeFile(mainPath, appMain)
 
-  if (framesExtras.length) {
+  if (framesStart.length) {
     const app = genAppFrames(frameCheck.routes)
     await writeFileMk(path.join(outDir, 'components/app_frames/CMakeLists.txt'), app.cmake)
     await writeFileMk(path.join(outDir, 'components/app_frames/include/app_frames.h'), app.header)
     await writeFileMk(path.join(outDir, 'components/app_frames/app_frames.cpp'), app.source)
   }
 
-  await applyCmakePrivRequires(outDir, [...rendered, ...boardExtras, ...framesExtras])
+  await applyCmakePrivRequires(outDir, [...rendered, ...boardExtras, ...framesStart])
 
   // Record the resolved bmgr board where the BUILD step can read it without
   // re-parsing anything. The build runs against the generated tree alone (the
@@ -1758,23 +1758,23 @@ function boardDisplayNodeInit(board: string, lcd: BoardDevice, touch: BoardDevic
 }`
 }
 
-/** The frame-route pump's contribution to main: its include and its init. */
+/** The frame-route pump's start, as a logic_start contribution: it runs from
+ *  zc_behaviors_start(), after zc_behaviors_init() and app_logic_init(), so
+ *  every source and sink — framework or block — is set up before a pump asks
+ *  it for a frame. app_main is untouched by routing. */
 function framesRendered(routes: ResolvedRoute[]): RenderedInstance {
   return {
     block: {
-      id: '_frames',
-      kind: 'framework',
+      id: 'frame_routes',
+      kind: 'behavior',
       description: `${routes.length} frame route(s)`,
-      cmake_priv_requires: { main: ['app_frames'] },
+      cmake_priv_requires: { app_logic: ['app_frames'] },
     },
-    prefix: 'FRAMES',
+    prefix: '',
     cfg: {},
     slots: {
-      main_includes: '#include "app_frames.h"',
-      main_init:
-        '/* Frame routes (template.yaml frame_routes:) — after the frameworks that\n' +
-        ' * produce and show the frames are up. */\n' +
-        'ESP_ERROR_CHECK(app_frames_init());',
+      logic_includes: '#include "app_frames.h"',
+      logic_start: '/* template.yaml frame_routes: one pump task per route. */\napp_frames_start();',
     },
   }
 }
@@ -1831,8 +1831,8 @@ extern "C" {
 #endif
 
 /** Start one pump task per frame route. Never blocks; a route whose source
- *  refuses to open logs why and stays idle. */
-esp_err_t app_frames_init(void);
+ *  is not ready yet keeps retrying it, and says so once. */
+void app_frames_start(void);
 
 #ifdef __cplusplus
 }
@@ -1873,12 +1873,17 @@ static void zc_frame_route_task(void *arg)
 {
     const zc_frame_route_t *r = (const zc_frame_route_t *)arg;
     void *h = NULL;
-    esp_err_t err = r->source->open(&r->want, &h);
-    if (err != ESP_OK) {
-        ESP_LOGE(TAG, "%s: the source refused to open (%s) — nothing flows on this route",
-                 r->name, esp_err_to_name(err));
-        vTaskDelete(NULL);
-        return;
+    /* A source may come up after the route starts (a camera still probing its
+     * sensor): opening is retried every second, and the refusal logged once. */
+    esp_err_t err;
+    bool open_refused = false;
+    while ((err = r->source->open(&r->want, &h)) != ESP_OK) {
+        if (!open_refused) {
+            ESP_LOGW(TAG, "%s: the source refused to open (%s) — retrying",
+                     r->name, esp_err_to_name(err));
+            open_refused = true;
+        }
+        vTaskDelay(pdMS_TO_TICKS(1000));
     }
     ESP_LOGI(TAG, "%s: format %d, %ux%u, %u fps", r->name, (int)r->want.format,
              r->want.width, r->want.height, r->want.fps);
@@ -1927,14 +1932,13 @@ static void zc_frame_route_task(void *arg)
 /* 8 KB: the first set_active or acquire can start the camera on this task —
  * sensor probe, ISP and encoder setup — the path webrtc's boot task also
  * gives 8 KB. */
-esp_err_t app_frames_init(void)
+void app_frames_start(void)
 {
     for (size_t i = 0; i < sizeof(s_routes) / sizeof(s_routes[0]); i++) {
         if (xTaskCreate(zc_frame_route_task, "zc_route", 8192, (void *)&s_routes[i], 4, NULL) != pdPASS) {
             ESP_LOGE(TAG, "%s: no memory for its task", s_routes[i].name);
         }
     }
-    return ESP_OK;
 }
 `
   return { cmake, header, source }

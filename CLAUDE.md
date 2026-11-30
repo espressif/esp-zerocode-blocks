@@ -483,8 +483,11 @@ frame_routes:
 
 The generator writes `components/app_frames` (one pump task per route: open the
 source with the negotiated format at the sink's size and rate, acquire → show →
-release) and splices `app_frames_init()` into app_main after the frameworks; a
-product without routes is byte-identical. The format is the route's own, else
+release) and starts the pumps from a `logic_start` contribution
+(`app_frames_start()`, run by `zc_behaviors_start()` after every block's and the
+product's init, so each source and sink is up first); app_main is untouched. A
+source that refuses to open is retried every second, logged once. A product
+without routes is byte-identical. The format is the route's own, else
 the sink's first that the source delivers. A sink with `active` is asked before
 every pull: while it answers false the pump pulls nothing and calls the source's
 `set_active(false)`, and the source stops delivering to that route.
