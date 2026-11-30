@@ -335,6 +335,8 @@ export async function generate(paths: GeneratorPaths, input: GenerateInput): Pro
     throw new Error(`product '${product.id}': ${frameCheck.errors.join('\n')}`)
   }
   const framesStart: RenderedInstance[] = frameCheck.routes.length ? [framesRendered(frameCheck.routes)] : []
+  // Per-component Kconfig choice families the composed blocks declare.
+  const families = choiceFamilies(rendered.map(r => r.block))
   const deviceData = collectDeviceData(rendered.map(r => ({ id: r.block.id, block: r.block })), input.deviceData)
   if (deviceData.errors.length > 0) {
     throw new Error(`product '${product.id}' has invalid device data declarations:\n  - ${deviceData.errors.join('\n  - ')}`)
@@ -469,7 +471,8 @@ export async function generate(paths: GeneratorPaths, input: GenerateInput): Pro
   // sdkconfig.defaults.board after the board's. Board products only.
   // A key the product sets itself (extra_sdkconfig, a fragment, a derived
   // pairing key) is the product's: its over_board line is dropped, as a
-  // sidecar's is, so a product key always wins.
+  // sidecar's is, and so is one that picks another member of the same Kconfig
+  // choice, so a product key always wins, a choice included.
   const productOwn = new Set([
     ...Object.keys(product.derived_sdkconfig ?? {}),
     ...Object.keys(product.extra_sdkconfig ?? {}),
@@ -486,7 +489,7 @@ export async function generate(paths: GeneratorPaths, input: GenerateInput): Pro
       }
       const kept = body.replace(/\n*$/, '').split('\n').filter((line) => {
         const key = sdkconfigLineKey(line)
-        return key === null || !productOwn.has(key)
+        return key === null || ![...productOwn].some(p => sameChoice(key, p, families))
       })
       overBoard.push(`# ${r.block.id} (${OVER_BOARD}.${chip})`, ...kept)
     }
@@ -682,14 +685,14 @@ export async function generate(paths: GeneratorPaths, input: GenerateInput): Pro
   }
   for (const [k, v] of Object.entries(product.extra_sdkconfig ?? {})) putProduct(k, v)
 
-  dropBoardOwned(productContrib, boardFacts)
+  dropBoardOwned(productContrib, boardFacts, families)
   const productKeys = new Set(Object.keys(productContrib))
 
   // 3. framework/partition → instance blocks, instance winning by insertion
   // order. A key the product sets is left to the product layer; a key the chip
   // base already sets is dropped.
   const contribs = { ...protoDefaults, ...blockSdkconfig }
-  dropBoardOwned(contribs, boardFacts)
+  dropBoardOwned(contribs, boardFacts, families)
   const contribLines = Object.entries(contribs)
     .filter(([k]) => !productKeys.has(k) && !chipKeys.has(k))
     .map(([k, v]) => `${k}=${v}`)
@@ -725,7 +728,7 @@ export async function generate(paths: GeneratorPaths, input: GenerateInput): Pro
       }
       const kept = body.replace(/\n*$/, '').split('\n').filter((line) => {
         const key = sdkconfigLineKey(line)
-        return key === null || !(productKeys.has(key) || boardOwnsKey(key, boardFacts))
+        return key === null || !(productKeys.has(key) || boardOwnsKey(key, boardFacts, families))
       })
       await fs.appendFile(sdkconfigPath, `\n# Framework: ${r.block.id} (${name})\n${kept.join('\n')}\n`)
     }
@@ -747,14 +750,14 @@ export async function generate(paths: GeneratorPaths, input: GenerateInput): Pro
       } catch {
         const derived = boardDerivedSdkconfig(r.block, bmgrBoard, boardFacts)
         if (derived.length === 0) continue
-        const kept = derived.filter(([k]) => !(productKeys.has(k) || boardOwnsKey(k, boardFacts)))
+        const kept = derived.filter(([k]) => !(productKeys.has(k) || boardOwnsKey(k, boardFacts, families)))
         await fs.appendFile(sdkconfigPath,
           `\n# Framework: ${r.block.id} (derived from board ${bmgrBoard})\n${kept.map(([k, v]) => `${k}=${v}`).join('\n')}\n`)
         continue
       }
       const kept = body.replace(/\n*$/, '').split('\n').filter((line) => {
         const key = sdkconfigLineKey(line)
-        return key === null || !(productKeys.has(key) || boardOwnsKey(key, boardFacts))
+        return key === null || !(productKeys.has(key) || boardOwnsKey(key, boardFacts, families))
       })
       await fs.appendFile(sdkconfigPath, `\n# Framework: ${r.block.id} (sdkconfig.defaults.board.${bmgrBoard})\n${kept.join('\n')}\n`)
     }
@@ -1750,8 +1753,8 @@ export async function loadBoardFacts(paths: GeneratorPaths, board: string): Prom
  *  framework maps (board_device_sdkconfig), the board's first device of that
  *  type picks the entry for its `sub_type` (else `*`); each value is a literal
  *  or `{{path}}` / `{{path ?? fallback}}` resolved against the device. A key
- *  whose path the board does not state, with no fallback, is left out — the
- *  component's own Kconfig default stands.
+ *  whose path the board does not state, with no fallback, refuses generation
+ *  (below), naming the path and the board.
  *
  *  A framework that maps a device type the board does not have refuses: it
  *  would otherwise build against whatever its chip defaults guess, which is
@@ -1838,29 +1841,49 @@ function deviceValue(dev: BoardDevice, facts: BoardFacts, pathExpr: string): unk
 /** Remove, in place, the keys a board already decides. No board (or no
  *  reachable pack) means no change at all — which is what keeps every
  *  boardless product's tree byte-identical. */
-function dropBoardOwned(map: Record<string, string>, facts: BoardFacts | null): void {
+function dropBoardOwned(map: Record<string, string>, facts: BoardFacts | null, families: RegExp[] = []): void {
   for (const k of Object.keys(map)) {
-    if (boardOwnsKey(k, facts)) delete map[k]
+    if (boardOwnsKey(k, facts, families)) delete map[k]
   }
 }
 
 /** Does the board decide this key — set it itself, or set a member of the
  *  same choice? The one predicate behind dropBoardOwned and the sidecar filter. */
-function boardOwnsKey(key: string, facts: BoardFacts | null): boolean {
+function boardOwnsKey(key: string, facts: BoardFacts | null, families: RegExp[] = []): boolean {
   if (!facts) return false
   if (facts.keys.has(key)) return true
-  const family = choiceFamily(key)
+  const family = choiceFamily(key, families)
   if (family && [...facts.keys].some(k => k.startsWith(family))) return true
   if (BOARD_CHOICE_SETS.some(set => set.includes(key) && set.some(k => facts.keys.has(k)))) return true
   return BOARD_CHOICE_PREFIXES.some(p => key.startsWith(p) && [...facts.keys].some(k => k.startsWith(p)))
 }
 
-/** A choice family spelled per component rather than fixed: a camera sensor's
- *  default mode (`CONFIG_CAMERA_OV2640_DVP_DEFAULT_FMT_<mode>`) is one choice
- *  per sensor and interface, so the board's pick and a framework's are the
- *  same setting under different keys. */
-function choiceFamily(key: string): string | null {
-  return /^(CONFIG_CAMERA_\w+?_DEFAULT_FMT_)/.exec(key)?.[1] ?? null
+/** Choice families spelled per component rather than fixed, declared by the
+ *  blocks whose keys belong to them (`board_choice_prefixes:`): a camera
+ *  sensor's default mode, `CONFIG_CAMERA_*_DEFAULT_FMT_`, is one choice per
+ *  sensor and interface, so the board's pick and a framework's are the same
+ *  setting under different keys. `*` stands for one identifier run. */
+export function choiceFamilies(blocks: Block[]): RegExp[] {
+  const pats = new Set(blocks.flatMap(b => b.board_choice_prefixes ?? []))
+  return [...pats].map(p => new RegExp(`^(${p.split('*').map(x => x.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('\\w+?')})`))
+}
+
+/** Do two keys set the same Kconfig setting: the same key, or members of one
+ *  choice (a fixed set, a fixed prefix, or a declared family)? */
+function sameChoice(a: string, b: string, families: RegExp[]): boolean {
+  if (a === b) return true
+  const fa = choiceFamily(a, families)
+  if (fa && fa === choiceFamily(b, families)) return true
+  if (BOARD_CHOICE_SETS.some(set => set.includes(a) && set.includes(b))) return true
+  return BOARD_CHOICE_PREFIXES.some(p => a.startsWith(p) && b.startsWith(p))
+}
+
+function choiceFamily(key: string, families: RegExp[]): string | null {
+  for (const re of families) {
+    const m = re.exec(key)
+    if (m) return m[1]
+  }
+  return null
 }
 
 /** The key an sdkconfig line assigns — `CONFIG_X=…` or `# CONFIG_X is not set`
@@ -2453,8 +2476,8 @@ export function boardDeviceSkips(
 /** What a product needs from the board that a framework's skips took away —
  *  each builds and boots with the hardware silently dead, so generation refuses
  *  it, naming who has the device and why:
- *   - the display framework draws on the board's panel, and the panel went with
- *     a framework's BSP;
+ *   - a framework needs a board device type (needs_board_devices), and every
+ *     device of that type went with another framework's BSP;
  *   - an instance steps aside for a board device of its type (bmgr.provided_by)
  *     that was skipped, so nothing would drive it;
  *   - an instance binds (device_param) a device that shares a peripheral with
@@ -2481,11 +2504,13 @@ export function boardSkipConflicts(
       : 'it depends on a device that was left out'
   }
   const left = facts.devices.filter(d => skipped.includes(d.name))
-  if ((product.frameworks ?? []).includes('display')) {
-    const panel = left.find(d => d.type === 'display_lcd')
-    if (panel && !facts.devices.some(d => d.type === 'display_lcd' && !skipped.includes(d.name))) {
-      out.push(`the display framework draws on the board's panel '${panel.name}', which the board manager ` +
-        `cannot bring up: ${why(panel)}`)
+  for (const r of frameworks) {
+    for (const type of r.block.needs_board_devices ?? []) {
+      const dev = left.find(d => d.type === type)
+      if (dev && !facts.devices.some(d => d.type === type && !skipped.includes(d.name))) {
+        out.push(`${r.block.id} needs the board's ${type} '${dev.name}', which the board manager ` +
+          `cannot bring up: ${why(dev)}`)
+      }
     }
   }
   for (const r of instances) {

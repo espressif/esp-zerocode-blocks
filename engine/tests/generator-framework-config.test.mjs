@@ -42,6 +42,7 @@ radio: false
 sdkconfig:
   CONFIG_FX_FROM_MAP: "y"
 drives_board_devices: [camera]
+board_choice_prefixes: [CONFIG_FX_*_MODE_]
 board_device_sdkconfig:
   camera:
     dvp:
@@ -64,9 +65,9 @@ function scaffold(t, { profile = false } = {}) {
   mkdirSync(join(fx, 'components/app_fx'), { recursive: true })
   writeFileSync(join(fx, 'block.yml'), FX)
   writeFileSync(join(fx, 'components/app_fx/CMakeLists.txt'), 'idf_component_register(SRCS "app_fx.c")\n')
-  writeFileSync(join(fx, 'sdkconfig.defaults.esp32c6'), 'CONFIG_FX_CHIP=y\nCONFIG_FX_PRODUCT_WINS=chip\nCONFIG_FX_BOARD_OWNS=chip\n')
+  writeFileSync(join(fx, 'sdkconfig.defaults.esp32c6'), 'CONFIG_FX_CHIP=y\nCONFIG_FX_PRODUCT_WINS=chip\nCONFIG_FX_BOARD_OWNS=chip\nCONFIG_FX_LENS_MODE_WIDE=y\n')
   writeFileSync(join(fx, 'sdkconfig.defaults.boardless.esp32c6'), 'CONFIG_FX_BOARDLESS=y\n')
-  writeFileSync(join(fx, 'sdkconfig.over_board.esp32c6'), 'CONFIG_FX_OVER=y\nCONFIG_FX_PRODUCT_WINS=over\n')
+  writeFileSync(join(fx, 'sdkconfig.over_board.esp32c6'), 'CONFIG_FX_OVER=y\nCONFIG_FX_PRODUCT_WINS=over\nCONFIG_FX_CAM_MODE_A=y\n')
   if (profile) writeFileSync(join(fx, 'sdkconfig.defaults.board.fx_board'), 'CONFIG_FX_PROFILE=y\n')
   mkdirSync(join(templates, 'code_blocks/drivers/fx_plain'), { recursive: true })
   writeFileSync(join(templates, 'code_blocks/drivers/fx_plain/block.yml'), 'id: drivers/fx_plain\nkind: driver\ndescription: plain\n')
@@ -75,7 +76,7 @@ function scaffold(t, { profile = false } = {}) {
   const board = join(root, 'boards', 'fx_pack', 'fx_board')
   mkdirSync(board, { recursive: true })
   writeFileSync(join(board, 'board_info.yaml'), 'board: fx_board\nchip: esp32c6\n')
-  writeFileSync(join(board, 'sdkconfig.defaults.board'), 'CONFIG_FX_BOARD_OWNS=board\n')
+  writeFileSync(join(board, 'sdkconfig.defaults.board'), 'CONFIG_FX_BOARD_OWNS=board\nCONFIG_FX_LENS_MODE_TELE=y\n')
   writeFileSync(join(board, 'board_devices.yaml'), `devices:
   - name: camera
     type: camera
@@ -103,7 +104,7 @@ function scaffold(t, { profile = false } = {}) {
 const product = {
   id: 'fx-product', name: 'fx', description: 'fx', frameworks: ['fx'],
   instances: [{ block: 'drivers/fx_plain', prefix: 'P', cfg: {} }],
-  extra_sdkconfig: { CONFIG_FX_PRODUCT_WINS: 'product' },
+  extra_sdkconfig: { CONFIG_FX_PRODUCT_WINS: 'product', CONFIG_FX_CAM_MODE_B: 'y' },
 }
 const BOARD = { schema: 'zc-board/1', selected: 'fx-devkit', chip: 'esp32c6', bmgr: { board: 'fx_board', resolved_from: 'exact' } }
 
@@ -122,7 +123,7 @@ test('without a board: block maps, then the chip and boardless sidecars, then th
   assert.deepEqual([...at].sort((a, b) => a - b), at, 'sections in order')
   assert.match(s, /CONFIG_FX_FROM_MAP=y/)
   assert.doesNotMatch(s, /CONFIG_FX_PRODUCT_WINS=chip/, 'a sidecar line naming a product key is dropped')
-  assert.ok(s.trimEnd().endsWith('CONFIG_FX_PRODUCT_WINS=product'), 'the product line is last')
+  assert.ok(s.trimEnd().endsWith('CONFIG_FX_PRODUCT_WINS=product\nCONFIG_FX_CAM_MODE_B=y'), 'the product lines are last')
   assert.doesNotMatch(s, /CONFIG_FX_OVER/, 'over_board is for board products only')
 })
 
@@ -149,4 +150,8 @@ test('on a board with no profile: derived keys, the board manager linked, only t
   const over = readFileSync(join(outDir, AMEND_DIR, 'sdkconfig.defaults.board'), 'utf-8')
   assert.match(over, /CONFIG_FX_OVER=y/)
   assert.doesNotMatch(over, /CONFIG_FX_PRODUCT_WINS/, 'a product key is the product\'s, not over_board\'s')
+  // The product picks another member of a choice the block declares: the whole choice is the product's.
+  assert.doesNotMatch(over, /CONFIG_FX_CAM_MODE_A/, 'over_board yields a choice the product picked')
+  // The board picks a member of a declared choice family: the framework's other member is dropped.
+  assert.doesNotMatch(s, /CONFIG_FX_LENS_MODE_WIDE/, 'the board decides a declared choice family')
 })

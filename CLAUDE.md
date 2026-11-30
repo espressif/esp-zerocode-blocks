@@ -309,6 +309,8 @@ Beyond slots, a block can also contribute:
 | `network` | Framework blocks only: `{ borrow_sdkconfig: {…} }`, what this framework needs set to ride the network of a framework before it in `engine/src/network.ts`'s Wi-Fi owner list. The engine adds it as a pairing key and inits this framework after the owner |
 | `drives_board_devices` | Framework blocks only: board device TYPES the framework brings up itself through its own BSP (a camera framework: `camera`). On a board product the amend `gen_skip`s those devices, every device sharing a bus with one (unless a block binds it by name), and every peripheral left unused — esp_board_manager_init() would otherwise take the I2C/I2S lines the BSP needs |
 | `board_device_sdkconfig` | Framework blocks only: Kconfig keys DERIVED from a board device, for a board the framework has no `sdkconfig.defaults.board.<bmgr board>` for — `{ <device type>: { <sub_type or *>: { CONFIG_X: <literal or {{path}}> } } }`, paths into the device's `config.*`, `sub_type`, `name` and `peripheral.<type>.*` (`boardDerivedSdkconfig`). A path the board does not state is refused at generation unless the value gives a fallback (`{{path ?? -1}}`); a YAML boolean literal is a Kconfig `y`/`n`. The framework then reaches the board's buses through the board manager, and only the device itself is skipped. The validator refuses a board that declares no such device; `check.py` refuses a type not in `drives_board_devices` |
+| `needs_board_devices` | Framework blocks only: board device TYPES the framework uses as the board manager brings them up (display: `display_lcd`). A board product whose every device of such a type went with another framework's BSP is refused at generation, naming who took it. |
+| `board_choice_prefixes` | Kconfig choices the block's keys belong to that are spelled per component, `*` for the varying part (`CONFIG_CAMERA_*_DEFAULT_FMT_`: one choice per sensor and interface). A board key in the family decides the choice; a product key in it wins over the block's over_board. `check.py` wants `CONFIG_…_`. |
 
 **`requires_frameworks:` is how a composition rule becomes data.** Declare it
 when a block's slots render only into one framework's files, or its component
@@ -1107,7 +1109,8 @@ Watch out for these common authoring pitfalls:
    writes them as the bmgr amend's own `sdkconfig.defaults.board`, which bmgr
    appends after the board's. A key the product sets itself (extra_sdkconfig, a
    fragment, a derived pairing key) is still the product's: that over_board
-   line is dropped.
+   line is dropped, and so is one picking another member of the same Kconfig
+   choice (a fixed choice, or a block's `board_choice_prefixes` family).
    **Flash size is not one of these.** The partition-table block owns
    `CONFIG_ESPTOOLPY_FLASHSIZE_*` and ships it in its own `sdkconfig.defaults`; a
    framework asserting it would force that size on every product composing the

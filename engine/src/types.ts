@@ -273,6 +273,17 @@ export interface Block {
    *  webrtc's `audio_codec`. On a board product the board manager skips them and
    *  what shares their buses (see boardDeviceSkips). */
   drives_board_devices?: string[]
+  /** FRAMEWORK blocks only: board device types the framework uses as the board
+   *  manager brings them up (display's `display_lcd`). A board product whose
+   *  every device of such a type is skipped for another framework's BSP is
+   *  refused — it would build with the hardware dead. */
+  needs_board_devices?: string[]
+  /** Kconfig choices this block's keys belong to that a board may also decide,
+   *  spelled per component (`CONFIG_CAMERA_*_DEFAULT_FMT_`: one choice per
+   *  sensor and interface, `*` standing for the varying part). A board key in
+   *  the same choice decides it, and a product key in it wins over this
+   *  block's over_board. */
+  board_choice_prefixes?: string[]
   /** FRAMEWORK blocks only: Kconfig keys DERIVED from a board device, for a
    *  board this framework has no `sdkconfig.defaults.board.<bmgr board>` for.
    *  Keyed by device type, then `sub_type` (`*` = any). A value is a literal or

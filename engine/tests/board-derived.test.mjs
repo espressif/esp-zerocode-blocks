@@ -109,12 +109,15 @@ test('what a product needs from the board and a BSP took away is refused, naming
   const display = { frameworks: ['vision', 'display'], instances: [] }
   const skipped = (sharing) => eng.boardDeviceSkips([rendered(VISION)], [], board, sharing).devices
   // The BSP powers the camera's LDO, so the panel on it cannot come up.
-  const m = eng.boardSkipConflicts(display, [], board, skipped(new Set()), new Set(), [rendered(VISION)])
+  const DISPLAY = { id: 'frameworks/display', kind: 'framework', needs_board_devices: ['display_lcd'] }
+  const m = eng.boardSkipConflicts(display, [], board, skipped(new Set()), new Set(), [rendered(VISION), rendered(DISPLAY)])
   assert.equal(m.length, 1)
-  assert.match(m[0], /the display framework draws on the board's panel 'display_lcd', which the board manager cannot bring up: it shares ldo_cam with the camera, which frameworks\/vision brings up through its BSP/)
+  assert.match(m[0], /frameworks\/display needs the board's display_lcd 'display_lcd', which the board manager cannot bring up: it shares ldo_cam with the camera, which frameworks\/vision brings up through its BSP/)
+  // No framework is named in the engine: without the declaration there is nothing to refuse.
+  assert.deepEqual(eng.boardSkipConflicts(display, [], board, skipped(new Set()), new Set(), [rendered(VISION), rendered({ ...DISPLAY, needs_board_devices: undefined })]), [])
   // Sharing through the board manager takes only the camera: nothing to refuse.
   const shared = new Set(['frameworks/vision'])
-  assert.deepEqual(eng.boardSkipConflicts(display, [], board, skipped(shared), shared, [rendered(VISION)]), [])
+  assert.deepEqual(eng.boardSkipConflicts(display, [], board, skipped(shared), shared, [rendered(VISION), rendered(DISPLAY)]), [])
   // A block binding a device on the camera's bus fights the BSP for it.
   const codec = { block: { id: 'drivers/fx_codec', bmgr: { init: 'board_manager', provided_by: 'audio_codec', device_param: 'device' } }, prefix: 'SPK', cfg: { device: 'audio_dac' }, slots: {} }
   const bound = eng.boardDeviceSkips([rendered(VISION)], [codec], board).devices

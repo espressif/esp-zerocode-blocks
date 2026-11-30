@@ -827,6 +827,22 @@ for bd in sorted((ROOT / 'code_blocks' / 'frameworks').iterdir()):
             for dtype in bds:
                 if dtype not in (fd.get('drives_board_devices') or []):
                     err(f'frameworks/{bd.name}', f'board_device_sdkconfig: "{dtype}" is not in drives_board_devices')
+            # An empty fallback renders `CONFIG_X=` with no value, a line Kconfig
+            # warns about and ignores for an int or hex option.
+            for subs in bds.values():
+                for keys in subs.values():
+                    for k, v in keys.items():
+                        for m in re.finditer(r'\{\{\s*[\w.]+\s*\?\?\s*(.*?)\s*\}\}', str(v)):
+                            if m.group(1) == '':
+                                err(f'frameworks/{bd.name}', f'board_device_sdkconfig {k}: an empty ?? fallback renders "{k}=" with no value; give it a value or no fallback')
+    # BOARD DEVICES A FRAMEWORK NEEDS / CHOICES IT DECLARES: lists of names.
+    for field in ('needs_board_devices', 'board_choice_prefixes'):
+        v = fd.get(field)
+        if v is not None and not (isinstance(v, list) and all(isinstance(x, str) and x for x in v)):
+            err(f'frameworks/{bd.name}', f'{field} must be a list of names')
+    for pfx in fd.get('board_choice_prefixes') or []:
+        if not (isinstance(pfx, str) and pfx.startswith('CONFIG_') and pfx.endswith('_')):
+            err(f'frameworks/{bd.name}', f'board_choice_prefixes: "{pfx}" must start with CONFIG_ and end with _ (a choice prefix; * for the varying part)')
 
 # DEPRECATED COMPONENTS: base_firmware/deprecated_components.yml is read by the
 # platform's component tools, so its shape is checked here, and no block may
