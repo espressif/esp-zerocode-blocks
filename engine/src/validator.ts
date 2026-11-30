@@ -21,9 +21,11 @@ import * as os from 'node:os'
 import * as path from 'node:path'
 import { parse as parseYaml } from 'yaml'
 import { chipCapabilities } from './hardware.js'
-import { minTableFlashMb, neededPartitions, normalizePartitionTableName, partitionTableProblem } from './partitions.js'
-import { unknownExcludes, withDefaults } from './defaults.js'
+import { minTableFlashMb, neededPartitions, normalizePartitionTableName, partitionTableProblem, tableFlashMb, VOICE_BIG_TRANSPORTS, voiceTable16 } from './partitions.js'
+import { productKeyLookup, unknownExcludes, withDefaults } from './defaults.js'
 import { checkDeviceDataDecl, collectDeviceData } from './device-data.js'
+import { networkLenders } from './network.js'
+import { applyFrameworkRules } from './framework-rules.js'
 import {
   type Block,
   type BoardFile,
@@ -178,6 +180,27 @@ export function validateBlock(block: Block): ValidationResult {
 export function busDecls(node: BusDecl | BusDecl[] | undefined): BusDecl[] {
   if (node === undefined || node === null) return []
   return (Array.isArray(node) ? node : [node]).filter(d => d && typeof d === 'object')
+}
+
+/** The catalog's partition tables by name. */
+function partitionTablesOf(blocks: Map<string, Block>): Map<string, Block> {
+  const out = new Map<string, Block>()
+  for (const [id, b] of blocks) if (id.startsWith('partition-tables/')) out.set(id.slice('partition-tables/'.length), b)
+  return out
+}
+
+/** What the product resolves `key` to — instance blocks, then what
+ *  productKeyLookup reads (derived keys, fragments, extra_sdkconfig), later
+ *  wins — or undefined when nothing sets it. */
+function productKeyValue(product: Product, blocks: Map<string, Block>, key: string): unknown {
+  const own = productKeyLookup(product, blocks)(key)
+  if (own !== undefined) return own
+  let value: unknown
+  for (const inst of product.instances ?? []) {
+    const v = inst.block ? blocks.get(inst.block)?.sdkconfig?.[key] : undefined
+    if (v !== undefined) value = v
+  }
+  return value
 }
 
 /** The bus index an instance is on: its cfg value, else the block default.
@@ -663,7 +686,9 @@ export function validateProduct(
   for (const id of unknownExcludes(given, frameworkBlocks, baseDefaults)) {
     warnings.push({ level: 'warning', ...ctx, message: `exclude: '${id}' is not a default of this product` })
   }
-  const product = withDefaults(given, frameworkBlocks, baseDefaults)
+  // The same normalization the generator applies — see framework-rules.ts.
+  const ruledGiven = applyFrameworkRules(given, frameworkBlocks, partitionTablesOf(blocks))
+  const product = withDefaults(ruledGiven, frameworkBlocks, baseDefaults)
 
   if (!product.id) {
     errors.push({ level: 'error', message: 'product is missing required `id:` field' })
@@ -697,23 +722,21 @@ export function validateProduct(
   }
   // The partitions the frameworks need (`partitions:`), against what the
   // product's table carries (`provides_partitions:`).
-  const tables = new Map<string, Block>()
-  for (const [id, b] of blocks) if (id.startsWith('partition-tables/')) tables.set(id.slice('partition-tables/'.length), b)
   const tableProblem = partitionTableProblem(
     product.partition_table,
     neededPartitions(frameworks, (f) => blocks.get(`frameworks/${f}`)),
-    tables,
+    partitionTablesOf(blocks),
     minTableFlashMb(frameworks),
   )
   if (tableProblem) errors.push({ level: 'error', ...ctx, message: tableProblem })
   if (frameworks.includes('audio')) {
     const table = normalizePartitionTableName(product.partition_table ?? '')
-    const bigTransports = ['matter', 'rainmaker', 'ble_mesh'].filter((f) => frameworks.includes(f))
-    if (bigTransports.length > 0 && table !== '16mb-voice') {
+    const bigTransports = VOICE_BIG_TRANSPORTS.filter((f) => frameworks.includes(f))
+    if (bigTransports.length > 0 && (tableFlashMb(blocks.get(`partition-tables/${table}`)) ?? 0) < 16) {
       errors.push({
         level: 'error',
         ...ctx,
-        message: `audio + ${bigTransports.join('+')} needs 16MB flash (98% OTA-slot fill measured on 8mb-voice) — set partition_table: 16mb-voice`,
+        message: `audio + ${bigTransports.join('+')} needs 16MB flash (98% OTA-slot fill measured on 8mb-voice) — set partition_table: ${voiceTable16(frameworks, (f) => blocks.get(`frameworks/${f}`), partitionTablesOf(blocks))}`,
       })
     }
   }
@@ -813,6 +836,31 @@ export function validateProduct(
               `pool on the part least able to afford it.`,
           })
         }
+      }
+    }
+  }
+
+  // ── ONE NETWORK OWNER ───────────────────────────────────────────────────
+  // A framework riding another's network (Block.network) is given what it needs
+  // to borrow it by the framework rules — webrtc's NETWORK_EXTERNAL. A product
+  // that sets one of those keys the other way has two frameworks bringing Wi-Fi
+  // up: netif and the driver initialised twice, a product that validates,
+  // builds and fails at boot.
+  for (const name of frameworks) {
+    const borrow = blocks.get(`frameworks/${name}`)?.network?.borrow_sdkconfig
+    const lenders = networkLenders(name, frameworks)
+    if (!borrow || lenders.length === 0) continue
+    for (const [key, want] of Object.entries(borrow)) {
+      const got = productKeyValue(given, blocks, key)
+      const norm = (x: unknown) => { const s = String(x).toLowerCase(); return s === 'true' ? 'y' : s === 'false' ? 'n' : s }
+      if (got !== undefined && norm(got) !== norm(want)) {
+        errors.push({
+          level: 'error',
+          ...ctx,
+          message:
+            `${name} rides ${lenders[0]}'s network beside it, which needs ${key}: "${want}", but the ` +
+            `product sets it to "${String(got)}" — both would bring Wi-Fi up. Drop ${key} from the product.`,
+        })
       }
     }
   }

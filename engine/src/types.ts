@@ -257,6 +257,24 @@ export interface Block {
   /** FRAMEWORK blocks only: behaviors every product with this framework gets
    *  unless it lists them itself or excludes them. */
   defaults?: string[]
+  /** FRAMEWORK blocks only: the partition table a product with this framework
+   *  uses when it names none. A table the product names
+   *  still wins. See applyFrameworkRules. */
+  partition_table?: string
+  /** FRAMEWORK blocks only: partitions the product's table must carry for this
+   *  framework (audio: `model`). See partitions.ts. */
+  partitions?: string[]
+  /** PARTITION-TABLE blocks only: the partitions its partitions.csv carries
+   *  (check.py holds the two together). */
+  provides_partitions?: string[]
+  /** FRAMEWORK blocks only: what this framework needs set when it BORROWS
+   *  another framework's network (network.ts decides who owns it) — a layer
+   *  under the product's own keys (Product.derived_sdkconfig). */
+  network?: NetworkDecl
+  /** FRAMEWORK blocks only: the sdkconfig a pairing needs when another
+   *  framework is in the same product, so a composer never has to know.
+   *  See applyFrameworkRules. */
+  with_frameworks?: FrameworkRule[]
   /** Per-device values this block's firmware reads from the `fctry` NVS
    *  partition — see DeviceDataDecl. */
   device_data?: DeviceDataDecl
@@ -271,14 +289,9 @@ export interface Block {
   singleton?: boolean
   /** Frameworks this block cannot work without — every one listed. A block
    *  whose code is all in one framework's slots (behaviors/mqtt_republish:
-   *  [mqtt]) would otherwise generate nothing. Checked by unmetFrameworks(). */
+   *  [mqtt]) would otherwise generate nothing. Checked by unmetFrameworks().
+   *  A framework inits after the frameworks it requires (applyFrameworkRules). */
   requires_frameworks?: string[]
-  /** FRAMEWORK blocks only: partitions the product's table must carry for this
-   *  framework (audio: `model`). See partitions.ts. */
-  partitions?: string[]
-  /** PARTITION-TABLE blocks only: the partitions its partitions.csv carries
-   *  (check.py holds the two together). */
-  provides_partitions?: string[]
   /** FRAMEWORK blocks only: frameworks that cannot share a product with this
    *  one (two stacks for one radio, two owners of the microphone). Either side
    *  may declare a pair. Checked by incompatibleFrameworkPairs(), which the
@@ -372,7 +385,21 @@ export interface Instance {
   frameworks?: string[]
 }
 
+/** What a framework needs when it rides another's network — see Block.network. */
+export interface NetworkDecl {
+  /** What a borrower needs set to ride someone else's network. */
+  borrow_sdkconfig?: Record<string, string>
+}
+
 /** A framework's early-build needs. */
+/** One `with_frameworks:` entry: when ANY of `any` is in the product, this
+ *  framework contributes `extra_sdkconfig`, a layer under the product's own
+ *  keys (Product derived_sdkconfig): a key the product sets itself still wins. */
+export interface FrameworkRule {
+  any: string[]
+  extra_sdkconfig?: Record<string, string>
+}
+
 export interface EarlyBuildDecl {
   /** Instances to add; one with `unless_board_has` is left out when the board
    *  declares a device of that type. */
@@ -404,6 +431,10 @@ export interface Product {
   partition_table?: string
   sdkconfig_fragments?: string[]
   extra_sdkconfig?: Record<string, string>
+  /** Set by the engine, never by a product: the keys the frameworks' rules
+   *  derive (framework-rules.ts), applied below sdkconfig_fragments and
+   *  extra_sdkconfig, so a key the product sets wins wherever it sits. */
+  derived_sdkconfig?: Record<string, string>
   product_metadata?: { vendor_name?: string; product_name?: string }
   /** The product's own params, name → value type (`APP_DRIVER_PARAM_SETPOINT_F: i16`):
    *  state the product's code keeps on the bus with no block declaring it. They

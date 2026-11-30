@@ -627,6 +627,9 @@ The console base also ships 3 always-on built-ins (not blocks):
 Each fragment is a block under `templates/code_blocks/sdkconfig-fragments/<name>/block.yml`
 with a `sdkconfig:` map.
 
+Fragments are product keys: they beat a block's value for the same key, and
+the product's own `extra_sdkconfig` beats them.
+
 ### Connectivity choices
 | Fragment | Description |
 |---|---|
@@ -735,7 +738,7 @@ The validator catches missing producer/consumer relationships across
 blocks (param-type conflicts, dangling refs):
 
 ```bash
-pnpm exec tsx scripts/validate-templates.ts --strict
+npm run build && node scripts/validate.mjs --strict
 ```
 
 ## Known gaps
@@ -770,8 +773,8 @@ pnpm exec tsx scripts/validate-templates.ts --strict
 
 ## How it's invoked
 
-- **CLI / CI:** `scripts/generate-template.ts <product-id>` — thin
-  wrapper around the service; used by `ci-build-products.sh` and
+- **CLI / CI:** `node scripts/generate.mjs <product-id>` — assembles the
+  catalog and calls the in-repo engine; used by `ci-build-products.sh` and
   `smoke-build-products.sh`.
 - **Agent:** the `product_manager` agent picks (or composes) a
   product_configuration via the `list_templates` / `search_templates` /

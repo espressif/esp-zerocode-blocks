@@ -70,13 +70,30 @@ export function partitionsMissing(table: string | undefined, need: Iterable<stri
   return [...need].filter(p => !has.includes(p))
 }
 
-/** The smallest bundled table that holds every partition in `need` and has at
- *  least `minFlashMb` (0: any size); undefined when none does. */
-export function smallestTableHolding(need: Set<string>, tables: Map<string, Block>, minFlashMb = 0): string | undefined {
+/** The table for frameworks needing `need`: the first of `preferred` that holds
+ *  them all, else the smallest bundled one that does — of at least `minFlashMb`
+ *  (minTableFlashMb). Undefined when nothing is needed or no table holds it
+ *  all. `tables` is keyed by table name. It does not see the board: a table
+ *  bigger than the board's flash is refused later, by generate()'s flash-size
+ *  check, naming the table. */
+export function pickPartitionTable(need: Set<string>, preferred: string[], tables: Map<string, Block>, minFlashMb = 0): string | undefined {
+  if (need.size === 0) return undefined
+  const holds = (name: string) => {
+    const t = tables.get(name)
+    return !!t?.provides_partitions && partitionsMissing(name, need, tables).length === 0 &&
+      (minFlashMb === 0 || (tableFlashMb(t) ?? 0) >= minFlashMb)
+  }
+  const first = preferred.find(holds)
+  if (first) return first
   return [...tables.keys()]
-    .filter(name => !!tables.get(name)?.provides_partitions && partitionsMissing(name, need, tables).length === 0 &&
-      (minFlashMb === 0 || (tableFlashMb(tables.get(name)) ?? 0) >= minFlashMb))
+    .filter(holds)
     .sort((a, b) => (tableFlashMb(tables.get(a)) ?? 99) - (tableFlashMb(tables.get(b)) ?? 99) || a.localeCompare(b))[0]
+}
+
+/** The 16 MB table to name when voice beside a big transport is refused: the
+ *  first holding every partition the frameworks need, else 16mb-voice. */
+export function voiceTable16(frameworks: readonly string[], block: (name: string) => Block | undefined, tables: Map<string, Block>): string {
+  return pickPartitionTable(new Set(neededPartitions(frameworks, block).keys()), [], tables, 16) ?? '16mb-voice'
 }
 
 /** Why `table` cannot serve frameworks needing `need`, or null. The table it
@@ -87,7 +104,7 @@ export function partitionTableProblem(table: string | undefined, need: Map<strin
   const missing = partitionsMissing(table, need.keys(), tables)
   if (missing.length === 0) return null
   const what = missing.map(p => `'${p}' (${need.get(p)!.join(', ')})`).join(' and ')
-  const fit = smallestTableHolding(new Set(need.keys()), tables, minFlashMb)
+  const fit = pickPartitionTable(new Set(need.keys()), [], tables, minFlashMb)
   return `partition table '${table ?? '(default)'}' has no ${what} partition — ` +
-    (fit ? `set partition_table: ${fit}` : 'no bundled table holds them all')
+    (fit ? `use partition_table: ${fit}, or name none and the engine picks it` : 'no bundled table holds them all')
 }

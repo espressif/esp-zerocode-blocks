@@ -301,6 +301,9 @@ Beyond slots, a block can also contribute:
 | `reacts` | What the block DOES when a param it dispatches on changes, per slot family: `driver` (`driver_apply_cases`), `ble_hid`, `espnow`, `ble_mesh`, `zigbee_action` (their `*_cases` slot) → one sentence, `{{cfg.<param>}}` placeholders allowed (an unset optional one reads as its key name). `generate()` returns it as `reactions` with the params the slot dispatches on (its `case` labels or `param_id ==` tests), for the families the product consumes, so whoever writes the product code knows that writing the param is the whole action and never sends, drives or plays it a second time. `check.py` requires it for every such slot that dispatches (`case` labels, `param_id ==` or `callback_id ==`), refuses a family with no slot and a placeholder that is not a declared param. |
 | `wraps` | The SDK functions the block calls on the product's behalf (`behaviors/sntp_time`: `esp_netif_sntp_init`, …). A host's code check names the block when product code calls one while the block is not composed, so a hand-written copy of the behaviour is pointed back at the catalog. |
 | `radio` | Required on frameworks (see Chips); a non-framework block that brings up Wi-Fi itself also says `radio: true`, so the ESP32-P4 keeps its hosted radio stack. |
+| `with_frameworks` | Framework blocks only: the sdkconfig a pairing needs when another framework is in the product — `- { any: [<fw>…], extra_sdkconfig: {…} }`. The engine (`engine/src/framework-rules.ts`, before validation and generation alike) adds it as a layer under the product's own keys: a key the product sets, in a fragment or `extra_sdkconfig`, wins. Init order needs no rule: a framework inits after the frameworks it requires. A composer lists frameworks in any order and never writes the pairing keys |
+| `partition_table` | Framework blocks only: the table a product with this framework gets when it names none, if it holds every partition the frameworks need (`partitions` below). Otherwise the engine picks the smallest bundled table that holds them, at 16 MB or more for voice beside matter, rainmaker or ble_mesh. A table the product names wins. |
+| `network` | Framework blocks only: `{ borrow_sdkconfig: {…} }`, what this framework needs set to ride the network of a framework before it in `engine/src/network.ts`'s Wi-Fi owner list. The engine adds it as a pairing key and inits this framework after the owner |
 
 ## Shared buses (`provides_bus:` / `requires_bus:`)
 
@@ -735,8 +738,12 @@ bmgr:
 
 ## Generator
 
+The engine lives in-repo at `engine/src/` (`generator.ts` / `validator.ts` /
+`loader.ts`); `engine/dist/` is gitignored, so run `npm run build` first.
+
 ```bash
-pnpm exec tsx scripts/generate-template.ts <product-id>
+npm run build
+node scripts/generate.mjs <product-id> --chip <chip> [--out <dir>]
 ```
 
 Reads `product_configurations/<id>/product.yml` → loads instance blocks + framework
@@ -760,7 +767,7 @@ idf.py set-target esp32c6 && idf.py build
 ## Validation
 
 ```bash
-pnpm exec tsx scripts/validate-templates.ts --strict
+npm run build && node scripts/validate.mjs --strict
 ```
 
 Catches:

@@ -30,7 +30,6 @@ import { loadBlock, loadBoardFile, type CatalogPaths } from './loader.js'
 import { boardProvidesBus, boardsRoot, deviceRequirementMisses, findBoardDir } from './validator.js'
 import { CHIP_MODULES, normalizeChipTarget } from './hardware.js'
 import { loadBaseDefaults, withDefaults } from './defaults.js'
-import { minTableFlashMb, neededPartitions, normalizePartitionTableName, partitionTableProblem } from './partitions.js'
 import { DEVICE_DATA_FILE, type DeviceDataRow, collectDeviceData, deviceDataCsv } from './device-data.js'
 import {
   collectParamIds,
@@ -48,6 +47,8 @@ import { genAppWebuiCpp } from './frameworks/webui.js'
 import { genAppMqttCpp } from './frameworks/mqtt.js'
 import { genAppAgentsCpp } from './frameworks/agents.js'
 import { genAppAudioCpp } from './frameworks/audio.js'
+import { minTableFlashMb, neededPartitions, normalizePartitionTableName, partitionTableProblem, tableFlashMb, VOICE_BIG_TRANSPORTS, voiceTable16 } from './partitions.js'
+import { applyFrameworkRules } from './framework-rules.js'
 
 // Kept on this module's public surface: the platform and the tests import them from here.
 export { normalizePartitionTableName } from './partitions.js'
@@ -193,12 +194,13 @@ export async function generate(paths: GeneratorPaths, input: GenerateInput): Pro
   const asGiven = input.product.partition_table
     ? { ...input.product, partition_table: normalizePartitionTableName(input.product.partition_table) }
     : { ...input.product }
+  // What the frameworks say about each other (init order, pairing sdkconfig,
+  // their partition table), then the defaults — see framework-rules.ts.
   const frameworkBlocks = await loadFrameworkBlocks(paths, asGiven.frameworks ?? [])
-  const product = withDefaults(
-    asGiven,
-    frameworkBlocks,
-    await loadBaseDefaults(paths.baseFirmwareDir),
-  )
+  const partitionTables = await loadPartitionTables(paths)
+  const ruled = applyFrameworkRules(asGiven, frameworkBlocks, partitionTables)
+  const baseDefaults = await loadBaseDefaults(paths.baseFirmwareDir)
+  const product = withDefaults(ruled, frameworkBlocks, baseDefaults)
 
   // The board the user picked, and the bmgr board definition it resolves to.
   // `bmgrBoard` — not the board file — is what every step below keys off: a
@@ -399,22 +401,16 @@ export async function generate(paths: GeneratorPaths, input: GenerateInput): Pro
   //  - audio + a big transport doesn't fit 8mb-voice's 2.25MB OTA slots
   //    (MEASURED: minimal Matter+esp-sr = 2,313,680B in 2,359,296B — 98%);
   //    16mb-voice (3.5MB slots) is the deliberate path for 16MB hardware.
-  // The partitions the frameworks need (`partitions:`, voice's `model`),
-  // against what the product's table carries (`provides_partitions:`).
-  const tableProblem = partitionTableProblem(
-    product.partition_table,
-    neededPartitions(product.frameworks, (f) => frameworkBlocks.get(f)),
-    await loadPartitionTables(paths),
-    minTableFlashMb(product.frameworks),
-  )
+  const partitionNeed = neededPartitions(product.frameworks, (f) => frameworkBlocks.get(f))
+  const tableProblem = partitionTableProblem(product.partition_table, partitionNeed, partitionTables, minTableFlashMb(product.frameworks))
   if (tableProblem) throw new Error(`product '${product.id}': ${tableProblem}`)
   if (product.frameworks.includes('audio')) {
-    const bigTransports = ['matter', 'rainmaker', 'ble_mesh'].filter(f => product.frameworks.includes(f))
-    if (bigTransports.length > 0 && product.partition_table !== '16mb-voice') {
+    const bigTransports = VOICE_BIG_TRANSPORTS.filter(f => product.frameworks.includes(f))
+    if (bigTransports.length > 0 && (tableFlashMb(partitionTables.get(product.partition_table ?? '')) ?? 0) < 16) {
       throw new Error(
         `product '${product.id}' combines audio with ${bigTransports.join('+')} — that needs ` +
         `16MB flash (audio+${bigTransports[0]} fills 98% of 8mb-voice's OTA slot, measured). ` +
-        `Set partition_table: 16mb-voice (requires a 16MB board).`,
+        `Set partition_table: ${voiceTable16(product.frameworks, (f) => frameworkBlocks.get(f), partitionTables)} (requires a 16MB board).`,
       )
     }
     //  - NO per-chip rule: audio alone is ~1.35 MB on the esp32s3, esp32p4 and
@@ -457,7 +453,7 @@ export async function generate(paths: GeneratorPaths, input: GenerateInput): Pro
     }
     if (needed > boardFacts.flashBytes && (named || !product.partition_table)) {
       throw new Error(
-        `product '${product.id}' sets partition_table '${product.partition_table ?? '(default)'}', ` +
+        `product '${product.id}' ${asGiven.partition_table || !product.partition_table ? 'sets' : 'gets, from what its frameworks need,'} partition_table '${product.partition_table ?? '(default)'}', ` +
         `which needs ${mib(needed)} of flash, but board '${bmgrBoard}' has ` +
         `${mib(boardFacts.flashBytes)} (${boardFacts.flashSymbol} in ` +
         `${path.join(boardFacts.dir, BOARD_SDKCONFIG)}). The board owns the flash size; ` +
@@ -548,11 +544,20 @@ export async function generate(paths: GeneratorPaths, input: GenerateInput): Pro
     await fs.appendFile(sdkconfigPath, `\n# Chip: ${chip}\n${lines.join('\n')}\n`)
   }
 
-  // Product-level keys: fragments first, then extra_sdkconfig, so an explicit
-  // per-product key beats a fragment it also selected. A fragment carrying
+  // Product-level keys: the frameworks' derived keys, then fragments, then
+  // extra_sdkconfig, so an explicit per-product key beats a fragment it also
+  // selected and both beat what a rule derived. Each key is moved to the end
+  // when it is set again: IDF takes the LAST line, and an object key keeps
+  // its first position, so a reassigned key would still sit before a later
+  // member of the same Kconfig choice. A fragment carrying
   // `target:` is chip-scoped — it contributes only when building for that chip
   // and is skipped otherwise (see targetMatches).
   const productContrib: Record<string, string> = {}
+  const putProduct = (k: string, v: unknown) => {
+    delete productContrib[k]
+    productContrib[k] = String(v)
+  }
+  for (const [k, v] of Object.entries(product.derived_sdkconfig ?? {})) putProduct(k, v)
   for (const fragName of product.sdkconfig_fragments ?? []) {
     let block: Block
     try {
@@ -561,9 +566,9 @@ export async function generate(paths: GeneratorPaths, input: GenerateInput): Pro
       throw new Error(`sdkconfig_fragment '${fragName}' not found: ${(e as Error).message}`)
     }
     if (!targetMatches(block, chip)) continue
-    for (const [k, v] of Object.entries(block.sdkconfig ?? {})) productContrib[k] = String(v)
+    for (const [k, v] of Object.entries(block.sdkconfig ?? {})) putProduct(k, v)
   }
-  for (const [k, v] of Object.entries(product.extra_sdkconfig ?? {})) productContrib[k] = String(v)
+  for (const [k, v] of Object.entries(product.extra_sdkconfig ?? {})) putProduct(k, v)
 
   // framework/partition → instance blocks → product; product wins by insertion
   // order. Board-owned keys stripped. A key the chip base already sets is
@@ -1321,15 +1326,22 @@ async function applyCmakePrivRequires(outDir: string, rendered: RenderedInstance
       continue
     }
     const extrasList = [...set].join(' ')
-    const updated = body.replace(
-      /^(\s*PRIV_REQUIRES\s+)([^\n)]*)/m,
-      (_match, prefix: string, existing: string) => {
-        const have = new Set(existing.trim().split(/\s+/).filter(Boolean))
-        for (const e of set) have.add(e)
-        return `${prefix}${[...have].join(' ')}`
-      },
-    )
-    if (updated === body) {
+    // Merge into the first PRIV_REQUIRES keyword that starts a line (inside
+    // idf_component_register), its deps on that line or, when the keyword
+    // stands alone, the next. Anchored to the keyword: a comment, or a
+    // `list(APPEND PRODUCT_PRIV_REQUIRES ...)` line above the register call,
+    // is never taken for it. Whether a keyword was FOUND decides between merging
+    // and adding one, never whether the text changed: with every dep already
+    // listed the merge changes nothing, and taking that for "none found" added
+    // a second PRIV_REQUIRES that replaced the first one's list.
+    const keyword = /^([ \t]*PRIV_REQUIRES\b[ \t]*(?:\n[ \t]*)?)([^\n)]*)/m
+    const found = keyword.test(body)
+    const updated = body.replace(keyword, (_match, prefix: string, existing: string) => {
+      const have = new Set(existing.trim().split(/\s+/).filter(Boolean))
+      for (const e of set) have.add(e)
+      return `${prefix}${[...have].join(' ')}`
+    })
+    if (!found) {
       const inserted = body.replace(
         /idf_component_register\(([\s\S]*?)\)/,
         (m, inner: string) => `idf_component_register(${inner.trimEnd()}\n    PRIV_REQUIRES ${extrasList}\n)`,
@@ -1492,11 +1504,17 @@ export async function loadBoardFacts(paths: GeneratorPaths, board: string): Prom
  *  reachable pack) means no change at all — which is what keeps every
  *  boardless product's tree byte-identical. */
 function dropBoardOwned(map: Record<string, string>, facts: BoardFacts | null): void {
-  if (!facts) return
-  const activePrefixes = BOARD_CHOICE_PREFIXES.filter(p => [...facts.keys].some(k => k.startsWith(p)))
   for (const k of Object.keys(map)) {
-    if (facts.keys.has(k) || activePrefixes.some(p => k.startsWith(p))) delete map[k]
+    if (boardOwnsKey(k, facts)) delete map[k]
   }
+}
+
+/** Does the board decide this key — set it itself, or set a member of the
+ *  same choice? */
+function boardOwnsKey(key: string, facts: BoardFacts | null): boolean {
+  if (!facts) return false
+  if (facts.keys.has(key)) return true
+  return BOARD_CHOICE_PREFIXES.some(p => key.startsWith(p) && [...facts.keys].some(k => k.startsWith(p)))
 }
 
 function asStringMap(o: Record<string, unknown>): Record<string, string> {
@@ -1545,7 +1563,7 @@ export function partitionTableEnd(csv: string): number {
 
 /** The bundled partition-table blocks by name — what partitions.ts matches
  *  framework needs against. */
-async function loadPartitionTables(paths: GeneratorPaths): Promise<Map<string, Block>> {
+export async function loadPartitionTables(paths: GeneratorPaths): Promise<Map<string, Block>> {
   const out = new Map<string, Block>()
   for (const name of await bundledPartitionTables(paths)) {
     try { out.set(name, await loadBlock(paths, `partition-tables/${name}`)) } catch { /* not a block */ }
