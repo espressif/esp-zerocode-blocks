@@ -37,9 +37,12 @@
 #include <esp_log.h>
 #include <freertos/FreeRTOS.h>
 #include <mbedtls/platform_util.h>
+#include <mbedtls/ssl.h>
 
-/* 7168: an mTLS HTTPS GET with the certificate bundle, and the most the
- * worker lends. */
+/* 7168: the most the worker lends. Measured in the emulator, the mTLS HTTPS
+ * GET with the certificate bundle leaves the worker's 8 KB stack at least
+ * 4.4 KB free on the ESP32-S3 and 5.2 KB on the ESP32-P4, so it needs well
+ * under half of this. */
 #define FETCH_STACK       7168
 #define FETCH_TIMEOUT_MS  30000
 #define RESPONSE_MAX      4096
@@ -166,7 +169,16 @@ static void fetch_work(void *arg)
     {
         esp_err_t err = esp_http_client_open(client, 0);
         if (err != ESP_OK) {
-            snprintf(ctx->error, sizeof(ctx->error), "connect to the endpoint failed (%s)", esp_err_to_name(err));
+            int tls = 0, flags = 0;
+            esp_http_client_get_and_clear_last_tls_error(client, &tls, &flags);
+            /* AWS IoT drops a certificate it does not know during the handshake,
+             * so it never gets to answer with an HTTP 403. */
+            if (abs(tls) == -MBEDTLS_ERR_SSL_FATAL_ALERT_MESSAGE) {   /* esp-tls keeps the code's magnitude */
+                strlcpy(ctx->error, "the endpoint refused this certificate: is it registered and active in AWS IoT?",
+                        sizeof(ctx->error));
+            } else {
+                snprintf(ctx->error, sizeof(ctx->error), "connect to the endpoint failed (%s)", esp_err_to_name(err));
+            }
             goto out;
         }
         esp_http_client_fetch_headers(client);
@@ -238,6 +250,15 @@ int zc_webrtc_fetch_iot_credentials(uint64_t user_data,
                                     uint32_t *pExpiration)
 {
     (void)user_data;
+    /* The expiry handed to KVS is counted from this chip's clock. Before it is
+     * set (SNTP, or in split mode the companion), the set would look decades
+     * long and KVS would never ask again once the clock jumps: refused until
+     * the clock is real, and KVS retries. */
+    if (time(NULL) < 1700000000) {
+        snprintf(s_last_result, sizeof(s_last_result), "waiting for the clock (SNTP has not set it)");
+        ESP_LOGW(ZC_WEBRTC_TAG, "AWS credentials: %s", s_last_result);
+        return -1;
+    }
     fetch_ctx_t *ctx = (fetch_ctx_t *)calloc(1, sizeof(fetch_ctx_t));
     if (ctx == NULL) return -1;
     /* One reference for us, one for the work — on a timeout it may still run. */

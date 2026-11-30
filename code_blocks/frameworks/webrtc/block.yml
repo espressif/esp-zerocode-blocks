@@ -57,6 +57,10 @@ early_build:
 # device data (device_data: below): the flash page asks for it and writes it to
 # fctry. Standalone, Wi-Fi is the console's. Nothing is compiled in, so a
 # product never carries a secret.
+# Stated to the owner (copied into every product's seed).
+facts:
+  aws_iot_beside: "Beside aws_iot the product carries two AWS identities, each flashed as device data: webrtc's (namespace zc_webrtc, for Kinesis Video Streams) and aws_iot's (zc_aws, for MQTT). The flash page asks for both; they may be the same certificate and thing."
+
 onboarding:
   console:
     setup: "webrtc-setup — guided: asks for the Wi-Fi network and password, then says whether the flashed identity is complete"

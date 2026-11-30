@@ -35,6 +35,7 @@
 #include <inttypes.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #include <esp_console.h>
 #include <esp_event.h>
@@ -189,8 +190,8 @@ esp_err_t zc_webrtc_run_on_internal_stack(void (*fn)(void *), void *arg,
      * errs on the safe side). The credential fetch (FETCH_STACK, 7168) plus the
      * 1024-byte margin is the worker's whole 8192-byte stack, so a fetch can
      * never take this branch: a block whose post_init triggers one gets
-     * ESP_ERR_INVALID_SIZE. FETCH_STACK itself is an estimate, not a measured
-     * high-water mark. */
+     * ESP_ERR_INVALID_SIZE. The fetch itself needs well under FETCH_STACK
+     * (measured: under 3.7 KB on the S3, 3 KB on the P4). */
     if (xTaskGetCurrentTaskHandle() == s_worker_task) {
         UBaseType_t free_bytes = uxTaskGetStackHighWaterMark(NULL) * sizeof(StackType_t);
         if (free_bytes < stack_bytes + 1024) {
@@ -459,6 +460,26 @@ static void webrtc_stream_wait_for_network(void)
 }
 #endif /* CONFIG_APP_WEBRTC_NETWORK_EXTERNAL */
 
+/* Until the clock is set, nothing signs in (zc_webrtc_fetch_iot_credentials()
+ * refuses). app_time_sync_and_wait() tries each time server for a few seconds
+ * and then stays on the last one it tried. Run before the network was up — after
+ * a power cut the router starts slower than the camera — that one may never
+ * answer: go round the servers again, once there is an address, until it is set. */
+static void webrtc_stream_clock_task(void *arg)
+{
+    (void)arg;
+    while (time(NULL) < 1700000000) {     /* 2023: a real clock, not boot time */
+        esp_netif_t *netif = esp_netif_get_default_netif();
+        esp_netif_ip_info_t ip = {};
+        if (netif && esp_netif_get_ip_info(netif, &ip) == ESP_OK && ip.ip.addr != 0) {
+            app_time_sync_and_wait();
+        } else {
+            vTaskDelay(pdMS_TO_TICKS(2000));
+        }
+    }
+    vTaskDelete(NULL);
+}
+
 /* ── Bootstrap task ──────────────────────────────────────────────────── */
 
 static void webrtc_boot(void *arg)
@@ -507,6 +528,10 @@ static void webrtc_boot(void *arg)
 
     /* KVS signs requests with SigV4 — a wrong clock fails the handshake. */
     app_time_sync_and_wait();
+    if (time(NULL) < 1700000000 &&
+        xTaskCreate(webrtc_stream_clock_task, "webrtc_clock", 4096, NULL, 4, NULL) != pdPASS) {
+        ESP_LOGE(TAG, "No memory for the clock task: no stream until the device restarts with its network up");
+    }
 
     /* Register before init so APP_WEBRTC_EVENT_INITIALIZED isn't missed. */
     if (app_webrtc_register_event_callback(app_webrtc_event_handler, NULL) != 0) {
