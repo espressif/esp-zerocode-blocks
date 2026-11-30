@@ -11,7 +11,7 @@
 FROM ubuntu:24.04
 
 ARG IDF_REF=e9da155a72624fce88b8ef2cf3cde9aee2e6067f
-ARG BMGR_REF=2beb9b22b0892b343bd555a1ebc9929a7edce8fc
+ARG BMGR_REF=c09d8cbe5233395658c5cbe6cd6b6bc6238f81e2
 # CI passes the contents of chips.txt; the default mirrors it.
 ARG CHIPS="esp32,esp32c3,esp32c5,esp32c6,esp32h2,esp32p4,esp32s3,esp32s31"
 
