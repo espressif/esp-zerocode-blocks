@@ -8,6 +8,11 @@ chips: [esp32, esp32c3, esp32c5, esp32c6, esp32s3, esp32s31]
 # ESP-Hosted; a product with no radio framework gets no hosted stack at all.
 radio: true
 provides_internet: true
+# Cannot share a product with (must match esp-zerocode-ai profiles.ts incompatibleWith;
+# nothing checks the two agree yet): one BLE stack, two owners.
+incompatible_frameworks: [matter, ble_mesh]
+incompatible_reasons:
+  ble_mesh: "both own the NimBLE host (RainMaker BLE provisioning and the mesh stack)"
 
 # This is a "framework" block. The generator processes product.frameworks:
 # [rainmaker, ...] by loading it, copying its components/ subtree into the

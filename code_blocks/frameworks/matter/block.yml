@@ -10,6 +10,18 @@ radio: true
 # A Wi-Fi station on every chip with Wi-Fi; on esp32h2 Matter runs over Thread
 # and generate() refuses a block that needs the internet.
 provides_internet: true
+# Cannot share a product with (must match esp-zerocode-ai profiles.ts incompatibleWith; nothing checks the two agree yet): Zigbee ships single-radio-protocol — Wi-Fi/BLE coexistence beside it is unproven on hardware.
+incompatible_frameworks: [zigbee, rainmaker, ble_mesh]
+incompatible_reasons:
+  # app_rainmaker_init always runs app_network_init (esp_wifi_init under
+  # ESP_ERROR_CHECK): after Matter that aborts, before it both run BLE
+  # onboarding on one NimBLE host. Upstream supports the pair (esp-rainmaker
+  # examples/matter, a certificate claimed before commissioning); this catalog
+  # does not build that yet, so the refusal says "yet".
+  rainmaker: "here both bring up Wi-Fi and BLE onboarding, and RainMaker has no shared-network mode (esp_wifi_init aborts on the second call). Supported upstream, RainMaker joins through Matter with a certificate claimed before commissioning, which this catalog does not build yet"
+  # ble_mesh calls nimble_port_init itself; Matter turns OBSERVER/CENTRAL off and
+  # deinits NimBLE after commissioning (USE_BLE_ONLY_FOR_COMMISSIONING).
+  ble_mesh: "both own the NimBLE host; Matter turns BLE scanning off and tears NimBLE down after commissioning"
 # Behaviors every Matter product gets unless it lists or excludes them.
 defaults:
   - behaviors/ota_basic
