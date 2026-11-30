@@ -506,6 +506,17 @@ brought up on a physical panel (that board's reset + backlight sit behind a
 TCA9554 expander, and its GT911 touch controller has no block yet).
 Product: `p4-mipi-panel`.
 
+### Display widgets (1)
+`behaviors/display_widget` — the display's counterpart of `webui_row` and
+`rainmaker_param`: one small thing on the screen per instance, composed
+instead of drawn. Kinds: dot / flag / value / bar / icon show a driver param;
+text / qr show the string a `bool fn(char *, size_t)` gives (an address, a
+provisioning payload). Places: `anchored` over everything in one of the
+framework's top-layer regions (`app_display_region`: four edges x three
+alignments, plus the centre), `card` among the device cards, `overlay` full
+screen while shown. A product with anchored widgets only gets no card column.
+Mismatched kind and source, value type or QR size are `#error`s.
+
 ### Board samples (6 — the only products carrying `board.yaml`)
 The CI exercisers of the esp-board-manager path (CLAUDE.md → Boards):
 - `mosaico-bmgr-probe` — board path with NO external parts.

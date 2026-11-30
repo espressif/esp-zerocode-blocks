@@ -1,0 +1,4 @@
+dependencies:
+  # The same requirement esp-rainmaker's app_network states, so the two resolve
+  # to one copy.
+  espressif/qrcode: "*"

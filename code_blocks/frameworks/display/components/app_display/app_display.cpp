@@ -20,3 +20,12 @@ esp_err_t app_display_init(void)
     ESP_LOGI(TAG, "Display framework: stub (not active)");
     return ESP_OK;
 }
+
+/* The stub's: a display product's app_display.cpp is generated
+ * (engine/src/frameworks/display.ts) and builds the regions there. */
+struct _lv_obj_t *app_display_region(int position, int align)
+{
+    (void)position;
+    (void)align;
+    return NULL;
+}

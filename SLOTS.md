@@ -39,10 +39,11 @@ board manager replaces. See CLAUDE.md → Boards (`board.yaml` + `bmgr:`).
 | `cmake_logic_requires` | see the generator (engine/src/generator.ts) | 1× drivers |
 | `config_defines` | components/app_config (generated header) | 69× drivers · 27× behaviors · 5× peripherals |
 | `display_driver_cb_cases` | components/app_display (only with display) | 47× device_types |
-| `display_includes` | components/app_display (only with display) | 6× drivers |
+| `display_includes` | components/app_display (only with display) | 6× drivers · 1× behaviors |
+| `display_layer_create` | components/app_display (only with display) | 1× behaviors |
 | `display_node_init` | components/app_display (only with display) | 6× drivers |
-| `display_statics` | components/app_display (only with display) | 47× device_types · 1× drivers |
-| `display_widget_create` | components/app_display (only with display) | 47× device_types |
+| `display_statics` | components/app_display (only with display) | 47× device_types · 1× behaviors · 1× drivers |
+| `display_widget_create` | components/app_display (only with display) | 47× device_types · 1× behaviors |
 | `driver_apply_cases` | components/app_driver | 23× drivers |
 | `driver_boot_state` | components/app_driver | 8× drivers |
 | `driver_includes` | components/app_driver | 42× drivers · 7× peripherals |

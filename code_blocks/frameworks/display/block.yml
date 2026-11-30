@@ -23,6 +23,11 @@ radio: false
 # widget events → app_driver_set_param; display_driver_cb_cases maps param
 # changes → widget updates.
 #
+# NOT A CARD: display_layer_create builds something over everything on LVGL's
+# top layer (no parent in scope; the lock is held), after the cards. Only a
+# card brings the card column. Small objects share app_display_region(), one
+# region per edge and alignment plus the centre (behaviors/display_widget).
+#
 # LOCK DISCIPLINE (the stack-lock pitfall, LVGL edition): every LVGL call off
 # the LVGL task MUST hold lvgl_port_lock. The generated driver_cb wraps ALL
 # display_driver_cb_cases in lvgl_port_lock(0)/unlock centrally — slot code
