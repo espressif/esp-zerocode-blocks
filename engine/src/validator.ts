@@ -21,6 +21,7 @@ import * as os from 'node:os'
 import * as path from 'node:path'
 import { parse as parseYaml } from 'yaml'
 import { chipCapabilities } from './hardware.js'
+import { minTableFlashMb, neededPartitions, normalizePartitionTableName, partitionTableProblem } from './partitions.js'
 import { unknownExcludes, withDefaults } from './defaults.js'
 import { checkDeviceDataDecl, collectDeviceData } from './device-data.js'
 import {
@@ -694,15 +695,19 @@ export function validateProduct(
   for (const pair of incompatibleFrameworkPairs(frameworks, frameworkBlock)) {
     errors.push({ level: 'error', ...ctx, message: incompatibleFrameworksMessage(pair, frameworkBlock) })
   }
+  // The partitions the frameworks need (`partitions:`), against what the
+  // product's table carries (`provides_partitions:`).
+  const tables = new Map<string, Block>()
+  for (const [id, b] of blocks) if (id.startsWith('partition-tables/')) tables.set(id.slice('partition-tables/'.length), b)
+  const tableProblem = partitionTableProblem(
+    product.partition_table,
+    neededPartitions(frameworks, (f) => blocks.get(`frameworks/${f}`)),
+    tables,
+    minTableFlashMb(frameworks),
+  )
+  if (tableProblem) errors.push({ level: 'error', ...ctx, message: tableProblem })
   if (frameworks.includes('audio')) {
-    const table = product.partition_table ?? ''
-    if (!['8mb-voice', '16mb-voice'].includes(table)) {
-      errors.push({
-        level: 'error',
-        ...ctx,
-        message: `audio framework needs a 'model' partition — set partition_table: 8mb-voice (or 16mb-voice with a Wi-Fi transport); got '${table || '(default)'}'`,
-      })
-    }
+    const table = normalizePartitionTableName(product.partition_table ?? '')
     const bigTransports = ['matter', 'rainmaker', 'ble_mesh'].filter((f) => frameworks.includes(f))
     if (bigTransports.length > 0 && table !== '16mb-voice') {
       errors.push({

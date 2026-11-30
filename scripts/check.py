@@ -660,6 +660,29 @@ for by in sorted((ROOT / 'code_blocks' / 'frameworks').glob('*/block.yml')):
                 if k not in (inc or []):
                     err(fid, f'incompatible_reasons.{k}: {k} is not in incompatible_frameworks')
 
+# PARTITION TABLES: provides_partitions is what the engine matches framework
+# needs against, so it must be exactly the names in the table's partitions.csv.
+for td in sorted((ROOT / 'code_blocks' / 'partition-tables').iterdir()):
+    if not (td / 'block.yml').is_file() or not (td / 'partitions.csv').is_file():
+        continue
+    have = (yaml.safe_load((td / 'block.yml').read_text()) or {}).get('provides_partitions')
+    csv = [l.split(',')[0].strip() for l in (td / 'partitions.csv').read_text().splitlines()
+           if l.strip() and not l.lstrip().startswith('#')]
+    if have != csv:
+        err(f'partition-tables/{td.name}', f'provides_partitions {have} differs from partitions.csv {csv}')
+# ...and the base layout (a product naming no table) is engine/src/partitions.ts
+# BASE_PARTITIONS: the engine judges a framework's needs against that list.
+_base_csv = [l.split(',')[0].strip() for l in (ROOT / 'base_firmware' / 'partitions.csv').read_text().splitlines()
+             if l.strip() and not l.lstrip().startswith('#')]
+_m = re.search(r'BASE_PARTITIONS\s*=\s*\[([^\]]*)\]', (ROOT / 'engine' / 'src' / 'partitions.ts').read_text())
+if not _m or [x.strip().strip("'\"") for x in _m.group(1).split(',') if x.strip()] != _base_csv:
+    err('engine/src/partitions.ts', f'BASE_PARTITIONS must be base_firmware/partitions.csv\'s names, in order: {_base_csv}')
+# PARTITIONS: what a framework needs its product's table to carry.
+for by in sorted((ROOT / 'code_blocks' / 'frameworks').glob('*/block.yml')):
+    parts = (yaml.safe_load(by.read_text()) or {}).get('partitions')
+    if parts is not None and not (isinstance(parts, list) and all(isinstance(x, str) and x for x in parts)):
+        err(f'frameworks/{by.parent.name}', 'partitions: must be a list of partition names')
+
 # DEFAULTS: base_firmware/defaults.yml and a framework's `defaults:` name
 # behaviors every product gets, so each must be a chip-agnostic behavior that
 # needs no cfg.

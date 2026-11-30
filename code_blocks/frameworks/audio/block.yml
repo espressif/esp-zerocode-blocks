@@ -7,6 +7,8 @@ chips: [esp32p4, esp32s3, esp32s31]
 # ESP32-P4 the radio is a companion chip over ESP-Hosted; a product with no
 # radio framework gets no hosted stack at all (the generator drops it).
 radio: false
+# Partitions it needs in whatever table the product gets: esp-sr loads its wake-word and command models from a `model` partition.
+partitions: [model]
 # Cannot share a product with (must match esp-zerocode-ai profiles.ts incompatibleWith; nothing checks the two agree yet): Zigbee is single-radio-protocol, and voice beside it is unproven.
 incompatible_frameworks: [zigbee]
 
