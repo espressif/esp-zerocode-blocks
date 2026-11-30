@@ -3,7 +3,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // What a framework says about the others in a product (with_frameworks,
-// partition_table, the network it rides).
+// partition_table), the camera a vision product gets by default, and what the
+// board manager leaves alone for a framework that drives a board device itself.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { join, dirname } from 'node:path'

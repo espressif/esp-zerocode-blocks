@@ -254,8 +254,9 @@ export interface Block {
   /** FRAMEWORK blocks only: what a product's first build needs before its own
    *  blocks exist (see earlyBuildComposition). */
   early_build?: EarlyBuildDecl
-  /** FRAMEWORK blocks only: behaviors every product with this framework gets
-   *  unless it lists them itself or excludes them. */
+  /** FRAMEWORK blocks only: blocks every product with this framework gets
+   *  unless it lists them itself or excludes them — behaviors, or a device type
+   *  with usable defaults. */
   defaults?: string[]
   /** FRAMEWORK blocks only: the partition table a product with this framework
    *  uses when it names none. A table the product names
@@ -275,6 +276,11 @@ export interface Block {
    *  framework is in the same product, so a composer never has to know.
    *  See applyFrameworkRules. */
   with_frameworks?: FrameworkRule[]
+  /** This block brings a camera into the image, and an image has exactly one:
+   *  a block whose slots run esp_camera_init() / esp_video_init() itself
+   *  (drivers/camera_motion_dvp). The validator refuses two owners; check.py
+   *  refuses an esp_camera_init() caller that does not declare it. */
+  owns_camera?: boolean
   /** Per-device values this block's firmware reads from the `fctry` NVS
    *  partition — see DeviceDataDecl. */
   device_data?: DeviceDataDecl

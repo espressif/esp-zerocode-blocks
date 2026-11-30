@@ -15,7 +15,9 @@ template appears WITHOUT a UI deploy.
 Output shape:
   {
     "blocks":    [ {id, name, category, description,      # id = "<category>/<name>"
-                    params, driver_params, slots, idf_components} ],
+                    params, driver_params, slots,
+                    requires_frameworks?,
+                    idf_components} ],
     "templates": [ {id, name, description, keywords, frameworks, blocks} ],
     "models":    [ {id, description, source, symbol, size_bytes, license,
                     input, output, ops_profile, arena, task_stack_bytes,
@@ -94,6 +96,11 @@ def build() -> dict:
             # must see this when picking a device type for a Matter product.
             **({'matter_wiring': meta['matter_wiring']} if meta.get('matter_wiring') else {}),
             **({'matter_wiring_note': meta['matter_wiring_note']} if meta.get('matter_wiring_note') else {}),
+            # Frameworks a product must compose for this block to work at all —
+            # the one composition rule an agent cannot infer from the slot names.
+            **({'requires_frameworks': meta['requires_frameworks']} if meta.get('requires_frameworks') else {}),
+            # An image has one camera; an agent must not compose two owners.
+            **({'owns_camera': True} if meta.get('owns_camera') else {}),
         })
 
     def instance_blocks(instances: list) -> list:
