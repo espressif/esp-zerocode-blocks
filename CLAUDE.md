@@ -259,7 +259,10 @@ The simulator in the same test models the click window, repeats and
 Each block contributes code via named `slots` in `block.yml`. The
 generator substitutes `{{cfg.X}}`, `{{prefix}}`, `{{prefix_lc}}` and
 inserts the result into the appropriate shell file at the appropriate
-indent.
+indent. `{{#if cfg.X}} … {{/if}}` keeps its text only when the param is set
+(not `""`, `0` or false); `{{#if cfg.X == word}}` / `!= word` tests an enum,
+so one param can pick a whole slot (`behaviors/display_widget`: a card or
+not). Conditionals do not nest — inside one, use the C preprocessor.
 
 | Slot | Goes into | Purpose |
 |---|---|---|

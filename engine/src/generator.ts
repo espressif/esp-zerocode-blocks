@@ -672,12 +672,22 @@ function isTruthy(v: unknown): boolean {
   return true
 }
 
+/** `{{#if}}`'s test: `path == word`, `path != word`, or a truthy `path`. */
+function conditionHolds(expr: string, ctx: Record<string, unknown>): boolean {
+  const cmp = /^([\w.]+)\s*(==|!=)\s*(\w+)$/.exec(expr.trim())
+  if (!cmp) return isTruthy(lookupSoft(expr, ctx))
+  const equal = String(lookupSoft(cmp[1]!, ctx) ?? '') === cmp[3]
+  return cmp[2] === '==' ? equal : !equal
+}
+
 /**
  * Fill a slot template. Supports two constructs:
  *   - `{{#if expr}} … {{/if}}` — emits the inner text only when `expr`
  *     resolves to a truthy/non-empty value (optional params default to "" and
- *     read as off). Conditionals may NOT nest. The inner text is still scanned
- *     for `{{var}}` substitutions.
+ *     read as off), or, written `path == word` / `path != word`, when the
+ *     value equals (or differs from) that word: an enum param choosing a whole
+ *     slot. Conditionals may NOT nest. The inner text is still scanned for
+ *     `{{var}}` substitutions.
  *   - `{{ dotted.path }}` — replaced with the resolved value; throws if the
  *     path is unresolved (kept strict so a typo'd placeholder fails loudly).
  * Conditionals are resolved first, then plain substitution runs on the result.
@@ -687,7 +697,7 @@ function substitute(template: string, ctx: Record<string, unknown>): string {
   // non-greedy so adjacent independent blocks don't merge.
   const withConditionals = template.replace(
     /\{\{\s*#if\s+([^}]+?)\s*\}\}([\s\S]*?)\{\{\s*\/if\s*\}\}/g,
-    (_m, expr: string, body: string) => (isTruthy(lookupSoft(expr, ctx)) ? body : ''),
+    (_m, expr: string, body: string) => (conditionHolds(expr, ctx) ? body : ''),
   )
   return withConditionals.replace(/\{\{\s*([^}]+?)\s*\}\}/g, (_m, expr: string) => {
     const trimmed = expr.trim()
