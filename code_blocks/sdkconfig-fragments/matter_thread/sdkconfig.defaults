@@ -13,3 +13,5 @@ CONFIG_LWIP_IPV4="n"
 CONFIG_LWIP_IPV6_NUM_ADDRESSES=8
 CONFIG_LWIP_MULTICAST_PING="y"
 CONFIG_LWIP_IPV6_AUTOCONFIG="n"
+# Turn off the OpenThread CLI: commands reach it only through the CHIP shell, which is off.
+CONFIG_OPENTHREAD_CLI="n"
