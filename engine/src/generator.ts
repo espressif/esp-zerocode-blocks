@@ -1383,6 +1383,31 @@ interface IdfComponentYml {
  *  a field 0.7.5 lacks. `~` keeps the two on one minor. */
 const BOARD_MANAGER_VERSION = '~0.7.6'
 
+/** esp_video pin for an ESP32-P4 board whose definition declares a camera.
+ *
+ *  bmgr's dev_camera pulls esp_video "^2.3.0" and the registry answers with
+ *  the newest. From 2.4.0 esp_video switches its MIPI-CSI error-event code on
+ *  by IDF version NUMBER (esp_video_caps.h: >= 6.0.3; ISP DPC from >= 6.1.1).
+ *  The platform's IDF (master @ e9da155) says 6.2.0 but predates both APIs on
+ *  master — CSI error event 24a51e6b (2026-07-13), ISP DPC 30e3df1c
+ *  (2026-07-31) — so 2.4.x-2.6.x fail in esp_video_device_common.c
+ *  (esp_cam_ctlr_error_event_data_t unknown, no on_error) and every Tab5 / P4
+ *  Function EV product's first build failed there. 2.3.0 is the newest
+ *  release without that code and compiles on e9da155.
+ *
+ *  Same Kconfig gate as bmgr's own dependency, so a product that gen_skips the
+ *  camera gets nothing; the target rule leaves other chips' cameras (the
+ *  S31's) alone. Only a board product carries it: the gate names a bmgr
+ *  Kconfig option, and in a tree without bmgr an unknown option fails the
+ *  first configure. Drop it once the platform's IDF is at or past 30e3df1c. */
+const P4_CAMERA_ESP_VIDEO = {
+  version: '~2.3.0',
+  rules: [
+    { if: 'target in [esp32p4]' },
+    { if: '$CONFIG{ESP_BOARD_DEV_CAMERA_SUPPORT} == True' },
+  ],
+}
+
 /** The synthetic contributor a `board:` product gets: the dependency, main's
  *  include + init call, and main's PRIV_REQUIRES entry.
  *
@@ -1751,12 +1776,16 @@ function boardRendered(board: string, facts: BoardFacts | null): RenderedInstanc
     slots.display_node_init = boardDisplayNodeInit(board, lcd, touch, evenAreas)
     cmake.app_display = ['espressif__esp_board_manager']
   }
+  const idfComponents: Record<string, string | Record<string, unknown>> = {
+    'espressif/esp_board_manager': BOARD_MANAGER_VERSION,
+  }
+  if (boardDeviceOfType(facts, 'camera')) idfComponents['espressif/esp_video'] = P4_CAMERA_ESP_VIDEO
   return {
     block: {
       id: `_board/${board}`,
       kind: 'framework',
       description: `esp-board-manager board '${board}'`,
-      idf_components: { 'espressif/esp_board_manager': BOARD_MANAGER_VERSION },
+      idf_components: idfComponents,
       cmake_priv_requires: cmake,
     },
     prefix: 'BOARD',
