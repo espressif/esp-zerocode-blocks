@@ -263,4 +263,17 @@ export const matterGlue: FrameworkGlue = {
 ` })
     return out
   },
+  // Remove the helper headers no block includes.
+  unusedFiles({ rendered }) {
+    const has = (r: RenderedInstance, slot: string) => Boolean(r.slots[slot]?.trim())
+    const endpoints = rendered.filter(r => has(r, 'matter_endpoint_create'))
+    const allWired = endpoints.length > 0 && endpoints.every(r => r.block.matter_wiring !== 'endpoint_only' &&
+      (has(r, 'matter_driver_cb_cases') || has(r, 'matter_attr_cb_cases')))
+    // Keep them all if the product's own code wires an endpoint: it may include them.
+    if (!allWired) return []
+    const slotText = rendered.flatMap(r => Object.values(r.slots)).join('\n')
+    return MATTER_HELPERS.filter(h => !slotText.includes(h)).map(h => `components/app_matter/include/${h}`)
+  },
 }
+
+const MATTER_HELPERS = ['zc_matter_delegates.h', 'zc_matter_color.h', 'zc_matter_fan.h']
