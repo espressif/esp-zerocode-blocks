@@ -18,5 +18,5 @@ CONFIG_LWIP_IPV6_AUTOCONFIG="n"
 CONFIG_DISABLE_IPV4="y"
 CONFIG_LWIP_IPV4="n"
 
-# No block uses the OpenThread CLI; it only costs a task and ~62 KB of flash.
+# No block uses the OpenThread CLI.
 CONFIG_OPENTHREAD_CLI="n"
