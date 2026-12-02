@@ -329,6 +329,7 @@ export async function generate(paths: GeneratorPaths, input: GenerateInput): Pro
   for (const fw of FRAMEWORK_GLUE) {
     if (!rendered.some(r => isFramework(r, fw.id))) continue
     for (const f of fw.files(glueCtx)) await writeFileMk(path.join(outDir, f.path), f.content)
+    for (const f of fw.unusedFiles?.(glueCtx) ?? []) await fs.rm(path.join(outDir, f), { force: true })
   }
   const appLogic = genAppLogic(rendered)
   await writeFileMk(
