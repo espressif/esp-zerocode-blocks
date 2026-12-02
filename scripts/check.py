@@ -89,9 +89,35 @@ for bj in sorted(ROOT.glob('code_blocks/*/*/block.yml')):
                     err(bid, f'requires_frameworks names "{f}", which is not a framework')
                 elif bid == f'frameworks/{f}':
                     err(bid, 'requires_frameworks names the framework itself')
+    # enum_by: a param's allowed values per value of another param, which
+    # must exist and name only values that param can take.
+    for name, spec in (d.get('params') or {}).items():
+        by = (spec or {}).get('enum_by') if isinstance(spec, dict) else None
+        if by is None:
+            continue
+        other = (d.get('params') or {}).get(by.get('param')) if isinstance(by, dict) else None
+        if not (isinstance(by, dict) and other is not None and isinstance(by.get('values'), dict)
+                and all(isinstance(v, list) and all(isinstance(x, str) for x in v) for v in by['values'].values())):
+            err(bid, f'params.{name}.enum_by must be {{ param: <another param>, values: {{ <its value>: [<allowed>, …] }} }}')
+        elif other.get('enum') and set(by['values']) - set(other['enum']):
+            err(bid, f'params.{name}.enum_by names {sorted(set(by["values"]) - set(other["enum"]))}, which {by["param"]} cannot be')
     for name, spec in (d.get('driver_params') or {}).items():
         if not isinstance(spec, dict) or 'type' not in spec:
             err(bid, f'driver_param "{name}" needs a type')
+    # An instance block's sdkconfig may name its own cfg (`{{cfg.sensor}}`,
+    # rendered per instance); a name it does not declare fails generation.
+    if rel.parts[0] != 'frameworks':
+        for k, v in (d.get('sdkconfig') or {}).items():
+            for ref in re.findall(r'\{\{\s*([^}]+?)\s*\}\}', f'{k} {v}'):
+                if ref == '/if':
+                    continue
+                ref = ref[3:].strip() if ref.startswith('#if') else ref
+                if not (ref.startswith('cfg.') and ref[4:] in (d.get('params') or {})):
+                    err(bid, f'sdkconfig {k}: {{{{{ref}}}}} is not one of the block\'s params (cfg.<param>)')
+                else:
+                    spec = (d.get('params') or {})[ref[4:]] or {}
+                    if not (spec.get('required') or 'default' in spec):
+                        err(bid, f'sdkconfig {k}: {{{{{ref}}}}} names a param with no default that is not required — a product leaving it out fails generation')
     slots = bj.parent / 'slots'
     slot_names: set[str] = set()
     slot_text: dict[str, str] = {}

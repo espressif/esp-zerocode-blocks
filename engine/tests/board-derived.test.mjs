@@ -167,3 +167,99 @@ test('listAllBlocks records a framework\'s board profiles', async (t) => {
   const all = await eng.listAllBlocks({ templatesDir: root })
   assert.deepEqual(all.find((b) => b.id === 'frameworks/fx').block.board_profiles, ['a_one', 'b_two'])
 })
+
+// A camera the PRODUCT wires (drivers/camera_mipi_csi on a custom board) is read
+// as if the board declared it, and its device stays out of the amend.
+const WIRED_CSI = {
+  id: 'drivers/camera_mipi_csi', kind: 'driver', description: 'w',
+  bmgr: {
+    init: 'board_manager',
+    peripherals: [{ shared_key: 'i2c-{{cfg.i2c_port}}', name: 'i2c_zc_{{cfg.i2c_port}}', type: 'i2c', role: 'master',
+      config: { port: '{{cfg.i2c_port}}', pins: { sda: '{{cfg.sda}}', scl: '{{cfg.scl}}' } } }],
+    devices: [{ name: 'camera', type: 'camera', sub_type: 'csi',
+      config: { csi_config: { reset_io: '{{cfg.reset}}', xclk_config: { xclk_pin: '{{cfg.xclk}}' } } },
+      peripherals: [{ i2c_name: 'i2c_zc_{{cfg.i2c_port}}', frequency: 100000 }] }],
+  },
+}
+const VISION_CSI = {
+  id: 'frameworks/vision', kind: 'framework', drives_board_devices: ['camera'],
+  board_device_sdkconfig: { camera: { csi: {
+    CONFIG_SDA: '{{peripheral.i2c.config.pins.sda}}', CONFIG_XCLK: '{{config.csi_config.xclk_config.xclk_pin ?? -1}}',
+    CONFIG_RESET: '{{config.csi_config.reset_io ?? -1}}', CONFIG_BUS: '"{{peripheral.i2c.name}}"',
+  } } },
+}
+const wiredInst = { block: WIRED_CSI, prefix: 'W', cfg: { i2c_port: 0, sda: 7, scl: 8, reset: 10, xclk: 9 }, slots: {} }
+
+test('a wired camera is read as the board\'s own, and the framework derives from it', () => {
+  const w = eng.wiredBoardDevices([wiredInst], [rendered(VISION_CSI)])
+  assert.deepEqual(w.devices.map((d) => [d.name, d.type, d.subType]), [['camera', 'camera', 'csi']])
+  assert.deepEqual(w.from, ['drivers/camera_mipi_csi (prefix=W)'])
+  const merged = facts(w.devices, w.peripherals)
+  assert.deepEqual(Object.fromEntries(eng.boardDerivedSdkconfig(VISION_CSI, 'esp32p4_module', merged)),
+    { CONFIG_SDA: '7', CONFIG_XCLK: '9', CONFIG_RESET: '10', CONFIG_BUS: '"i2c_zc_0"' })
+  // Nothing a framework drives → nothing wired.
+  assert.deepEqual(eng.wiredBoardDevices([wiredInst], []).devices, [])
+})
+
+test('a wired camera\'s bus reaches the amend and the camera itself does not', () => {
+  const product = { id: 'p', instances: [] }
+  const amend = eng.buildBoardAmend(product, [wiredInst], 'esp32p4_module', null,
+    { devices: [], peripherals: [] }, [], new Set(['camera']))
+  assert.match(amend.fragment, /name: i2c_zc_0/)
+  assert.doesNotMatch(amend.fragment, /type: camera/)
+  // Without the framework driving it, it is an ordinary wired part.
+  assert.match(eng.buildBoardAmend(product, [wiredInst], 'esp32p4_module').fragment, /type: camera/)
+})
+
+test('a wired camera needs a board, one per product, and none where the board has one', () => {
+  const w = eng.wiredBoardDevices([wiredInst, { ...wiredInst, prefix: 'W2' }], [rendered(VISION_CSI)])
+  assert.match(eng.wiredDeviceConflicts(w, 'esp32p4_module', []).join('\n'),
+    /drivers\/camera_mipi_csi \(prefix=W\) and drivers\/camera_mipi_csi \(prefix=W2\) both wire a camera/)
+  const one = eng.wiredBoardDevices([wiredInst], [rendered(VISION_CSI)])
+  assert.deepEqual(eng.wiredDeviceConflicts(one, 'esp32p4_module', []), [])
+  assert.match(eng.wiredDeviceConflicts(one, null, null).join(), /names no board/)
+  assert.match(eng.wiredDeviceConflicts(one, 'esp32_p4_eye', [{ name: 'camera', type: 'camera' }]).join(),
+    /board 'esp32_p4_eye' already has one \('camera'\)/)
+})
+
+test('the validator takes a wired camera for the board\'s, and refuses it beside the board\'s own', async (t) => {
+  const { mkdtempSync, mkdirSync, writeFileSync, rmSync } = await import('node:fs')
+  const { tmpdir } = await import('node:os')
+  const root = mkdtempSync(join(tmpdir(), 'zc-boards-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  for (const [name, devices] of [['fx_module', 'devices: []\n'], ['fx_cam', 'devices:\n  - name: camera\n    type: camera\n    sub_type: csi\n']]) {
+    const dir = join(root, name)
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(join(dir, 'board_info.yaml'), `board: ${name}\nchip: esp32p4\n`)
+    writeFileSync(join(dir, 'board_peripherals.yaml'), 'peripherals: []\n')
+    writeFileSync(join(dir, 'board_devices.yaml'), devices)
+  }
+  const blocks = new Map([['frameworks/vision', VISION_CSI], ['drivers/camera_mipi_csi', WIRED_CSI]])
+  blocks.set('drivers/x', { id: 'drivers/x', kind: 'driver', description: 'x' })
+  const X = { block: 'drivers/x', prefix: 'X', cfg: {} }
+  const product = (instances) => ({ id: 'p', name: 'p', description: 'p', frameworks: ['vision'], instances })
+  const wiredCfg = { block: 'drivers/camera_mipi_csi', prefix: 'W', cfg: { i2c_port: 0, sda: 7, scl: 8, reset: 10, xclk: 9 } }
+  const on = (name, instances) => eng.validateProduct(product(instances), blocks, {
+    boardsDir: root,
+    board: { schema: 'zc-board/1', selected: name, chip: 'esp32p4', bmgr: { board: name, resolved_from: 'exact' } },
+  }).errors.map((e) => e.message).join('\n')
+  assert.match(on('fx_module', [X]), /declares none — choose a board with a camera, or wire one with drivers\/camera_mipi_csi/)
+  assert.doesNotMatch(on('fx_module', [X, wiredCfg]), /declares none|wire/)
+  assert.match(on('fx_cam', [X, wiredCfg]), /drivers\/camera_mipi_csi \(prefix=W\) wires a camera, and board 'fx_cam' already has one/)
+  // A wired block for another chip is dropped at generation: refused, and never offered.
+  blocks.set('drivers/camera_mipi_csi', { ...WIRED_CSI, target: 'esp32s3' })
+  const wrong = on('fx_module', [X, wiredCfg])
+  assert.match(wrong, /drivers\/camera_mipi_csi \(prefix=W\) wires a camera on esp32s3, and this product is esp32p4/)
+  assert.match(wrong, /declares none — choose a board with a camera$/m)
+})
+
+test('enum_by: a value the sibling param does not offer is named, an empty one is the default', () => {
+  const block = { id: 'd', kind: 'driver', description: 'd', params: {
+    sensor: { type: 'string', default: 'A' },
+    mode: { type: 'string', default: '', enum_by: { param: 'sensor', values: { A: ['M1', 'M2'], B: ['M3'] } } },
+  } }
+  assert.deepEqual(eng.enumByMisses(block, { mode: 'M1' }), [])
+  assert.deepEqual(eng.enumByMisses(block, { mode: '' }), [])
+  assert.deepEqual(eng.enumByMisses(block, { sensor: 'B', mode: 'M3' }), [])
+  assert.deepEqual(eng.enumByMisses(block, { sensor: 'B', mode: 'M1' }), ["cfg.mode='M1' is not one of sensor B's: [M3]"])
+})

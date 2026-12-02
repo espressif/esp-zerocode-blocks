@@ -1,4 +1,4 @@
-description: "Camera device type — gives a product the camera and states its capture geometry. frameworks/vision composes one at its defaults, so list it only to change the geometry."
+description: "Camera device type — gives a product the camera and states its capture geometry. frameworks/vision composes one at its defaults, so list it only to change the geometry. The camera itself is the board's; on a board with none (a custom board), add the one the owner wires with drivers/camera_mipi_csi (ESP32-P4) or drivers/camera_dvp (ESP32-S3)."
 
 # vision owns the camera and renders the vision_camera_cfg slot this block fills;
 # without it the block contributes nothing and the product has no camera.

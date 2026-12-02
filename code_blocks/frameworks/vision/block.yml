@@ -39,6 +39,13 @@ partition_table: 8mb
 # codec, a touch panel, an IO expander) stays the board's. There are no
 # per-board profiles: a board BSP would bring its own codec stack, which the
 # board manager's (esp_codec_dev 2.x) cannot sit beside.
+#
+# A board with NO camera of its own (a custom board resolves to the bare
+# <chip>_module) takes one the owner wires: drivers/camera_mipi_csi on the P4,
+# drivers/camera_dvp on the S3. Such a block states the camera device in the
+# board definition's own shape (its bmgr.devices), and the generator reads it as
+# if the board declared it, so everything below derives from it unchanged; its
+# SCCB bus goes to the board manager, the device stays vision's.
 drives_board_devices: [camera]
 board_device_sdkconfig:
   camera:
@@ -186,7 +193,8 @@ early_build:
 # What the framework gives the owner and cannot do, in words a spec can
 # promise. Copied into every product's seed.
 facts:
-  camera: "One camera per device: the board's own camera on an ESP32-S3 board, set up from the board's definition."
+  camera: "One camera per device: the board's own, or one the owner wires to an ESP32-S3 (DVP) or ESP32-P4 (MIPI-CSI) board that has none, through its camera block (drivers/camera_dvp, drivers/camera_mipi_csi) naming the sensor and its pins."
+  product_code: "Product code takes camera frames from a frame_routes: entry (the camera's prefix to a frame-sink block) or zc_camera_raw_sink_open(), and the encoded H.264 from zc_camera_encoded_if() (app_vision.h); it never edits components/app_vision, which generating the tree rewrites, and never opens the sensor, esp_video or a second encoder itself."
   privacy: "The camera on its own stores and sends nothing; pictures leave the device only through a streaming framework such as WebRTC, and nothing on the device keeps them."
   detects: "Movement or a person is noticed only by a detector block, which reports it as a sensor reading; the camera itself recognises nothing."
   no_camera: "If the camera is missing or fails to start, the device still boots and runs everything else, without the camera."

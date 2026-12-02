@@ -17,6 +17,10 @@ export interface BlockParam {
   required?: boolean
   default?: unknown
   enum?: string[]
+  /** The values allowed depend on another param's value: `{ param: sensor,
+   *  values: { OV2710: [...], SC2336: [...] } }` — which capture modes exist
+   *  depends on which sensor it is. Checked when this param is set. */
+  enum_by?: { param: string; values: Record<string, string[]> }
   description?: string
 }
 

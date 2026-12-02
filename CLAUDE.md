@@ -287,9 +287,9 @@ Beyond slots, a block can also contribute:
 |---|---|
 | `idf_components` | Adds entries to `main/idf_component.yml` for the IDF component manager |
 | `cmake_priv_requires` | Per-component PRIV_REQUIRES additions, e.g. `app_logic: [console]` or `main: [app_matter]` |
-| `sdkconfig` | Adds key/value pairs to the product's `sdkconfig.defaults` |
+| `sdkconfig` | Adds key/value pairs to the product's `sdkconfig.defaults`. An instance block's keys and values may name its own cfg (`CONFIG_CAMERA_{{cfg.sensor}}: y`), rendered per instance; a key under `{{#if cfg.x}}…{{/if}}` that renders empty is not set. `check.py` refuses a placeholder that is not one of its params, or one with no default that is not required. Such a key beats a framework's chip sidecar line for the same key, or for the same declared choice family (`board_choice_prefixes`) — a wired camera's mode over vision's default |
 | `param_refs` | Declares the value type of a `cfg` key that holds a driver param ID |
-| `params` | Schema for `cfg` (with `type`, `required`, `default`, `enum`, `description`) |
+| `params` | Schema for `cfg` (with `type`, `required`, `default`, `enum`, `description`). `enum_by: { param, values: { <its value>: [...] } }` makes the allowed values depend on another param (a camera's modes on its sensor); the validator and the generator refuse a value that one does not offer |
 | `owned_params` | Params the block itself writes under a fixed name, no cfg behind them: `APP_DRIVER_PARAM_<NAME>: <type>`. Every product composing the block gets them in its param enum. `frameworks/matter` publishes `APP_DRIVER_PARAM_MATTER_COMMISSIONED` (on any fabric, from the fabric table at boot and on each fabric event) and `APP_DRIVER_PARAM_MATTER_PAIRING_OPEN` (advertising for pairing); the generator emits each write only for a name the block declares. |
 | `provides_bus` / `requires_bus` | Which shared bus this block configures, or only talks on — see **Shared buses** |
 | `bmgr` | esp-board-manager mapping, read only when a board file is supplied — see **Boards** |
@@ -310,7 +310,7 @@ Beyond slots, a block can also contribute:
 | `partition_table` | Framework blocks only: the table a product with this framework gets when it names none, if it holds every partition the frameworks need (`partitions` below). Otherwise the engine picks the smallest bundled table that holds them, at 16 MB or more for voice beside matter, rainmaker or ble_mesh. A table the product names wins. |
 | `network` | Framework blocks only: `{ borrow_sdkconfig: {…} }`, what this framework needs set to ride the network of a framework before it in `engine/src/network.ts`'s Wi-Fi owner list. The engine adds it as a pairing key and inits this framework after the owner |
 | `drives_board_devices` | Framework blocks only: board device TYPES the framework brings up itself through its own BSP (a camera framework: `camera`). On a board product the amend `gen_skip`s those devices, every device sharing a bus with one (unless a block binds it by name), and every peripheral left unused — esp_board_manager_init() would otherwise take the I2C/I2S lines the BSP needs |
-| `board_device_sdkconfig` | Framework blocks only: Kconfig keys DERIVED from a board device, for a board the framework has no `sdkconfig.defaults.board.<bmgr board>` for — `{ <device type>: { <sub_type or *>: { CONFIG_X: <literal or {{path}}> } } }`, paths into the device's `config.*`, `sub_type`, `name` and `peripheral.<type>.*` (`boardDerivedSdkconfig`). A path the board does not state is refused at generation unless the value gives a fallback (`{{path ?? -1}}`); a YAML boolean literal is a Kconfig `y`/`n`. The framework then reaches the board's buses through the board manager, and only the device itself is skipped. The validator refuses a board that declares no such device; `check.py` refuses a type not in `drives_board_devices` |
+| `board_device_sdkconfig` | Framework blocks only: Kconfig keys DERIVED from a board device, for a board the framework has no `sdkconfig.defaults.board.<bmgr board>` for — `{ <device type>: { <sub_type or *>: { CONFIG_X: <literal or {{path}}> } } }`, paths into the device's `config.*`, `sub_type`, `name` and `peripheral.<type>.*` (`boardDerivedSdkconfig`). A path the board does not state is refused at generation unless the value gives a fallback (`{{path ?? -1}}`); a YAML boolean literal is a Kconfig `y`/`n`. The framework then reaches the board's buses through the board manager, and only the device itself is skipped. A device of that type an INSTANCE block declares in its `bmgr.devices` (a camera the owner wires to a custom board: `drivers/camera_mipi_csi`, `drivers/camera_dvp`) is read as if the board declared it (`wiredBoardDevices`): the keys derive from its cfg, its peripherals go to the amend, the device itself does not. The validator refuses a board that declares no such device and no instance wires one, a wired one beside the board's own, and two wired ones; `check.py` refuses a type not in `drives_board_devices` |
 | `needs_board_devices` | Framework blocks only: board device TYPES the framework uses as the board manager brings them up (display: `display_lcd`). A board product whose every device of such a type went with another framework's BSP is refused at generation, naming who took it. |
 | `board_choice_prefixes` | Kconfig choices the block's keys belong to that are spelled per component, `*` for the varying part (`CONFIG_CAMERA_*_DEFAULT_FMT_`: one choice per sensor and interface). A board key in the family decides the choice; a product key in it wins over the block's over_board. `check.py` wants `CONFIG_…_`. |
 
@@ -568,6 +568,10 @@ never in a chip file:
   a MIPI-CSI camera, and on CSI who powers the MIPI LDO; no BSP —
   `esp_bsp_devkit` selected so media_stream's no-BSP path runs, the bus
   shared with the board manager);
+- a board with no camera (a custom board, which resolves to the bare
+  `<chip>_module`) takes the one the owner wires: `drivers/camera_mipi_csi`
+  (P4) or `drivers/camera_dvp` (S3) states it in the board definition's shape,
+  and the same `board_device_sdkconfig` derives from it;
 - a product with no board gets the reference board in
   `sdkconfig.defaults.boardless.<chip>`.
 
