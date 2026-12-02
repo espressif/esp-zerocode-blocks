@@ -40,4 +40,6 @@ export interface FrameworkGlue {
   id: string
   /** The files to write when the product selects this framework, in order. */
   files(ctx: FrameworkContext): GeneratedFile[]
+  /** Files to remove: copied by the framework's block but not needed by this product. */
+  unusedFiles?(ctx: FrameworkContext): string[]
 }
