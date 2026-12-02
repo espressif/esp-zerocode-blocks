@@ -574,6 +574,10 @@ never in a chip file:
 On S3 the sensor's board-selected mode fixes the capture size (a DVP sensor
 cannot be scaled), so `device_types/camera`'s geometry is a request the SDK
 answers with a warning.
+Vision's S3 profile (`sdkconfig.defaults.esp32s3`) starts each DVP sensor
+the catalog knows in a 320x240-class mode: the frame buffers are held twice
+(esp_video's and media_stream's, six each), so at 640x480 YUYV they no longer
+fit 8 MB of PSRAM and the software encoder fails at boot.
 
 **One camera owner per image, declared as data.** A block that brings a camera
 says `owns_camera: true` — `device_types/camera`, and `drivers/ml_person_detect`

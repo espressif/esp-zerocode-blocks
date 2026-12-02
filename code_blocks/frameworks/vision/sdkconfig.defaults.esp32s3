@@ -34,3 +34,23 @@ CONFIG_ESP32S3_DATA_CACHE_LINE_64B=y
 # for two raw consumers (a detector and a preview, say). At the default four
 # only the encoder fits, so a detector beside a stream is refused at open.
 CONFIG_MEDIA_STREAM_CAM_BUFFER_COUNT=6
+
+# The capture mode each S3 sensor starts in. The camera's frame buffers are
+# held twice (esp_video's and media_stream's, six each) and the software
+# encoder caches a frame more, so at 640x480 YUYV (614 KB a frame) they no
+# longer fit 8 MB of PSRAM and the encoder fails at boot. A 320x240-class mode
+# fits, and is what the encoder holds about 10 fps at. Only the sensor a board
+# or a wired camera turns on reads its lines; a product picks another mode with
+# extra_sdkconfig, a board in its own sdkconfig.defaults.board.
+# The symbols are esp_cam_sensor 2.0's (the version media_stream resolves);
+# later releases spell some of them differently (OV2640's 320x240 as 320X240),
+# and Kconfig ignores an unknown line, so re-check them when that pin moves.
+CONFIG_CAMERA_OV2640_DVP_YUV422_YUYV_320x240_25FPS=y
+# CONFIG_CAMERA_OV2640_DVP_YUV422_YUYV_640X480_6FPS is not set
+CONFIG_CAMERA_OV2640_DVP_DEFAULT_FMT_YUV422_YUYV_320x240_25FPS=y
+CONFIG_CAMERA_OV3660_DVP_YUV422_YUYV_240X240_24FPS=y
+# CONFIG_CAMERA_OV3660_DVP_YUV422_YUYV_640X480_10FPS is not set
+CONFIG_CAMERA_OV3660_DVP_DEFAULT_FMT_YUV422_YUYV_240X240_24FPS=y
+CONFIG_CAMERA_GC0308_DVP_YUV422_YUYV_320X240_20FPS=y
+# CONFIG_CAMERA_GC0308_DVP_YUV422_YUYV_640X480_16FPS is not set
+CONFIG_CAMERA_GC0308_DVP_DEFAULT_FMT_YUV422_YUYV_320X240_20FPS=y
