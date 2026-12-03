@@ -613,6 +613,7 @@ export async function generate(paths: GeneratorPaths, input: GenerateInput): Pro
     path.join(paths.baseFirmwareDir, 'main/idf_component.yml'),
     [...rendered, ...boardExtras],
     chip === 'esp32p4' && !needsRadio ? P4_HOSTED_PACKAGES : [],
+    bmgrBoard ? boardPinnedComponents(chip, boardFacts, rendered) : {},
   )
   await fs.writeFile(path.join(outDir, 'main/idf_component.yml'), mergedYml)
 
@@ -1383,7 +1384,7 @@ interface IdfComponentYml {
  *  a field 0.7.5 lacks. `~` keeps the two on one minor. */
 const BOARD_MANAGER_VERSION = '~0.7.6'
 
-/** esp_video pin for an ESP32-P4 board whose definition declares a camera.
+/** esp_video on an ESP32-P4 board whose definition declares a camera.
  *
  *  bmgr's dev_camera pulls esp_video "^2.3.0" and the registry answers with
  *  the newest. From 2.4.0 esp_video switches its MIPI-CSI error-event code on
@@ -1395,17 +1396,32 @@ const BOARD_MANAGER_VERSION = '~0.7.6'
  *  Function EV product's first build failed there. 2.3.0 is the newest
  *  release without that code and compiles on e9da155.
  *
- *  Same Kconfig gate as bmgr's own dependency, so a product that gen_skips the
- *  camera gets nothing; the target rule leaves other chips' cameras (the
- *  S31's) alone. Only a board product carries it: the gate names a bmgr
- *  Kconfig option, and in a tree without bmgr an unknown option fails the
- *  first configure. Drop it once the platform's IDF is at or past 30e3df1c. */
-const P4_CAMERA_ESP_VIDEO = {
-  version: '~2.3.0',
-  rules: [
-    { if: 'target in [esp32p4]' },
-    { if: '$CONFIG{ESP_BOARD_DEV_CAMERA_SUPPORT} == True' },
-  ],
+ *  It is decided at MERGE time and wins over a block's own esp_video entry
+ *  (`mergeIdfComponents` otherwise keeps the first entry, and the board's come
+ *  last): on this IDF any esp_video a P4 camera board pulls must be 2.3.x,
+ *  whoever names it. Only a P4 tree gets it — the S31's ESP-Mosaico declares a
+ *  camera too, compiles today, and its vision block needs the esp_video it
+ *  names. Drop all of it once the platform's IDF is at or past 30e3df1c. */
+const P4_ESP_VIDEO_VERSION = '~2.3.0'
+
+/** Packages the board decides even when a block names them too. Only a
+ *  board product reaches here: the camera gate names a bmgr Kconfig option,
+ *  and in a tree without bmgr an unknown option fails the first configure. */
+function boardPinnedComponents(
+  chip: string,
+  facts: BoardFacts | null,
+  rendered: RenderedInstance[],
+): Record<string, Record<string, unknown>> {
+  if (chip !== 'esp32p4' || !boardDeviceOfType(facts, 'camera')) return {}
+  const target = { if: 'target in [esp32p4]' }
+  // A block that names esp_video needs it whatever the board's camera is set
+  // to, so its pin carries no camera gate; otherwise the gate is bmgr's own,
+  // and a product that gen_skips the camera gets nothing.
+  const blockNamesIt = rendered.some(r => r.block.idf_components?.['espressif/esp_video'] !== undefined)
+  const rules = blockNamesIt
+    ? [target]
+    : [target, { if: '$CONFIG{ESP_BOARD_DEV_CAMERA_SUPPORT} == True' }]
+  return { 'espressif/esp_video': { version: P4_ESP_VIDEO_VERSION, rules } }
 }
 
 /** The synthetic contributor a `board:` product gets: the dependency, main's
@@ -1776,16 +1792,12 @@ function boardRendered(board: string, facts: BoardFacts | null): RenderedInstanc
     slots.display_node_init = boardDisplayNodeInit(board, lcd, touch, evenAreas)
     cmake.app_display = ['espressif__esp_board_manager']
   }
-  const idfComponents: Record<string, string | Record<string, unknown>> = {
-    'espressif/esp_board_manager': BOARD_MANAGER_VERSION,
-  }
-  if (boardDeviceOfType(facts, 'camera')) idfComponents['espressif/esp_video'] = P4_CAMERA_ESP_VIDEO
   return {
     block: {
       id: `_board/${board}`,
       kind: 'framework',
       description: `esp-board-manager board '${board}'`,
-      idf_components: idfComponents,
+      idf_components: { 'espressif/esp_board_manager': BOARD_MANAGER_VERSION },
       cmake_priv_requires: cmake,
     },
     prefix: 'BOARD',
@@ -2078,6 +2090,7 @@ async function mergeIdfComponents(
   baseYmlPath: string,
   rendered: RenderedInstance[],
   dropFromBase: readonly string[] = [],
+  pinned: Record<string, Record<string, unknown>> = {},
 ): Promise<string> {
   const baseText = await fs.readFile(baseYmlPath, 'utf-8')
   const base = parseYaml(baseText) as IdfComponentYml
@@ -2088,6 +2101,8 @@ async function mergeIdfComponents(
       if (!merged.dependencies[pkg]) merged.dependencies[pkg] = ver
     }
   }
+  // Last, so it wins over whichever block named the package first.
+  for (const [pkg, dep] of Object.entries(pinned)) merged.dependencies[pkg] = dep
   return stringifyYaml(merged)
 }
 
