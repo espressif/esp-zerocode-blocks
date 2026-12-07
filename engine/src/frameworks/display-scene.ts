@@ -116,6 +116,11 @@ ${collectSlot(rendered, 'present_node_init', 4)}
         vTaskDelete(NULL);
         return;
     }
+    /* A bundle of several scenes starts on its FIRST scene in file order
+     * (agenda before main); the product starts on main. Safe from any task. */
+    if (GSP_BUNDLE_SCENE_MAIN != 0) {
+        (void)esp_gsp_goto_scene(s_ui, GSP_BUNDLE_SCENE_MAIN, ESP_GSP_NO_TRANSITION);
+    }
     if (s_touch) {
         /* Best-effort: without the timer the scene still draws and its own
          * buttons still work; only app_display_on_touch() goes quiet. */
@@ -282,6 +287,8 @@ lvgl.h, never compose a device type that renders a card.
 
 ## One file per screen
 
+The firmware starts on \`main\`. Every other file is a scene the C code switches to with \`esp_gsp_goto_scene(app_display_ui(), GSP_BUNDLE_SCENE_<NAME>, ESP_GSP_CROSS_FADE)\` (the ids are in \`bundle_gsp.h\`, generated at build time), or the person swipes to when \`swipe\` is on.
+
 \`\`\`json
 { "screen": "main", "w": ${width}, "h": ${height}, "screen_bg": "#0B0D14",
   "font": "../components/app_display/fonts/Outfit-Regular.ttf", "default_font_size": 16,
@@ -339,7 +346,11 @@ export function sceneFiles(ctx: FrameworkContext, displayRendered: RenderedInsta
     { path: 'components/app_display/app_display.cpp', content: genAppDisplaySceneCpp(displayRendered, sceneAlignment(panelChip)) },
     { path: 'components/app_display/include/app_display.h', content: APP_DISPLAY_SCENE_HEADER },
     { path: 'components/app_display/CMakeLists.txt', content: APP_DISPLAY_SCENE_CMAKE },
-    { path: 'scenes/main.json', content: seedScene(size.w, size.h) },
+    // The sample's own screens when it carries them, else the seed; the seed
+    // main.json stays unless the sample names one, since the firmware starts
+    // on `main`.
+    ...(ctx.productScenes ?? []).map(sc => ({ path: `scenes/${sc.name}`, content: sc.content })),
+    ...((ctx.productScenes ?? []).some(sc => sc.name === 'main.json') ? [] : [{ path: 'scenes/main.json', content: seedScene(size.w, size.h) }]),
     { path: 'scenes/README.md', content: sceneReadme(size.w, size.h) },
   ]
 }

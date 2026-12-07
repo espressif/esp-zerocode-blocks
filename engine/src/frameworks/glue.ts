@@ -12,6 +12,7 @@
 import type { Product, RenderedInstance } from '../types.js'
 import type { CatalogFeatures } from '../generator-common.js'
 import type { BoardFacts } from '../generator.js'
+import type { ProductScene } from '../loader.js'
 
 export interface FrameworkContext {
   /** Every rendered instance: the product's blocks, then its frameworks. */
@@ -29,6 +30,8 @@ export interface FrameworkContext {
   boardExtras: RenderedInstance[]
   bmgrBoard: string | null | undefined
   boardFacts: BoardFacts | null
+  /** A scene sample's own screens (`scenes/*.json` beside its product.yml), written in place of the seed. */
+  productScenes?: ProductScene[]
 }
 
 /** A file to write, relative to the generated tree's root. */

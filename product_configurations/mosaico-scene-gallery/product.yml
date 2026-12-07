@@ -1,0 +1,63 @@
+id: mosaico-scene-gallery
+name: Scene Gallery (ESP-Mosaico)
+description: >-
+  Eight screens an ESP-GSP scene product can be, on the ESP-Mosaico's round
+  480x480 panel: a stock ticker, a weather page, a world clock, a thermostat
+  dial, an energy dashboard, a now-playing page, an air-quality gauge and a
+  day's agenda. The screens are this sample's own scene files (scenes/), each
+  compiled by gspc into the one bundle; the firmware starts on main (the
+  clock). Static values: the point is what the mode can draw, not a product.
+keywords: [esp-mosaico, display, scene, gsp, gallery, clock, weather, stock, thermostat]
+
+# WHY THIS PRODUCT EXISTS. A `ui: scene` sample that carries its own screens
+# (the engine writes scenes/*.json beside product.yml into the tree in place of
+# the seed), so the catalog shows the range of the mode and CI compiles eight
+# real scenes — labels at any size, arcs, progress bars, charts, an analog
+# clock, shapes, cards — on the S31 every push.
+frameworks: [display]
+ui: scene
+ci_chips: [esp32s31]
+partition_table: 8mb
+
+instances:
+  # ── Network: the office Wi-Fi typed once at the console, and the wall clock.
+  - block: behaviors/wifi_station
+    prefix: WIFI
+    cfg:
+      max_backoff_s: 300
+
+  - block: behaviors/sntp_time
+    prefix: SNTP
+    cfg:
+      tz: "IST-5:30"
+      ntp_server: pool.ntp.org
+
+  # ── The standard diagnostics, over the same USB port.
+  - block: behaviors/console_uptime
+    prefix: CON_UPTIME
+    cfg: {}
+  - block: behaviors/console_chip_info
+    prefix: CON_CHIP
+    cfg: {}
+  - block: behaviors/console_version
+    prefix: CON_VER
+    cfg: {}
+  - block: behaviors/console_log_level
+    prefix: CON_LOG
+    cfg: {}
+  - block: behaviors/console_heap_stats
+    prefix: CON_HEAP
+    cfg: {}
+  - block: behaviors/uptime_log
+    prefix: EARLY_UPTIME
+    cfg: {}
+  - block: behaviors/boot_reason_logger
+    prefix: BOOT_REASON
+    cfg: {}
+  - block: behaviors/task_watchdog
+    prefix: WDT
+    cfg: {}
+
+product_metadata:
+  vendor_name: ZeroCode AI
+  product_name: Desk Companion

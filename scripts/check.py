@@ -24,6 +24,7 @@ import re
 import subprocess
 import sys
 
+import json
 import yaml
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -802,6 +803,33 @@ r = subprocess.run([sys.executable, str(ROOT / 'scripts/assemble_blocks.py'), '-
                    capture_output=True, text=True)
 if r.returncode != 0:
     err('assemble', r.stderr.strip() or 'assembly failed')
+
+# scenes/ — a `ui: scene` sample's own screens, one GSP scene per JSON file,
+# written into the tree in place of the seed main.json (engine loader.ts
+# loadProductScenes). Only the shape is checked here: gspc judges the scenes
+# themselves when CI builds the sample.
+for sd in sorted(ROOT.glob('product_configurations/*/scenes')):
+    pid = sd.parent.name
+    try:
+        d = yaml.safe_load((sd.parent / 'product.yml').read_text()) or {}
+    except yaml.YAMLError:
+        continue
+    if d.get('ui') != 'scene':
+        err(pid, 'scenes/: only a `ui: scene` product carries scene files')
+    files = sorted(sd.iterdir())
+    for f in files:
+        if f.is_dir() or f.suffix != '.json':
+            err(pid, f'scenes/{f.name}: only .json scene files here (fonts and images belong to the block)'); continue
+        try:
+            sc = json.loads(f.read_text())
+        except ValueError as e:
+            err(pid, f'scenes/{f.name}: not JSON: {e}'); continue
+        if not isinstance(sc, dict) or not isinstance(sc.get('screen'), str) or not isinstance(sc.get('objects'), list):
+            err(pid, f'scenes/{f.name}: a scene is an object with "screen" (its name) and "objects"')
+        elif sc['screen'] != f.stem:
+            err(pid, f'scenes/{f.name}: "screen" must be the file name ({f.stem}), got {sc["screen"]!r}')
+    if not (sd / 'main.json').exists():
+        err(pid, 'scenes/: main.json is required (the firmware starts on the main scene)')
 
 if errors:
     print('\n'.join(f'ERROR {e}' for e in errors))
