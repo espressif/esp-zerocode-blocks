@@ -347,3 +347,11 @@ test('device cards: they go in one full-screen column, as before', async (t) => 
   assert.match(cpp, /lv_obj_add_flag\(col, LV_OBJ_FLAG_EVENT_BUBBLE\)/)
   assert.match(cpp, /zc_card_display_card_init\(col\)|_display_card_init\(col\)/)
 })
+
+test('a board panel on a serial bus takes its draw buffers from PSRAM where the chip can DMA from it', async (t) => {
+  const { paths, outDir } = scaffold(t, { boardDevices: PANEL_AND_TOUCH })
+  await generate(paths, { product: product(), board: boardFile('demo_board'), chip: 'esp32s3', outDir })
+  const cpp = appDisplay(outDir)
+  assert.match(cpp, /#if CONFIG_SPIRAM && SOC_PSRAM_DMA_CAPABLE\n[\s\S]*?board_disp_cfg\.flags\.buff_spiram = board_lcd_serial \? 1 : 0;\n\s*#else\n\s+board_disp_cfg\.flags\.buff_dma = board_lcd_serial \? 1 : 0;\n\s*#endif/)
+  assert.match(cpp, /#include <soc\/soc_caps\.h>/)
+})

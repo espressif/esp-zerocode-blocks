@@ -6,6 +6,8 @@
 #define {{prefix}}_LCD_D3       {{cfg.d3_gpio}}
 #define {{prefix}}_LCD_CS       {{cfg.cs_gpio}}
 #define {{prefix}}_LCD_RST      {{cfg.rst_gpio}}
+#define {{prefix}}_LCD_POWER    {{cfg.power_gpio}}
+#define {{prefix}}_LCD_POWER_ON {{cfg.power_active_level}}
 #define {{prefix}}_LCD_HRES     {{cfg.hres}}
 #define {{prefix}}_LCD_VRES     {{cfg.vres}}
 #define {{prefix}}_LCD_PCLK_HZ  {{cfg.pclk_hz}}

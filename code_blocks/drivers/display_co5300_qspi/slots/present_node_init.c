@@ -1,4 +1,19 @@
 {
+    /* Panel supply, where the board switches it. The ESP-Mosaico v1.2 feeds
+     * the AMOLED through a switch on GPIO60, active-low: without it the
+     * controller answers every command and the glass stays dark (2026-12-07).
+     * #if, not if: a negative pin must not reach the shift below. */
+#if {{prefix}}_LCD_POWER >= 0
+    {
+        gpio_config_t {{prefix_lc}}_pwr = {};
+        {{prefix_lc}}_pwr.pin_bit_mask = 1ULL << {{prefix}}_LCD_POWER;
+        {{prefix_lc}}_pwr.mode = GPIO_MODE_OUTPUT;
+        gpio_config(&{{prefix_lc}}_pwr);
+        gpio_set_level((gpio_num_t){{prefix}}_LCD_POWER, {{prefix}}_LCD_POWER_ON);
+        vTaskDelay(pdMS_TO_TICKS(20));
+    }
+#endif
+
     /* QSPI bus: four data lines, no D/C pin (commands ride the protocol).
      * Field-by-field instead of CO5300_PANEL_BUS_QSPI_CONFIG(): the macro's
      * designated-initializer order is C-legal but rejected by C++ (this file

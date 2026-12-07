@@ -1,3 +1,7 @@
+#include <sdkconfig.h>
+#include <soc/soc_caps.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/task.h>
 #include <driver/spi_master.h>
 #include <driver/gpio.h>
 #include <esp_lcd_panel_io.h>

@@ -35,3 +35,12 @@ CONFIG_LV_USE_QRCODE="y"
 # is a font at 120, never a scaled label. Each size made is kept, 128 glyphs
 # cached across them.
 CONFIG_LV_USE_TINY_TTF="y"
+
+# LVGL allocates from the system heap, not its own 64 KB pool. A TinyTTF
+# glyph at 150 px needs a ~10 KB A8 draw buffer; from the pool, with the
+# cards' widgets already in it, lv_draw_buf_create_ex returned NULL and
+# LVGL's assert handler spun until the task watchdog rebooted the board
+# (ESP-Mosaico, 2026-12-07). On the heap a large buffer reaches PSRAM where
+# the chip has it, and the pool's fixed ceiling is gone everywhere else.
+CONFIG_LV_USE_CLIB_MALLOC="y"
+CONFIG_LV_USE_CLIB_STRING="y"

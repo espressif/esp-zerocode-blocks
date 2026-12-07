@@ -1,4 +1,19 @@
 {
+    /* Panel supply, where the board switches it. The ESP-Mosaico v1.2 feeds
+     * the AMOLED through a switch on GPIO60, active-low: without it the
+     * controller answers every command and the glass stays dark (2026-12-07).
+     * #if, not if: a negative pin must not reach the shift below. */
+#if {{prefix}}_LCD_POWER >= 0
+    {
+        gpio_config_t {{prefix_lc}}_pwr = {};
+        {{prefix_lc}}_pwr.pin_bit_mask = 1ULL << {{prefix}}_LCD_POWER;
+        {{prefix_lc}}_pwr.mode = GPIO_MODE_OUTPUT;
+        gpio_config(&{{prefix_lc}}_pwr);
+        gpio_set_level((gpio_num_t){{prefix}}_LCD_POWER, {{prefix}}_LCD_POWER_ON);
+        vTaskDelay(pdMS_TO_TICKS(20));
+    }
+#endif
+
     /* QSPI bus: four data lines, no D/C pin (commands ride the protocol).
      * Field-by-field instead of CO5300_PANEL_BUS_QSPI_CONFIG(): the macro's
      * designated-initializer order is C-legal but rejected by C++ (this file
@@ -52,8 +67,16 @@
     {{prefix_lc}}_disp_cfg.hres = {{prefix}}_LCD_HRES;
     {{prefix_lc}}_disp_cfg.vres = {{prefix}}_LCD_VRES;
     {{prefix_lc}}_disp_cfg.color_format = LV_COLOR_FORMAT_RGB565;
-    {{prefix_lc}}_disp_cfg.flags.buff_dma = 1;
     {{prefix_lc}}_disp_cfg.flags.swap_bytes = 1;
+#if CONFIG_SPIRAM && SOC_PSRAM_DMA_CAPABLE
+    /* The two partial buffers (2 x 40 lines: 77 KB at 480 px wide) come out
+     * of PSRAM on a chip that can DMA from it. With Wi-Fi, BLE and Matter up,
+     * the internal DMA heap's largest free block on the ESP-Mosaico was 31 KB
+     * (2026-12-07): the allocation failed and the panel stayed dark. */
+    {{prefix_lc}}_disp_cfg.flags.buff_spiram = 1;
+#else
+    {{prefix_lc}}_disp_cfg.flags.buff_dma = 1;
+#endif
     {{prefix_lc}}_disp_cfg.rounder_cb = {{prefix_lc}}_round_window;
     s_disp = lvgl_port_add_disp(&{{prefix_lc}}_disp_cfg);
     ESP_LOGI(TAG, "CO5300 {{prefix_lc}}: %dx%d on QSPI host %d",
