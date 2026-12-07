@@ -59,6 +59,69 @@ static const char *TAG = "app_display";
 
 static app_driver_handle_t s_handle = 0;
 
+#if ZC_OUTFIT_EMBEDDED
+/* Text at any size: the bundled Outfit typeface (OFL, two weights embedded by
+ * the component's CMakeLists), rendered by LVGL's TinyTTF at the pixel size
+ * asked for. Each size is made once and kept — LVGL holds the pointer for as
+ * long as an object uses it — up to ZC_FONT_SLOTS sizes a weight. Call on the
+ * LVGL task or under lvgl_port_lock, like any lv_* call. */
+extern const uint8_t zc_outfit_regular_start[] asm("_binary_Outfit_Regular_ttf_start");
+extern const uint8_t zc_outfit_regular_end[]   asm("_binary_Outfit_Regular_ttf_end");
+extern const uint8_t zc_outfit_light_start[]   asm("_binary_Outfit_Light_ttf_start");
+extern const uint8_t zc_outfit_light_end[]     asm("_binary_Outfit_Light_ttf_end");
+
+#define ZC_FONT_SLOTS 12
+typedef struct { int px; lv_font_t *font; } zc_font_slot_t;
+
+static const lv_font_t *zc_font_at(const char *weight, const uint8_t *data, size_t len, int px, zc_font_slot_t *slots)
+{
+    if (px < 4) px = 4;
+    if (px > 400) px = 400;
+    for (int i = 0; i < ZC_FONT_SLOTS; i++) {
+        if (slots[i].font != NULL && slots[i].px == px) return slots[i].font;
+    }
+    for (int i = 0; i < ZC_FONT_SLOTS; i++) {
+        if (slots[i].font != NULL) continue;
+        slots[i].font = lv_tiny_ttf_create_data(data, len, px);
+        if (slots[i].font == NULL) {
+            ESP_LOGE(TAG, "Outfit %s at %d px: out of memory, using LVGL's default font", weight, px);
+            return lv_font_get_default();
+        }
+        slots[i].px = px;
+        return slots[i].font;
+    }
+    ESP_LOGE(TAG, "Outfit %s at %d px: all %d sizes in use, using LVGL's default font", weight, px, ZC_FONT_SLOTS);
+    return lv_font_get_default();
+}
+
+extern "C" const lv_font_t *app_display_font(int px)
+{
+    static zc_font_slot_t slots[ZC_FONT_SLOTS];
+    return zc_font_at("Regular", zc_outfit_regular_start, (size_t)(zc_outfit_regular_end - zc_outfit_regular_start), px, slots);
+}
+
+extern "C" const lv_font_t *app_display_font_light(int px)
+{
+    static zc_font_slot_t slots[ZC_FONT_SLOTS];
+    return zc_font_at("Light", zc_outfit_light_start, (size_t)(zc_outfit_light_end - zc_outfit_light_start), px, slots);
+}
+#else
+/* No fonts/ in the component this tree was generated from (a catalog older
+ * than the TinyTTF change), so the CMakeLists embedded nothing: every size is
+ * LVGL's default font, said once. */
+static const lv_font_t *zc_font_fallback(int px)
+{
+    static bool said = false;
+    if (!said) {
+        said = true;
+        ESP_LOGW(TAG, "no Outfit fonts in this build (asked for %d px): using LVGL's default font", px);
+    }
+    return lv_font_get_default();
+}
+extern "C" const lv_font_t *app_display_font(int px) { return zc_font_fallback(px); }
+extern "C" const lv_font_t *app_display_font_light(int px) { return zc_font_fallback(px); }
+#endif
+
 /* Assigned by the panel driver block's display_node_init slot. */
 static lv_display_t *s_disp = NULL;
 
@@ -240,11 +303,25 @@ export const displayGlue: FrameworkGlue = {
     }
     out.push({ path: 'components/app_display/app_display.cpp', content: genAppDisplayCpp(displayRendered) })
     if (hasDeviceTypes) {
-      out.push({ path: 'components/app_display/CMakeLists.txt', content: `idf_component_register(
+      // Keep in step with the block's own CMakeLists (frameworks/display/
+      // components/app_display), which a framework-only product compiles against.
+      out.push({ path: 'components/app_display/CMakeLists.txt', content: `# The Outfit TTFs come from the display block's component tree. A catalog
+# older than the TinyTTF change ships none, and this engine may run against
+# one: then nothing is embedded, ZC_OUTFIT_EMBEDDED stays unset, and
+# app_display_font() answers with LVGL's default font.
+set(ZC_OUTFIT_FONTS "")
+if(EXISTS "\${CMAKE_CURRENT_LIST_DIR}/fonts/Outfit-Regular.ttf" AND EXISTS "\${CMAKE_CURRENT_LIST_DIR}/fonts/Outfit-Light.ttf")
+    set(ZC_OUTFIT_FONTS "fonts/Outfit-Regular.ttf" "fonts/Outfit-Light.ttf")
+endif()
+idf_component_register(
     SRCS "app_display.cpp"
     INCLUDE_DIRS "include"
     PRIV_REQUIRES lvgl__lvgl espressif__esp_lvgl_port esp_lcd app_driver app_config
+    EMBED_FILES \${ZC_OUTFIT_FONTS}
 )
+if(ZC_OUTFIT_FONTS)
+    target_compile_definitions(\${COMPONENT_LIB} PRIVATE ZC_OUTFIT_EMBEDDED=1)
+endif()
 ` })
     }
     return out

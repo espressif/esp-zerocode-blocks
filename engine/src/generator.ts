@@ -301,10 +301,14 @@ export async function generate(paths: GeneratorPaths, input: GenerateInput): Pro
       await copyTree(blockComponentsDir, path.join(outDir, 'components'))
     }
   }
-  // The display block's typefaces are a scene's: a cards product draws with
-  // LVGL's built-in fonts and never reads them.
+  // The display block's typefaces serve a scene. A cards product keeps only
+  // the two weights app_display_font() / app_display_font_light() embed, and
+  // their licence; the rest would ride in every tree unread.
   if (product.ui !== 'scene') {
-    await fs.rm(path.join(outDir, 'components/app_display/fonts'), { recursive: true, force: true })
+    const fontsDir = path.join(outDir, 'components/app_display/fonts')
+    for (const name of await fs.readdir(fontsDir).catch(() => [] as string[])) {
+      if (!CARDS_FONT_FILES.has(name)) await fs.rm(path.join(fontsDir, name), { recursive: true, force: true })
+    }
   }
 
   for (const r of frameworkRendered) {
@@ -1706,6 +1710,10 @@ function mib(bytes: number): string {
  *  framework's existing "no display panel block in this product" failure is
  *  what the user sees, loudly, rather than a tree that silently has no screen.
  */
+
+/** What a cards tree keeps of the display block's fonts/: the weights its
+ *  CMakeLists embeds for app_display_font(), and their licence. */
+const CARDS_FONT_FILES = new Set(['Outfit-Regular.ttf', 'Outfit-Light.ttf', 'OFL-Outfit.txt'])
 
 /** Panel controllers that only accept a draw window on a pixel grid: X start
  *  and width on 4 pixels, Y on 2. Handed an unaligned edge, they snap the
