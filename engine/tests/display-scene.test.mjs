@@ -170,3 +170,22 @@ test('the scene README says what the panel hides: a rounded square, a circle, or
   assert.match(sceneReadme(480, 480, 'co5300'), /rounded-corner panel's corners\. This CO5300 panel is the ESP-Mosaico's/)
   assert.doesNotMatch(sceneReadme(240, 320, 'st7789'), /This \w+ panel is/)
 })
+
+const CO5300 = { block: 'drivers/display_co5300_qspi', prefix: 'PANEL', cfg: { sclk_gpio: 42, d0_gpio: 36, d1_gpio: 51, d2_gpio: 35, d3_gpio: 9, cs_gpio: 50, rst_gpio: 44, power_gpio: 60, power_active_level: 0 } }
+
+test('a CO5300 block drives the panel supply switch before the bus, on the cards path and in a scene', async (t) => {
+  for (const over of [{}, { ui: 'scene' }]) {
+    const out = await gen(t, { instances: [CO5300], ...over }, { chip: 'esp32s31' })
+    const cpp = read(out, 'components/app_display/app_display.cpp')
+    assert.match(read(out, 'components/app_config/include/app_config.h'), /#define PANEL_LCD_POWER\s+60\n#define PANEL_LCD_POWER_ON\s+0/)
+    assert.match(cpp, /gpio_set_level\(\(gpio_num_t\)PANEL_LCD_POWER, PANEL_LCD_POWER_ON\);/)
+    assert.ok(cpp.indexOf('PANEL_LCD_POWER_ON') < cpp.indexOf('spi_bus_initialize'), 'powered before the bus comes up')
+    assert.match(cpp, /#include <freertos\/task\.h>/)
+  }
+})
+
+test('a CO5300 block on the cards path takes its draw buffers from PSRAM where the chip can DMA from it', async (t) => {
+  const cpp = read(await gen(t, { instances: [CO5300] }, { chip: 'esp32s31' }), 'components/app_display/app_display.cpp')
+  assert.match(cpp, /#if CONFIG_SPIRAM && SOC_PSRAM_DMA_CAPABLE\n[\s\S]*?panel_disp_cfg\.flags\.buff_spiram = 1;\n\s*#else\n\s+panel_disp_cfg\.flags\.buff_dma = 1;\n\s*#endif/)
+  assert.match(cpp, /#include <soc\/soc_caps\.h>/)
+})

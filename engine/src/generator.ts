@@ -1781,8 +1781,17 @@ function boardDisplayNodeInit(board: string, lcd: BoardDevice, touch: BoardDevic
              board_lcd_cfg->frame_format == DEV_DISPLAY_LCD_FRAME_FORMAT_BGR888)
                 ? LV_COLOR_FORMAT_RGB888
                 : LV_COLOR_FORMAT_RGB565;
+        board_disp_cfg.flags.swap_bytes = board_lcd_serial ? 1 : 0;
+#if CONFIG_SPIRAM && SOC_PSRAM_DMA_CAPABLE
+        /* The two partial buffers (2 x 40 lines: 77 KB at 480 px wide) come
+         * out of PSRAM on a chip that can DMA from it. With Wi-Fi, BLE and
+         * Matter up, the internal DMA heap's largest free block on the
+         * ESP-Mosaico was 31 KB (2026-12-07): the allocation failed and the
+         * panel stayed dark. */
+        board_disp_cfg.flags.buff_spiram = board_lcd_serial ? 1 : 0;
+#else
         board_disp_cfg.flags.buff_dma = board_lcd_serial ? 1 : 0;
-        board_disp_cfg.flags.swap_bytes = board_lcd_serial ? 1 : 0;${evenAreas ? `
+#endif${evenAreas ? `
         board_lcd_cols = board_lcd_cfg->lcd_width;
         board_lcd_rows = board_lcd_cfg->lcd_height;
         board_disp_cfg.rounder_cb = board_lcd_round_window;` : ''}
@@ -1890,6 +1899,8 @@ function boardRendered(board: string, facts: BoardFacts | null): RenderedInstanc
   if (lcd) {
     slots.display_includes = [
       '#include <string.h>',
+      '#include <sdkconfig.h>',
+      '#include <soc/soc_caps.h>',
       '#include "esp_board_manager.h"',
       '#include "dev_display_lcd.h"',
       ...(touch ? ['#include "dev_lcd_touch.h"'] : []),
