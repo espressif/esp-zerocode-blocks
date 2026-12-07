@@ -49,6 +49,7 @@ import { genAppWebuiCpp } from './frameworks/webui.js'
 import { genAppMqttCpp } from './frameworks/mqtt.js'
 import { genAppAgentsCpp } from './frameworks/agents.js'
 import { genAppAudioCpp } from './frameworks/audio.js'
+import { ESP_GSP_VERSION } from './frameworks/display-scene.js'
 import { minTableFlashMb, neededPartitions, normalizePartitionTableName, partitionTableProblem, tableFlashMb, VOICE_BIG_TRANSPORTS, voiceTable16 } from './partitions.js'
 import { applyFrameworkRules } from './framework-rules.js'
 
@@ -297,6 +298,11 @@ export async function generate(paths: GeneratorPaths, input: GenerateInput): Pro
       await copyTree(blockComponentsDir, path.join(outDir, 'components'))
     }
   }
+  // The display block's typefaces are a scene's: a cards product draws with
+  // LVGL's built-in fonts and never reads them.
+  if (product.ui !== 'scene') {
+    await fs.rm(path.join(outDir, 'components/app_display/fonts'), { recursive: true, force: true })
+  }
 
   for (const r of frameworkRendered) {
     const name = r.block.id.split('/').pop() as string
@@ -322,7 +328,7 @@ export async function generate(paths: GeneratorPaths, input: GenerateInput): Pro
   )
   const hasDeviceTypes = rendered.some(r => r.block.kind === 'device_type')
   const glueCtx: FrameworkContext = {
-    rendered, features, hasDeviceTypes, product,
+    rendered, features, hasDeviceTypes, product, chip,
     productParams: input.product.params ?? {},
     boardExtras, bmgrBoard, boardFacts,
   }
@@ -850,13 +856,29 @@ async function renderFrameworkBlocks(paths: CatalogPaths, product: Product, chip
   const out: RenderedInstance[] = []
   // frameworks is required; [] is a valid framework-less product (no blocks).
   for (const name of product.frameworks) {
-    const block = await loadBlock(paths, `frameworks/${name}`)
+    let block = await loadBlock(paths, `frameworks/${name}`)
     if (!targetMatches(block, chip)) continue
+    // `ui: scene`: the display framework renders on ESP-GSP, not LVGL. The
+    // block's manifest and Kconfig are LVGL's; swap them for the GSP pin here
+    // so the block file stays the one source for cards mode.
+    if (name === 'display' && product.ui === 'scene') {
+      const idf = Object.fromEntries(Object.entries(block.idf_components ?? {}).filter(([pkg]) => !SCENE_DROPS_PACKAGES.has(pkg)))
+      idf['espressif/esp-gsp'] = ESP_GSP_VERSION
+      const sdkconfig = Object.fromEntries(Object.entries(block.sdkconfig ?? {}).filter(([k]) => !k.startsWith('CONFIG_LV_')))
+      Object.assign(sdkconfig, SCENE_SDKCONFIG)
+      block = { ...block, idf_components: idf, sdkconfig }
+    }
     const slots: Record<string, string> = { ...(block.slots ?? {}) }
     out.push({ block, prefix: '', cfg: {}, slots })
   }
   return out
 }
+
+/** The LVGL packages the display block pins, left out of a scene product. */
+const SCENE_DROPS_PACKAGES = new Set(['lvgl/lvgl', 'espressif/esp_lvgl_port'])
+/** Scene mode's own Kconfig: the digit rolls, fades and ripples of a designed
+ *  screen overlap (the reference desk companion needed 26 at once). */
+const SCENE_SDKCONFIG: Record<string, string> = { CONFIG_ESP_GSP_MAX_ANIMATIONS: '64' }
 
 /** Replace a marker that occupies a WHOLE LINE of a base_firmware template.
  *
@@ -1773,6 +1795,67 @@ function boardDisplayNodeInit(board: string, lcd: BoardDevice, touch: BoardDevic
 }`
 }
 
+/** The esp_display_present binding for a board-provided panel, as
+ *  `present_node_init` code for scene mode: fills `s_target` (and `s_touch`)
+ *  in app_display.cpp's display_setup_task. Serial panels (SPI/QSPI, i80,
+ *  parlio) are PANEL_IO targets with swapped RGB565 bytes; RGB and DSI panels
+ *  own their frame buffers and present through their own target kinds. */
+function boardPresentNodeInit(board: string, lcd: BoardDevice, touch: BoardDevice | null): string {
+  const panel = `{
+    /* The '${board}' board defines this panel ('${lcd.name}'): the board
+     * manager brought it up, so GSP only needs its handles. No pins here. */
+    void *board_lcd = NULL;
+    dev_display_lcd_config_t *board_lcd_cfg = NULL;
+    if (esp_board_manager_get_device_handle("${lcd.name}", &board_lcd) != ESP_OK ||
+        esp_board_manager_get_device_config("${lcd.name}", (void **)&board_lcd_cfg) != ESP_OK ||
+        board_lcd == NULL || board_lcd_cfg == NULL) {
+        ESP_LOGE(TAG, "board '${board}' declares '${lcd.name}' but it has no handle");
+    } else {
+        dev_display_lcd_handles_t *board_lcd_h = (dev_display_lcd_handles_t *)board_lcd;
+        const bool board_lcd_serial =
+            strcmp(board_lcd_cfg->sub_type, ESP_BOARD_DEVICE_LCD_SUB_TYPE_SPI) == 0 ||
+            strcmp(board_lcd_cfg->sub_type, ESP_BOARD_DEVICE_LCD_SUB_TYPE_I80) == 0 ||
+            strcmp(board_lcd_cfg->sub_type, ESP_BOARD_DEVICE_LCD_SUB_TYPE_PARLIO) == 0;
+        const bool board_lcd_dsi = strcmp(board_lcd_cfg->sub_type, ESP_BOARD_DEVICE_LCD_SUB_TYPE_DSI) == 0;
+        s_target.hw.panel = board_lcd_h->panel_handle;
+        s_target.hw.io = board_lcd_h->io_handle;
+        s_target.hw.panel_type = board_lcd_serial ? ESP_DISPLAY_PRESENT_PANEL_IO
+                               : board_lcd_dsi ? ESP_DISPLAY_PRESENT_PANEL_MIPI_DSI
+                               : ESP_DISPLAY_PRESENT_PANEL_RGB;
+        s_target.hw.input_pixel_format =
+            (board_lcd_cfg->frame_format == DEV_DISPLAY_LCD_FRAME_FORMAT_RGB888 ||
+             board_lcd_cfg->frame_format == DEV_DISPLAY_LCD_FRAME_FORMAT_BGR888)
+                ? ESP_DISPLAY_PRESENT_PIXEL_FORMAT_RGB888
+                : ESP_DISPLAY_PRESENT_PIXEL_FORMAT_RGB565;
+        s_target.hw.rotation = ESP_DISPLAY_PRESENT_ROTATE_0;
+        s_target.hw.swap_bytes = board_lcd_serial;
+        s_target.hw.te_enabled = false;
+        s_target.hw.te_sync = ESP_DISPLAY_PRESENT_TE_SYNC_DISABLED();
+        s_target.fb.mode = ESP_DISPLAY_PRESENT_MODE_AUTO;
+        s_have_panel = true;
+        ESP_LOGI(TAG, "Panel '${lcd.name}' from board '${board}': %s %dx%d (GSP)",
+                 board_lcd_cfg->chip, board_lcd_cfg->lcd_width, board_lcd_cfg->lcd_height);
+    }
+}`
+  if (!touch) return panel
+  return `${panel}
+
+{
+    /* Touch from the same board definition ('${touch.name}'), handed to GSP
+     * with the panel; a panel that failed to bind takes the touch with it. */
+    void *board_touch = NULL;
+    if (!s_have_panel) {
+        ESP_LOGW(TAG, "no display — skipping board touch '${touch.name}'");
+    } else if (esp_board_manager_get_device_handle("${touch.name}", &board_touch) != ESP_OK ||
+               board_touch == NULL) {
+        ESP_LOGE(TAG, "board '${board}' declares '${touch.name}' but it has no handle");
+    } else {
+        s_touch = ((dev_lcd_touch_handles_t *)board_touch)->touch_handle;
+        ESP_LOGI(TAG, "Touch '${touch.name}' from board '${board}' (GSP)");
+    }
+}`
+}
+
 function boardRendered(board: string, facts: BoardFacts | null): RenderedInstance {
   const lcd = boardDeviceOfType(facts, 'display_lcd')
   const touch = boardDeviceOfType(facts, 'lcd_touch')
@@ -1791,6 +1874,11 @@ function boardRendered(board: string, facts: BoardFacts | null): RenderedInstanc
     const evenAreas = EVEN_AREA_PANELS.has((lcd.chip ?? '').toLowerCase())
     if (evenAreas) slots.display_statics = BOARD_LCD_ROUNDER
     slots.display_node_init = boardDisplayNodeInit(board, lcd, touch, evenAreas)
+    // The same panel for `ui: scene`: handed to esp_display_present (GSP's
+    // presenter) instead of to the LVGL port. Only the one the mode selects
+    // is rendered (display.ts), so both ride on one contributor.
+    slots.present_includes = slots.display_includes
+    slots.present_node_init = boardPresentNodeInit(board, lcd, touch)
     cmake.app_display = ['espressif__esp_board_manager']
   }
   return {

@@ -435,6 +435,13 @@ export interface Product {
    *  a statement about anybody's hardware. */
   ci_chips?: string[]
   partition_table?: string
+  /** How the display framework draws the screen. `cards` (absent) is the
+   *  LVGL card list every device type renders itself into; `scene` is an
+   *  ESP-GSP scene the product authors under `scenes/` (JSON compiled ahead
+   *  of time, fonts from TTF, engine tweens) — for a product whose screen is
+   *  its own design. Scene mode refuses device-type cards and a panel driver
+   *  block with no GSP binding; the board's own panel is bound. */
+  ui?: 'cards' | 'scene'
   sdkconfig_fragments?: string[]
   extra_sdkconfig?: Record<string, string>
   /** Set by the engine, never by a product: the keys the frameworks' rules

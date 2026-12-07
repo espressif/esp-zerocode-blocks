@@ -34,7 +34,7 @@ cmake_priv_requires:
 bmgr:
   init: board_manager
   provided_by: lcd_touch
-  replaces_slots: [display_node_init, display_includes, config_defines]
+  replaces_slots: [display_node_init, display_includes, config_defines, present_node_init, present_includes]
 
 params:
   i2c_port: { type: int, default: 0 }

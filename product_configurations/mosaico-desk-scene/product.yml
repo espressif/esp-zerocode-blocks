@@ -1,0 +1,67 @@
+id: mosaico-desk-scene
+name: ESP-Mosaico Desk Companion (scene)
+description: >-
+  A desk companion on the ESP-Mosaico whose screen is its OWN design, drawn
+  with ESP-GSP (`ui: scene`): an animated clock with a second time zone, a
+  share-price page and a next-meeting page that cycle, meetings sent over the
+  USB console. The sample of the display framework's scene mode — the board's
+  480x480 CO5300 panel and CST9220 touch bound to GSP by the board itself,
+  the product's scenes under scenes/, fonts compiled from TTF at any size.
+keywords: [mosaico, esp32s31, display, scene, gsp, clock, desk, touchscreen]
+
+# WHY THIS PRODUCT EXISTS. The display framework's `ui: scene` mode renders
+# on ESP-GSP instead of LVGL: a JSON scene compiled ahead of time, with fonts
+# at any size (the LVGL path stops at Montserrat 48 and a 480-pixel clock
+# needs 140-pixel digits), engine tweens, and a headless simulator the writer
+# previews on. This is the catalog's proof that the mode generates and builds
+# on a board-provided panel; the product's own scenes replace scenes/main.json.
+#
+# THE BOARD IS NOT NAMED HERE — board.yaml beside this file says what
+# hardware this sample runs on.
+frameworks: [display]
+ui: scene
+ci_chips: [esp32s31]
+partition_table: 8mb
+
+instances:
+  # ── Network: the office Wi-Fi typed once at the console, and the wall clock.
+  - block: behaviors/wifi_station
+    prefix: WIFI
+    cfg:
+      max_backoff_s: 300
+
+  - block: behaviors/sntp_time
+    prefix: SNTP
+    cfg:
+      tz: "IST-5:30"
+      ntp_server: pool.ntp.org
+
+  # ── The standard diagnostics, over the same USB port.
+  - block: behaviors/console_uptime
+    prefix: CON_UPTIME
+    cfg: {}
+  - block: behaviors/console_chip_info
+    prefix: CON_CHIP
+    cfg: {}
+  - block: behaviors/console_version
+    prefix: CON_VER
+    cfg: {}
+  - block: behaviors/console_log_level
+    prefix: CON_LOG
+    cfg: {}
+  - block: behaviors/console_heap_stats
+    prefix: CON_HEAP
+    cfg: {}
+  - block: behaviors/uptime_log
+    prefix: EARLY_UPTIME
+    cfg: {}
+  - block: behaviors/boot_reason_logger
+    prefix: BOOT_REASON
+    cfg: {}
+  - block: behaviors/task_watchdog
+    prefix: WDT
+    cfg: {}
+
+product_metadata:
+  vendor_name: ZeroCode AI
+  product_name: Desk Companion
