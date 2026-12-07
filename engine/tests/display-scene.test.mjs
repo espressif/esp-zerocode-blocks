@@ -15,6 +15,7 @@ import { fileURLToPath } from 'node:url'
 const ROOT = dirname(dirname(dirname(fileURLToPath(import.meta.url))))
 const eng = await import(join(ROOT, 'engine/dist/index.js'))
 const { boardPanelSize } = await import(join(ROOT, 'engine/dist/frameworks/display.js'))
+const { panelMaskNote, sceneReadme } = await import(join(ROOT, 'engine/dist/frameworks/display-scene.js'))
 
 let work, tpl, boards
 before(() => {
@@ -156,4 +157,14 @@ test('the validator knows ui: and says what is wrong with it', () => {
   assert.match(eng.uiProblems(p({ ui: 'scenes' }), blocks)[0], /not a display mode/)
   assert.match(eng.uiProblems(p({ ui: 'scene', frameworks: ['mqtt'] }), blocks)[0], /needs the display framework/)
   assert.match(eng.uiProblems(p({ ui: 'scene', instances: [{ block: card.id }] }), blocks)[0], /draw a card \(device_types\/on_off_light\)/)
+})
+
+test('the scene README says what the panel hides: a rounded square, a circle, or nothing', () => {
+  assert.match(panelMaskNote('co5300', 480), /ESP-Mosaico.*60 px radius/)
+  assert.match(panelMaskNote('CO5300', 466), /is a circle/)
+  assert.match(panelMaskNote('gc9a01', 240), /240 px circle/)
+  assert.equal(panelMaskNote('st7789', 240), '')
+  assert.equal(panelMaskNote(undefined, 480), '')
+  assert.match(sceneReadme(480, 480, 'co5300'), /rounded-corner panel's corners\. This CO5300 panel is the ESP-Mosaico's/)
+  assert.doesNotMatch(sceneReadme(240, 320, 'st7789'), /This \w+ panel is/)
 })

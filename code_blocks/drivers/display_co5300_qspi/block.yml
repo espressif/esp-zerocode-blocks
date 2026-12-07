@@ -24,6 +24,12 @@ description: >-
 # NOT yet hardware-verified on ESP32-S31 — the component builds on IDF >= 5.0;
 # verify on a Mosaico before trusting flush timing / pixel order.
 
+# What this panel gives the product and hides from it, in words a writer can
+# act on (returned by get_template).
+facts:
+  corners: "The ESP-Mosaico's 480x480 CO5300 panel has rounded corners of about 60 px radius, and 466x466 CO5300 smart-watch modules are a circle: keep text and touch targets inside the visible mask near the corners, not behind a blanket inset on every edge."
+  window: "The controller takes draw windows on a 4-pixel grid in X and 2 in Y; the block's LVGL rounder (GSP's presenter in scene mode) keeps every flush aligned, so product code never rounds areas itself."
+
 cmake_priv_requires:
   app_display: [espressif__esp_lcd_co5300, esp_lcd, esp_driver_spi, esp_driver_gpio]
 
