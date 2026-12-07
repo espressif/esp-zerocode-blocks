@@ -308,6 +308,19 @@ start_angle, sweep, thickness, fg_color, bg_color), \`chart\`, \`button\`
 anywhere reaches product code on every touch screen; app_display_on_touch()
 also fires when the touch controller's interrupt line is wired.
 
+## What a scene can and cannot be
+
+Every object is one of ESP-GSP's own types (\`gspc schema\` lists them all:
+label, container, shape, image incl. PNG and SVG, arc, progress, chart,
+needle, clock, slider, toggle, button, list, table, grid, tabview,
+carousel, keyboard, ...; \`gspc cards --brief <type>\` gives a type's fields).
+A new object type cannot be written: a custom look is a composition of these,
+and the one way to draw pixels from C is an \`image\` with \`"canvas": "draw"\`.
+If the spec needs something none of this can draw well (many moving sprites,
+a hand-drawn gauge, a map, a per-pixel effect), say so and move the product
+to the LVGL path: remove the \`ui: scene\` line from artifacts/template.yaml
+and re-apply, and product code then draws with LVGL's canvas and widgets.
+
 ## Text and fonts
 
 \`"font"\` names a TTF under ../components/app_display/fonts/ (Outfit-ExtraLight,
