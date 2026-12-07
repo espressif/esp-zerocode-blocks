@@ -7,7 +7,7 @@
 import { test, before, after } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -79,7 +79,9 @@ test('a cards product gets LVGL and none of the scene files', async (t) => {
   const out = await gen(t)
   assert.match(read(out, 'components/app_display/app_display.cpp'), /lvgl_port_/)
   assert.ok(!existsSync(join(out, 'scenes')), 'no scenes/ in a cards tree')
-  assert.ok(!existsSync(join(out, 'components/app_display/fonts')), 'the typefaces are a scene tree\'s only')
+  assert.deepEqual(readdirSync(join(out, 'components/app_display/fonts')).sort(),
+    ['OFL-Outfit.txt', 'Outfit-Light.ttf', 'Outfit-Regular.ttf'],
+    'a cards tree keeps the two weights app_display_font() embeds, and their licence')
   assert.match(read(out, 'main/idf_component.yml'), /lvgl\/lvgl/)
   assert.doesNotMatch(read(out, 'main/idf_component.yml'), /esp-gsp/)
 })

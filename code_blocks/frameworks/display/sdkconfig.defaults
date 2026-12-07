@@ -29,3 +29,9 @@ CONFIG_LV_FONT_MONTSERRAT_44="y"
 CONFIG_LV_FONT_MONTSERRAT_46="y"
 CONFIG_LV_FONT_MONTSERRAT_48="y"
 CONFIG_LV_USE_QRCODE="y"
+
+# Text at any size on the cards path: the bundled Outfit TTF rendered by
+# LVGL's TinyTTF (app_display_font() in app_display.h). A 120-pixel readout
+# is a font at 120, never a scaled label. Each size made is kept, 128 glyphs
+# cached across them.
+CONFIG_LV_USE_TINY_TTF="y"

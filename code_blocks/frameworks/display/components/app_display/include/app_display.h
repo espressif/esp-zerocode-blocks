@@ -30,6 +30,20 @@ esp_err_t app_display_init(void);
  */
 void app_display_on_touch(void);
 
+/**
+ * Text at ANY pixel size, from the bundled Outfit typeface: an LVGL font for
+ * lv_obj_set_style_text_font(). Regular for ordinary text; light for a large
+ * readout (a 120-pixel clock is a font at 120, never a scaled label, an
+ * lv_scale or a transform). Each size is made once (TinyTTF, some KB of RAM
+ * a size) and kept, up to 12 sizes a weight; call on the LVGL task or under
+ * lvgl_port_lock, like any lv_* call. Falls back to LVGL's default font if
+ * the size cannot be made. lv_font_t without <lvgl.h>: the struct is
+ * forward-declared so app_main.cpp can include this header.
+ */
+struct _lv_font_t;
+const struct _lv_font_t *app_display_font(int px);
+const struct _lv_font_t *app_display_font_light(int px);
+
 #ifdef __cplusplus
 }
 #endif
