@@ -1707,22 +1707,32 @@ function mib(bytes: number): string {
  *  what the user sees, loudly, rather than a tree that silently has no screen.
  */
 
-/** Panel controllers that only accept a draw window starting on an even
- *  column/row and ending on an odd one. Handed an odd edge, they snap the
- *  window to the 2-pixel grid while the host still streams LVGL's unsnapped
- *  width, so each row lands one pixel further over than the last: text comes
- *  out slanted, on whichever refresh happens to dirty an odd-edged area. An
- *  LVGL rounder keeps every flush on the grid. co5300: the ESP-Mosaico panel,
- *  slant reproduced and cured by the rounder on hardware (2026-10). sh8601:
- *  the waveshare/esp_lcd_sh8601 README asks for the same rounder. */
-const EVEN_AREA_PANELS = new Set(['co5300', 'sh8601'])
+/** Panel controllers that only accept a draw window on a pixel grid: X start
+ *  and width on 4 pixels, Y on 2. Handed an unaligned edge, they snap the
+ *  window while the host still streams LVGL's unsnapped width, so each row
+ *  lands further over than the last: text comes out slanted, on whichever
+ *  refresh happens to dirty an unaligned area. An LVGL rounder keeps every
+ *  flush on the grid. co5300: the ESP-Mosaico panel — a 2-pixel rounder cured
+ *  the slant on hardware (2026-10); the Mosaico BSP and GSP's presenter
+ *  (display-scene.ts ALIGN4_PANELS) align X and width to 4, so the LVGL path
+ *  does the same (2026-12). sh8601: the waveshare/esp_lcd_sh8601 README asks
+ *  for an even window, which the 4-pixel one satisfies. */
+const ALIGNED_AREA_PANELS = new Set(['co5300', 'sh8601'])
 
-const BOARD_LCD_ROUNDER = `static void board_lcd_round_to_even(lv_area_t *area)
+const BOARD_LCD_ROUNDER = `/* The panel's size, set before the display is added: the rounder must not run
+ * past the edge of a panel whose width is not a multiple of 4 (466 on the
+ * round smart-watch modules), where x2 |= 3 would reach 467. */
+static int32_t board_lcd_cols = 0;
+static int32_t board_lcd_rows = 0;
+
+static void board_lcd_round_window(lv_area_t *area)
 {
-    area->x1 &= ~1;
-    area->x2 |= 1;
+    area->x1 &= ~3;
+    area->x2 |= 3;
     area->y1 &= ~1;
     area->y2 |= 1;
+    if (board_lcd_cols > 0 && area->x2 >= board_lcd_cols) area->x2 = board_lcd_cols - 1;
+    if (board_lcd_rows > 0 && area->y2 >= board_lcd_rows) area->y2 = board_lcd_rows - 1;
 }`
 
 /** The LVGL binding for a board-provided panel, as `display_node_init` code.
@@ -1765,7 +1775,9 @@ function boardDisplayNodeInit(board: string, lcd: BoardDevice, touch: BoardDevic
                 : LV_COLOR_FORMAT_RGB565;
         board_disp_cfg.flags.buff_dma = board_lcd_serial ? 1 : 0;
         board_disp_cfg.flags.swap_bytes = board_lcd_serial ? 1 : 0;${evenAreas ? `
-        board_disp_cfg.rounder_cb = board_lcd_round_to_even;` : ''}
+        board_lcd_cols = board_lcd_cfg->lcd_width;
+        board_lcd_rows = board_lcd_cfg->lcd_height;
+        board_disp_cfg.rounder_cb = board_lcd_round_window;` : ''}
         s_disp = lvgl_port_add_disp(&board_disp_cfg);
         ESP_LOGI(TAG, "Panel '${lcd.name}' from board '${board}': %s %dx%d",
                  board_lcd_cfg->chip, board_lcd_cfg->lcd_width, board_lcd_cfg->lcd_height);
@@ -1874,7 +1886,7 @@ function boardRendered(board: string, facts: BoardFacts | null): RenderedInstanc
       '#include "dev_display_lcd.h"',
       ...(touch ? ['#include "dev_lcd_touch.h"'] : []),
     ].join('\n')
-    const evenAreas = EVEN_AREA_PANELS.has((lcd.chip ?? '').toLowerCase())
+    const evenAreas = ALIGNED_AREA_PANELS.has((lcd.chip ?? '').toLowerCase())
     if (evenAreas) slots.display_statics = BOARD_LCD_ROUNDER
     slots.display_node_init = boardDisplayNodeInit(board, lcd, touch, evenAreas)
     // The same panel for `ui: scene`: handed to esp_display_present (GSP's

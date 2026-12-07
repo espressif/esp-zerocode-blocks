@@ -257,14 +257,18 @@ test('a board naming its panel something else is still found, and called by that
   assert.ok(!cpp.includes('lvgl_port_add_touch'), 'a touch the board does not declare is not invented')
 })
 
-/* ── panels that need 2-pixel-aligned draw windows ───────────────────── */
+/* ── panels that need grid-aligned draw windows  ───────────────────── */
 
-test('a co5300 panel gets the even-area rounder, or its text renders slanted', async (t) => {
+test('a co5300 panel gets the aligned-window rounder (4 px in X, 2 in Y), or its text renders slanted', async (t) => {
   const { paths, outDir } = scaffold(t, { boardDevices: PANEL_AND_TOUCH })
   await generate(paths, { product: product(), board: boardFile('demo_board'), chip: 'esp32s3', outDir })
   const cpp = appDisplay(outDir)
-  assert.match(cpp, /static void board_lcd_round_to_even\(lv_area_t \*area\)/)
-  assert.match(cpp, /board_disp_cfg\.rounder_cb = board_lcd_round_to_even;/)
+  assert.match(cpp, /static void board_lcd_round_window\(lv_area_t \*area\)/)
+  assert.match(cpp, /area->x1 &= ~3;\n    area->x2 \|= 3;\n    area->y1 &= ~1;\n    area->y2 \|= 1;/)
+  // Clamped to the panel: x2 |= 3 on a 466-wide module would reach 467.
+  assert.match(cpp, /if \(board_lcd_cols > 0 && area->x2 >= board_lcd_cols\) area->x2 = board_lcd_cols - 1;/)
+  assert.match(cpp, /board_lcd_cols = board_lcd_cfg->lcd_width;\n\s+board_lcd_rows = board_lcd_cfg->lcd_height;\n\s+board_disp_cfg\.rounder_cb = board_lcd_round_window;/)
+  assert.match(cpp, /board_disp_cfg\.rounder_cb = board_lcd_round_window;/)
   // Wired before the display is added: lvgl_port_add_disp copies the config.
   assert.ok(cpp.indexOf('rounder_cb') < cpp.indexOf('lvgl_port_add_disp'))
 })
@@ -274,7 +278,7 @@ test('the panel name is matched without regard to case', async (t) => {
     boardDevices: ['devices:', '  - name: display_lcd', '    type: display_lcd', '    chip: CO5300', ''].join('\n'),
   })
   await generate(paths, { product: product(), board: boardFile('demo_board'), chip: 'esp32s3', outDir })
-  assert.match(appDisplay(outDir), /board_disp_cfg\.rounder_cb = board_lcd_round_to_even;/)
+  assert.match(appDisplay(outDir), /board_disp_cfg\.rounder_cb = board_lcd_round_window;/)
 })
 
 test('a panel that takes any window gets no rounder', async (t) => {
@@ -290,7 +294,7 @@ test('a panel that takes any window gets no rounder', async (t) => {
   await generate(paths, { product: product(), board: boardFile('demo_board'), chip: 'esp32s3', outDir })
   const cpp = appDisplay(outDir)
   assert.match(cpp, /lvgl_port_add_disp\(&board_disp_cfg\)/)
-  assert.ok(!cpp.includes('round_to_even'), 'no rounder for a panel that does not need one')
+  assert.ok(!cpp.includes('round_window'), 'no rounder for a panel that does not need one')
 })
 
 /* ── nothing provides a panel ────────────────────────────────────────── */

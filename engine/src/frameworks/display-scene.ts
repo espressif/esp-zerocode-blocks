@@ -275,7 +275,21 @@ export function assertSceneComposable(product: Product, rendered: RenderedInstan
 /** How a scene is written, beside the seed scene. Framework knowledge lives
  *  in the tree the writer is handed, not in an agent prompt — the same place
  *  the LVGL path keeps its explanations (app_display.cpp's comments). */
-export function sceneReadme(width: number, height: number): string {
+/** What the panel hides from a square scene: the ESP-Mosaico's CO5300 is a
+ *  rounded square (about R60), a watch-module CO5300 and the Dial's GC9A01
+ *  are circles. Empty for a plain rectangle. */
+export function panelMaskNote(panelChip: string | undefined, width: number): string {
+  const chip = (panelChip ?? '').toLowerCase()
+  if (chip === 'co5300') {
+    return width >= 480
+      ? " This CO5300 panel is the ESP-Mosaico's 480x480 square with corners of about 60 px radius: within that radius of a corner nothing shows, and a 60 px inset on every edge wastes the sides."
+      : ' This CO5300 panel is a circle: the corners of the square scene are not visible.'
+  }
+  if (chip === 'gc9a01') return ` This GC9A01 panel is a ${width} px circle: the corners of the square scene are not visible.`
+  return ''
+}
+
+export function sceneReadme(width: number, height: number, panelChip?: string): string {
   return `# The screen: a GSP scene
 
 This product's screen is its own design, drawn by ESP-GSP from the JSON
@@ -335,7 +349,7 @@ stays small.
 Colours are \`#RRGGBB\`. Decide a palette once (ink, muted, faint, one accent,
 an up and a down colour) and use only it; a dark ground with light type reads
 best on an AMOLED. Keep text and touch targets clear of a round or
-rounded-corner panel's corners. A value that moves at run time — a sprite's
+rounded-corner panel's corners.${panelMaskNote(panelChip, width)} A value that moves at run time — a sprite's
 x or y, an opacity — is declared with a range: \`"x": {"default": 100, "min": -40, "max": ${width + 40}}\`.
 
 ## Driving it from C
@@ -364,6 +378,6 @@ export function sceneFiles(ctx: FrameworkContext, displayRendered: RenderedInsta
     // on `main`.
     ...(ctx.productScenes ?? []).map(sc => ({ path: `scenes/${sc.name}`, content: sc.content })),
     ...((ctx.productScenes ?? []).some(sc => sc.name === 'main.json') ? [] : [{ path: 'scenes/main.json', content: seedScene(size.w, size.h) }]),
-    { path: 'scenes/README.md', content: sceneReadme(size.w, size.h) },
+    { path: 'scenes/README.md', content: sceneReadme(size.w, size.h, panelChip) },
   ]
 }
