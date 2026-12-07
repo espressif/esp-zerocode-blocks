@@ -5,7 +5,7 @@
  "screen_bg": "#0B0D14",
  "font": "../components/app_display/fonts/Outfit-Regular.ttf",
  "default_font_size": 16,
- "swipe": false,
+ "swipe": true,
  "objects": [
   {
    "type": "label",

@@ -6,7 +6,8 @@ description: >-
   dial, an energy dashboard, a now-playing page, an air-quality gauge and a
   day's agenda. The screens are this sample's own scene files (scenes/), each
   compiled by gspc into the one bundle; the firmware starts on main (the
-  clock). Static values: the point is what the mode can draw, not a product.
+  clock) and a horizontal swipe steps through the rest in order. Static
+  values: the point is what the mode can draw, not a product.
 keywords: [esp-mosaico, display, scene, gsp, gallery, clock, weather, stock, thermostat]
 
 # WHY THIS PRODUCT EXISTS. A `ui: scene` sample that carries its own screens
