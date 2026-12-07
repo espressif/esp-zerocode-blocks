@@ -5,6 +5,7 @@
 import type { RenderedInstance } from '../types.js'
 import { collectSlot, indentText, unwrapInitBody } from '../generator-common.js'
 import type { FrameworkGlue, GeneratedFile } from './glue.js'
+import { assertSceneComposable, sceneFiles } from './display-scene.js'
 
 /**
  * app_display.cpp — the LVGL touchscreen UI framework.
@@ -172,6 +173,22 @@ esp_err_t app_display_init(void)
 `
 }
 
+/** A board screen's size in pixels, from its device config: `x_max`/`y_max`
+ *  where the board states them, else the panel timing an RGB or MIPI-DSI
+ *  screen carries instead. Null when the definition names no size. */
+export function boardPanelSize(cfg: Record<string, unknown>): { w: number; h: number } | null {
+  const at = (o: unknown, ...keys: string[]): unknown => keys.reduce<unknown>((v, k) => (v && typeof v === 'object' ? (v as Record<string, unknown>)[k] : undefined), o)
+  const pairs: Array<[unknown, unknown]> = [
+    [cfg.x_max, cfg.y_max],
+    [at(cfg, 'dpi_config', 'video_timing', 'h_size'), at(cfg, 'dpi_config', 'video_timing', 'v_size')],
+    [at(cfg, 'rgb_panel_config', 'timings', 'h_res'), at(cfg, 'rgb_panel_config', 'timings', 'v_res')],
+  ]
+  for (const [w, h] of pairs) {
+    if (Number(w) > 0 && Number(h) > 0) return { w: Number(w), h: Number(h) }
+  }
+  return null
+}
+
 export const displayGlue: FrameworkGlue = {
   id: 'display',
   files(ctx) {
@@ -195,6 +212,31 @@ export const displayGlue: FrameworkGlue = {
             `, and the product instantiates no panel driver block.`
           : ` — add a panel driver block (e.g. drivers/display_ili9341_spi).`),
       )
+    }
+    if (product.ui === 'scene') {
+      // ESP-GSP instead of LVGL: the product's scene under scenes/, the
+      // board's panel presented through esp_display_present (display-scene.ts).
+      assertSceneComposable(product, displayRendered, ctx.chip)
+      // The panel's size and controller: from the board's own screen, else
+      // from the panel driver block the product instantiates (its hres/vres
+      // and the controller in its id, drivers/display_<chip>_<bus>). A touch
+      // block is named display_touch_* and carries the slot too; it is not
+      // the panel.
+      const lcd = boardFacts?.devices.find(d => d.type === 'display_lcd')
+      const panelBlock = lcd ? undefined : rendered.find(r => (r.slots['present_node_init'] ?? '').trim() && /^drivers\/display_(?!touch_)/.test(r.block.id))
+      const blockCfg = (panelBlock?.cfg ?? {}) as Record<string, unknown>
+      const blockChip = panelBlock ? /^drivers\/display_([a-z0-9]+)_/.exec(panelBlock.block.id)?.[1] : undefined
+      let size: { w: number; h: number }
+      if (lcd) {
+        const fromBoard = boardPanelSize((lcd.config ?? {}) as Record<string, unknown>)
+        if (!fromBoard) {
+          throw new Error(`product '${product.id}': ui: scene cannot read the size of the board's screen '${lcd.name}' from its definition, so the scene would be drawn at the wrong size; use ui: cards on this board`)
+        }
+        size = fromBoard
+      } else {
+        size = { w: Number(blockCfg.hres) || 320, h: Number(blockCfg.vres) || 240 }
+      }
+      return sceneFiles(ctx, displayRendered, lcd?.chip ?? blockChip, size)
     }
     out.push({ path: 'components/app_display/app_display.cpp', content: genAppDisplayCpp(displayRendered) })
     if (hasDeviceTypes) {

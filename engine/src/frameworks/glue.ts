@@ -21,6 +21,8 @@ export interface FrameworkContext {
   hasDeviceTypes: boolean
   /** The product with its defaults applied. */
   product: Product
+  /** The chip the tree is generated for. */
+  chip: string
   /** The product's own params, as given (`params:`). */
   productParams: Record<string, string>
   /** Instances the board contributes (its display), empty without a board. */

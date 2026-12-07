@@ -1,4 +1,4 @@
-description: "Display framework — an on-device touchscreen UI via LVGL. Every device type renders itself as a card (state + controls) on the panel; touch drives the param bus. No network required."
+description: "Display framework — an on-device touchscreen UI. By default (ui: cards) every device type renders itself as an LVGL card (state + controls) on the panel and touch drives the param bus. With `ui: scene` at the top of template.yaml the screen is the product's own design instead: a JSON scene under firmware/scenes/ drawn by ESP-GSP, text at any size from the bundled fonts, animation, a tap hook — for a clock, a dashboard, pages that cycle. No network required."
 # Chips this framework has been BUILT for (a real ESP-IDF build of a product
 # using it). CI skips the framework on any other chip; the platform's
 # registry must agree — see CLAUDE.md § Chips.
@@ -54,7 +54,11 @@ early_build:
 # promise. Copied into every product's seed.
 facts:
   network: "A display brings no network: on its own, the product has no Wi-Fi, no phone app and no remote control, so the screen is the only way to see or change anything."
-  screen: "Each device in the product appears as a card in one scrolling list, with its name and current state: an on/off switch for a light, a reading for a sensor, the temperature and a 5–35 °C setpoint slider for a thermostat."
+  screen: "By default each device in the product appears as a card in one scrolling list, with its name and current state: an on/off switch for a light, a reading for a sensor, the temperature and a 5–35 °C setpoint slider for a thermostat."
+  scene: "A product whose spec describes its own screens — a clock, a dashboard, a countdown, pages that cycle — gets exactly that design instead of device cards (`ui: scene` beside `frameworks: [display]` in template.yaml): text at any size in the bundled Outfit typeface, shapes, rings, charts, animated changes, and a tap anywhere."
+  scene_limits: "Scene mode cannot be combined with device types that render cards; it needs a board whose definition declares its screen (run on the ESP-Mosaico, M5Stack CoreS3 and Dial) or a catalog panel block wired to a devkit (ILI9341, ST7789, CO5300, EK79007; FT5x06 or CST92xx touch), and the generated tree's scenes/README.md says how a scene is written and driven."
+  scene_touch: "In scene mode app_display_on_touch() fires only when the touch controller's interrupt line is wired (the M5Stack CoreS3's is not); a full-screen button with a callback in the scene catches a tap on any touch screen."
+  scene_chips: "Scene mode is not available on the ESP32-H2; a display product there uses device cards."
   touch: "Controls on the cards work only with a touch panel; on a screen with no touch layer the cards show state but cannot change it."
   live: "A card updates by itself when the state changes another way, such as a button on the device."
   units: "Temperatures are shown in °C only."

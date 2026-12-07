@@ -70,6 +70,10 @@ jobs:
           # pip lives in the IDF python env, which export.sh puts on PATH.
           . "$IDF_PATH/export.sh"
           python -m pip install -q pyyaml
+          # gspc for `ui: scene` display products (pins.env GSPC_VERSION):
+          # esp-gsp-tools is the download manager esp-gsp's CMake calls.
+          python -m pip install -q "esp-gsp-tools==0.1.2"
+          . pins.env && python -m gsp.manager fetch gspc "$GSPC_VERSION"
           npm ci
       - name: build the products this change can affect
         shell: bash
@@ -151,6 +155,10 @@ jobs:
           # pip lives in the IDF python env, which export.sh puts on PATH.
           . "$IDF_PATH/export.sh"
           python -m pip install -q pyyaml
+          # gspc for `ui: scene` display products (pins.env GSPC_VERSION):
+          # esp-gsp-tools is the download manager esp-gsp's CMake calls.
+          python -m pip install -q "esp-gsp-tools==0.1.2"
+          . pins.env && python -m gsp.manager fetch gspc "$GSPC_VERSION"
           npm ci
       - shell: bash
         run: |

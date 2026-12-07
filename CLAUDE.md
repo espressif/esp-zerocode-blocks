@@ -645,6 +645,21 @@ that display the same way. The code renders into the ordinary
 `{{board_init}}`, so ordering is already right: board init runs before
 `app_driver_init()`, and `app_display_init()` after both.
 
+**Scene mode (`ui: scene`) draws with ESP-GSP instead of LVGL.** A product
+with `ui: scene` beside `frameworks: [display]` gets a JSON scene under
+`scenes/` (a seed at the panel's size, and a README on how to write one) and
+an `app_display` that starts the GSP runtime on the panel
+(`engine/src/frameworks/display-scene.ts`). The panel is bound through the
+`present_includes` / `present_node_init` slots, the scene twin of the
+`display_*` pair: the board contributor fills them for a board's own screen,
+and a panel or touch driver block carries them beside its LVGL slots. The
+engine swaps the display block's LVGL packages and Kconfig for the esp-gsp
+pin, and copies the block's `fonts/` only into a scene tree. It refuses, at
+generation and in the validator: an unknown `ui:` value, scene mode without
+the display framework, a device type that draws a card, a panel block with no
+`present_node_init`, a board screen whose size its definition does not state,
+and esp32h2. Tested by `engine/tests/display-scene.test.mjs`.
+
 Three things this rests on:
 
 - **A handle, not a re-init.** `esp_board_manager_init()` has already made the

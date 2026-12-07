@@ -14,6 +14,7 @@ ARG IDF_REF=e9da155a72624fce88b8ef2cf3cde9aee2e6067f
 ARG BMGR_REF=c09d8cbe5233395658c5cbe6cd6b6bc6238f81e2
 # CI passes the contents of chips.txt; the default mirrors it.
 ARG CHIPS="esp32,esp32c3,esp32c5,esp32c6,esp32h2,esp32p4,esp32s3,esp32s31"
+ARG GSPC_VERSION=0.12.0
 
 ENV DEBIAN_FRONTEND=noninteractive
 ENV IDF_PATH=/opt/esp/idf IDF_TOOLS_PATH=/opt/esp/tools BMGR_PATH=/opt/esp/esp-board-manager
@@ -34,6 +35,18 @@ RUN mkdir -p $IDF_PATH \
     && git -C $IDF_PATH submodule update --init --depth 1 --recursive --jobs 4
 
 RUN $IDF_PATH/install.sh $CHIPS && rm -rf $IDF_TOOLS_PATH/dist
+
+# gspc for the display framework's `ui: scene` mode (pins.env GSPC_VERSION).
+# esp-gsp's CMake runs the compiler through esp-gsp-tools' `python -m
+# gsp.execute` on IDF's own Python, from this cache; with auto-download off a
+# missing version fails at configure instead of reaching dl.espressif.com from
+# inside a build.
+ENV GSP_TOOLS_CACHE_DIR=/opt/esp/gsp-tools GSP_TOOLS_NO_AUTO_DOWNLOAD=1
+# export.sh needs bash; the image's /bin/sh is dash.
+RUN bash -c '. $IDF_PATH/export.sh \
+    && python -m pip install -q "esp-gsp-tools==0.1.2" \
+    && python -m gsp.manager --cache-dir $GSP_TOOLS_CACHE_DIR fetch gspc $GSPC_VERSION \
+    && python -m gsp.manager --cache-dir $GSP_TOOLS_CACHE_DIR list gspc'
 
 RUN git clone -q https://github.com/espressif/esp-board-manager.git $BMGR_PATH \
     && git -C $BMGR_PATH checkout -q $BMGR_REF \

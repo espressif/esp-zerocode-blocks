@@ -644,7 +644,7 @@ export function redundantNetwork(
 /** The keys a product.yml may carry (the Product interface). Anything else
  *  is ignored by the generator — silently, until now: a product asked for
  *  PSRAM under `sdkconfig:` and built without it. */
-export const PRODUCT_KEYS = ['id', 'name', 'description', 'keywords', 'internal', 'frameworks', 'instances', 'exclude', 'ci_chips', 'partition_table', 'sdkconfig_fragments', 'extra_sdkconfig', 'product_metadata', 'params'] as const
+export const PRODUCT_KEYS = ['id', 'name', 'description', 'keywords', 'internal', 'frameworks', 'instances', 'exclude', 'ci_chips', 'partition_table', 'ui', 'sdkconfig_fragments', 'extra_sdkconfig', 'product_metadata', 'params'] as const
 
 /** The known key an unknown one most likely meant: a known key that contains
  *  it or that it contains (`sdkconfig` → `extra_sdkconfig`, `sdkconfig_fragment`
@@ -656,6 +656,32 @@ export function nearestProductKey(key: string): string | undefined {
   // The closest in length among the keys that contain it or that it contains:
   // `sdkconfig` is in both `extra_sdkconfig` and `sdkconfig_fragments`.
   return [...PRODUCT_KEYS].filter((p) => p.includes(k) || k.includes(p)).sort((a, b) => Math.abs(a.length - k.length) - Math.abs(b.length - k.length))[0]
+}
+
+/** The values `ui:` takes. Absent is `cards`. */
+export const UI_MODES = ['cards', 'scene'] as const
+
+/** What is wrong with a product's `ui:`: a value the engine does not know (it
+ *  would draw cards for `ui: scenes`), scene mode without the display
+ *  framework (nothing would read it), or scene mode beside a device type that
+ *  draws a card. The generator refuses the last one too; said here, a writer
+ *  hears it when the file is saved. */
+export function uiProblems(given: Product, blocks: ReadonlyMap<string, Block>): string[] {
+  const ui = (given as { ui?: unknown }).ui
+  if (ui === undefined || ui === null) return []
+  if (!(UI_MODES as readonly unknown[]).includes(ui)) {
+    return [`ui: '${String(ui)}' is not a display mode (known: ${UI_MODES.join(', ')})`]
+  }
+  if (ui !== 'scene') return []
+  if (!(given.frameworks ?? []).includes('display')) {
+    return ['ui: scene needs the display framework — add display to frameworks:, or drop ui:']
+  }
+  const cards = [...new Set((given.instances ?? [])
+    .map((i) => i.block)
+    .filter((id): id is string => !!id && !!(blocks.get(id)?.slots?.['display_widget_create'] ?? '').trim()))]
+  return cards.length
+    ? [`ui: scene cannot compose device types that draw a card (${cards.join(', ')}) — use ui: cards, or drive those devices from product code and the scene`]
+    : []
 }
 
 /** Top-level keys of a product the engine does not know. */
@@ -676,6 +702,8 @@ export function validateProduct(
     const near = nearestProductKey(key)
     warnings.push({ level: 'warning', ...ctx, message: `'${key}:' is not a product key and is ignored${near ? ` — did you mean '${near}:'?` : ''} (known: ${PRODUCT_KEYS.join(', ')})` })
   }
+
+  for (const message of uiProblems(given, blocks)) errors.push({ level: 'error', ...ctx, message })
 
   const frameworkBlocks = new Map<string, Block>()
   for (const name of given.frameworks ?? []) {

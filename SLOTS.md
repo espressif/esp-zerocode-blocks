@@ -73,6 +73,8 @@ board manager replaces. See CLAUDE.md → Boards (`board.yaml` + `bmgr:`).
 | `mqtt_includes` | components/app_mqtt (only with mqtt) | 1× device_types |
 | `mqtt_node_init` | components/app_mqtt (only with mqtt) | 1× behaviors |
 | `mqtt_statics` | components/app_mqtt (only with mqtt) | 47× device_types · 1× behaviors |
+| `present_includes` | components/app_display (only with display and `ui: scene`) | 6× drivers |
+| `present_node_init` | components/app_display (only with display and `ui: scene`) | 6× drivers |
 | `rainmaker_device_create` | components/app_rainmaker (only with rainmaker) | 50× device_types · 1× behaviors |
 | `rainmaker_driver_cb_cases` | components/app_rainmaker (only with rainmaker) | 48× device_types · 1× behaviors |
 | `rainmaker_event_cases` | components/app_rainmaker (only with rainmaker) | 2× behaviors |
