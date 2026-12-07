@@ -1,0 +1,118 @@
+{
+ "screen": "air",
+ "w": 480,
+ "h": 480,
+ "screen_bg": "#0B0D14",
+ "font": "../components/app_display/fonts/Outfit-Regular.ttf",
+ "default_font_size": 16,
+ "swipe": false,
+ "objects": [
+  {
+   "type": "arc",
+   "parent": -1,
+   "name": "scale",
+   "x": 90,
+   "y": 70,
+   "w": 300,
+   "h": 300,
+   "min": 0,
+   "max": 100,
+   "value": 100,
+   "start_angle": 150,
+   "sweep": 240,
+   "thickness": 14,
+   "fg_color": "#141824",
+   "bg_color": "#141824"
+  },
+  {
+   "type": "arc",
+   "parent": -1,
+   "name": "good",
+   "x": 90,
+   "y": 70,
+   "w": 300,
+   "h": 300,
+   "min": 0,
+   "max": 100,
+   "value": 38,
+   "start_angle": 150,
+   "sweep": 240,
+   "thickness": 14,
+   "fg_color": "#4ADE80",
+   "bg_color": "#141824"
+  },
+  {
+   "type": "label",
+   "parent": -1,
+   "name": "val",
+   "x": 0,
+   "y": 160,
+   "w": 480,
+   "h": 90,
+   "text": "612",
+   "font": "../components/app_display/fonts/Outfit-Light.ttf",
+   "font_size": 84,
+   "fg_color": "#F4F1EA",
+   "text_align": "center"
+  },
+  {
+   "type": "label",
+   "parent": -1,
+   "name": "unit",
+   "x": 0,
+   "y": 250,
+   "w": 480,
+   "h": 30,
+   "text": "ppm CO2 \u00b7 good",
+   "font": "../components/app_display/fonts/Outfit-Regular.ttf",
+   "font_size": 22,
+   "fg_color": "#4ADE80",
+   "text_align": "center"
+  },
+  {
+   "type": "chart",
+   "parent": -1,
+   "name": "trend",
+   "x": 110,
+   "y": 360,
+   "w": 260,
+   "h": 60,
+   "min": 400,
+   "max": 1200,
+   "grid_lines": 0,
+   "bg_color": "#0B0D14",
+   "fg_color": "#2DD4BF",
+   "thickness": 2,
+   "series": [
+    {
+     "name": "co2",
+     "color": "#2DD4BF",
+     "points": [
+      640,
+      655,
+      690,
+      720,
+      700,
+      660,
+      630,
+      612
+     ]
+    }
+   ]
+  },
+  {
+   "type": "label",
+   "parent": -1,
+   "name": "foot",
+   "x": 0,
+   "y": 424,
+   "w": 480,
+   "h": 24,
+   "text": "last 2 hours",
+   "font": "../components/app_display/fonts/Outfit-Regular.ttf",
+   "font_size": 16,
+   "fg_color": "#3A3F4A",
+   "text_align": "center"
+  }
+ ]
+}

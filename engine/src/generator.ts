@@ -28,7 +28,7 @@ import {
   missingFrameworksMessage,
   unmetFrameworks,
 } from './types.js'
-import { loadBlock, loadBoardFile, type CatalogPaths } from './loader.js'
+import { loadBlock, loadBoardFile, loadProductScenes, type CatalogPaths } from './loader.js'
 import { boardProvidesBus, boardsRoot, deviceRequirementMisses, findBoardDir } from './validator.js'
 import { CHIP_MODULES, normalizeChipTarget } from './hardware.js'
 import { loadBaseDefaults, withDefaults } from './defaults.js'
@@ -210,6 +210,9 @@ export async function generate(paths: GeneratorPaths, input: GenerateInput): Pro
   // board file whose `bmgr.board` is null (no definition for that hardware
   // yet) generates the chip-agnostic tree, unchanged.
   const board = input.board === undefined ? await loadBoardFile(paths, product.id) : input.board
+  // A scene sample's own screens (scenes/*.json beside product.yml); a host
+  // product never has them (its scenes are written into the tree directly).
+  const productScenes = product.ui === 'scene' ? await loadProductScenes(paths, product.id) : []
   const bmgrBoard = bmgrBoardOf(board)
 
   // The tree is single-chip: only this chip's sdkconfig block is merged into
@@ -330,7 +333,7 @@ export async function generate(paths: GeneratorPaths, input: GenerateInput): Pro
   const glueCtx: FrameworkContext = {
     rendered, features, hasDeviceTypes, product, chip,
     productParams: input.product.params ?? {},
-    boardExtras, bmgrBoard, boardFacts,
+    boardExtras, bmgrBoard, boardFacts, productScenes,
   }
   for (const fw of FRAMEWORK_GLUE) {
     if (!rendered.some(r => isFramework(r, fw.id))) continue

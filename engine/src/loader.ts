@@ -246,3 +246,31 @@ export async function listAllProducts(
   }
   return out
 }
+
+/* ── scenes/ ──────────────────────────────────────────────────────────────
+ * A `ui: scene` sample may carry its own screens beside product.yml:
+ * `scenes/<name>.json`, one GSP scene per file. The generator writes them
+ * into the tree in place of the seed `main.json` (which it still writes when
+ * no file of that name is given), so a catalog product can show what a scene
+ * product looks like — the engine itself knows nothing of their contents.
+ */
+export const SCENES_DIR = 'scenes'
+
+export interface ProductScene {
+  /** The file name under scenes/ (`weather.json`). */
+  name: string
+  content: string
+}
+
+/** The scene files beside a catalog product's product.yml, in name order;
+ *  empty when the product carries none. */
+export async function loadProductScenes(paths: CatalogPaths, productId: string): Promise<ProductScene[]> {
+  const dir = path.join(productsDir(paths), productId, SCENES_DIR)
+  let names: string[]
+  try {
+    names = (await fs.readdir(dir)).filter(n => n.endsWith('.json')).sort()
+  } catch {
+    return []
+  }
+  return Promise.all(names.map(async name => ({ name, content: await fs.readFile(path.join(dir, name), 'utf8') })))
+}
