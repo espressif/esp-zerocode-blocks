@@ -257,6 +257,39 @@ test('a board naming its panel something else is still found, and called by that
   assert.ok(!cpp.includes('lvgl_port_add_touch'), 'a touch the board does not declare is not invented')
 })
 
+/* ── each kind of panel gets its own LVGL binding ───────────────────── */
+
+test('RGB and DSI panels are bound through their own calls, not the IO-driven one', async (t) => {
+  // The plain lvgl_port_add_disp asserts a panel IO handle and waits on its
+  // "frame sent" callback: an RGB panel has none (abort at boot — lvglui on
+  // the S31-Korvo-1), a DSI panel's command IO never reports a frame.
+  const { paths, outDir } = scaffold(t, { boardDevices: PANEL_AND_TOUCH })
+  await generate(paths, { product: product(), board: boardFile('demo_board'), chip: 'esp32s3', outDir })
+  const cpp = appDisplay(outDir)
+  assert.match(cpp, /#if CONFIG_ESP_BOARD_DEV_DISPLAY_LCD_SUB_RGB_SUPPORT \|\| CONFIG_ESP_BOARD_DEV_DISPLAY_LCD_SUB_RGB_3WIRE_SPI_SUPPORT/)
+  assert.match(cpp, /ESP_BOARD_DEVICE_LCD_SUB_TYPE_RGB\) == 0 \|\|\s+strcmp\(board_lcd_cfg->sub_type, ESP_BOARD_DEVICE_LCD_SUB_TYPE_RGB_3WIRE_SPI\) == 0\) \{/)
+  assert.match(cpp, /s_disp = lvgl_port_add_disp_rgb\(&board_disp_cfg, &board_rgb_cfg\)/)
+  assert.match(cpp, /#if CONFIG_ESP_BOARD_DEV_DISPLAY_LCD_SUB_DSI_SUPPORT/)
+  assert.match(cpp, /s_disp = lvgl_port_add_disp_dsi\(&board_disp_cfg, &board_dsi_cfg\)/)
+  // Serial panels keep the plain call, after both, as the fallback.
+  assert.ok(cpp.indexOf('lvgl_port_add_disp_dsi') < cpp.lastIndexOf('s_disp = lvgl_port_add_disp(&board_disp_cfg)'))
+  // Every branch takes the config with the rounder and the buffer already set.
+  assert.ok(cpp.indexOf('board_disp_cfg.flags.swap_bytes') < cpp.indexOf('lvgl_port_add_disp_rgb'))
+})
+
+test('the board\'s own mirror and swap are handed to LVGL, which re-applies them to the panel', async (t) => {
+  // lvgl_port_add_disp* calls esp_lcd_panel_swap_xy / _mirror with the config's
+  // rotation: left at zero, a board that mirrors its panel (ESP32-S3-BOX-3)
+  // came up flipped.
+  const { paths, outDir } = scaffold(t, { boardDevices: PANEL_AND_TOUCH })
+  await generate(paths, { product: product(), board: boardFile('demo_board'), chip: 'esp32s3', outDir })
+  const cpp = appDisplay(outDir)
+  assert.match(cpp, /board_disp_cfg\.rotation\.swap_xy = board_lcd_cfg->swap_xy;/)
+  assert.match(cpp, /board_disp_cfg\.rotation\.mirror_x = board_lcd_cfg->mirror_x;/)
+  assert.match(cpp, /board_disp_cfg\.rotation\.mirror_y = board_lcd_cfg->mirror_y;/)
+  assert.ok(cpp.indexOf('rotation.mirror_y') < cpp.indexOf('lvgl_port_add_disp'), 'set before any binding copies the config')
+})
+
 /* ── panels that need grid-aligned draw windows  ───────────────────── */
 
 test('a co5300 panel gets the aligned-window rounder (4 px in X, 2 in Y), or its text renders slanted', async (t) => {
