@@ -1,0 +1,12 @@
+schema: zc-board/1
+
+# THE HARDWARE, NOT THE PRODUCT — see the note in
+# product_configurations/c6-devkit-board-relay/board.yaml. A board with a
+# RGB panel, so CI builds the board-panel binding for that kind.
+
+selected: esp32-s31-korvo-1
+chip: esp32s31
+
+bmgr:
+  board: esp32_s31_korvo_1
+  resolved_from: exact

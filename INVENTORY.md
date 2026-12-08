@@ -506,7 +506,7 @@ brought up on a physical panel (that board's reset + backlight sit behind a
 TCA9554 expander, and its GT911 touch controller has no block yet).
 Product: `p4-mipi-panel`.
 
-### Board samples (6 — the only products carrying `board.yaml`)
+### Board samples (7 — the only products carrying `board.yaml`)
 The CI exercisers of the esp-board-manager path (CLAUDE.md → Boards):
 - `mosaico-bmgr-probe` — board path with NO external parts.
 - `c6-devkit-board-relay` — the AMEND path: one externally wired relay.
@@ -525,6 +525,10 @@ The CI exercisers of the esp-board-manager path (CLAUDE.md → Boards):
   CST9220 blocks on the board that already carries both; the blocks step
   aside, and the validator (sharing the generator's `boardTakesOver`
   predicate) does not count their pins as conflicts.
+- `s31-korvo-display-board` — the RGB PANEL sample: the display framework
+  alone on the ESP32-S31-Korvo-1, whose 800x480 panel is RGB, so CI compiles
+  the board-panel adapter's `lvgl_port_add_disp_rgb` branch (an RGB panel
+  bound with the plain call aborted at boot).
 
 ### BLE Mesh (2 — a KIT)
 `ble-mesh-light`, `ble-mesh-switch` — the first `frameworks: [ble_mesh]`
