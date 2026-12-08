@@ -3,7 +3,7 @@
 Catalog of all code_blocks and product_configurations under
 `firmware/templates/`. Update when entries are added, removed, or renamed.
 
-- esp_matter pinned to **1.6.0** (Matter spec 1.6) in
+- esp_matter pinned to **1.6.1** (Matter spec 1.6) in
   `frameworks/matter/idf_component.yml`
 - esp-zigbee-lib pinned to **~2.0.0** in
   `frameworks/zigbee/idf_component.yml`
@@ -760,7 +760,7 @@ npm run build && node scripts/validate.mjs --strict
   `behaviors/emit_onoff_toggle`, `behaviors/emit_level_step`,
   `behaviors/emit_color_step`.
 - **Matter 1.5/1.6 device types** — cameras. NO LONGER BLOCKED: esp_matter is
-  1.6.0 (spec 1.6) since the ESP-IDF 6 move. This is now work someone can just
+  1.6.x (spec 1.6) since the ESP-IDF 6 move. This is now work someone can just
   do. (`device_types/soil_sensor` is done: SoilMeasurement wired from
   `drivers/soil_moisture_adc`, plus MQTT / webui / display / RainMaker; no
   Zigbee — esp-zigbee-lib 2.x has no Soil Moisture cluster.)
