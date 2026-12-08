@@ -1776,6 +1776,12 @@ function boardDisplayNodeInit(board: string, lcd: BoardDevice, touch: BoardDevic
         board_disp_cfg.double_buffer = true;
         board_disp_cfg.hres = board_lcd_cfg->lcd_width;
         board_disp_cfg.vres = board_lcd_cfg->lcd_height;
+        /* The LVGL port re-applies this orientation to the panel when it adds
+         * the display, so it has to be the board's: left at zero it undid the
+         * mirror/swap the board manager had just set. */
+        board_disp_cfg.rotation.swap_xy = board_lcd_cfg->swap_xy;
+        board_disp_cfg.rotation.mirror_x = board_lcd_cfg->mirror_x;
+        board_disp_cfg.rotation.mirror_y = board_lcd_cfg->mirror_y;
         board_disp_cfg.color_format =
             (board_lcd_cfg->frame_format == DEV_DISPLAY_LCD_FRAME_FORMAT_RGB888 ||
              board_lcd_cfg->frame_format == DEV_DISPLAY_LCD_FRAME_FORMAT_BGR888)
@@ -1795,7 +1801,32 @@ function boardDisplayNodeInit(board: string, lcd: BoardDevice, touch: BoardDevic
         board_lcd_cols = board_lcd_cfg->lcd_width;
         board_lcd_rows = board_lcd_cfg->lcd_height;
         board_disp_cfg.rounder_cb = board_lcd_round_window;` : ''}
-        s_disp = lvgl_port_add_disp(&board_disp_cfg);
+        /* Each kind of panel has its own LVGL binding. The plain one asserts a
+         * panel IO handle and waits on that IO's "frame sent" callback: an RGB
+         * panel has no IO handle (the board manager leaves it NULL), so it
+         * aborted at boot, and a DSI panel's command IO never reports a frame,
+         * so its screen froze after the first one (lvglui-mx2k8rss on the
+         * ESP32-S31-Korvo-1). RGB and DSI panels are bound through their own
+         * calls, guarded as the board manager guards them. */
+#if CONFIG_ESP_BOARD_DEV_DISPLAY_LCD_SUB_RGB_SUPPORT || CONFIG_ESP_BOARD_DEV_DISPLAY_LCD_SUB_RGB_3WIRE_SPI_SUPPORT
+        if (strcmp(board_lcd_cfg->sub_type, ESP_BOARD_DEVICE_LCD_SUB_TYPE_RGB) == 0 ||
+            strcmp(board_lcd_cfg->sub_type, ESP_BOARD_DEVICE_LCD_SUB_TYPE_RGB_3WIRE_SPI) == 0) {
+            lvgl_port_display_rgb_cfg_t board_rgb_cfg = {};
+            board_rgb_cfg.flags.bb_mode = false;
+            board_rgb_cfg.flags.avoid_tearing = false;
+            s_disp = lvgl_port_add_disp_rgb(&board_disp_cfg, &board_rgb_cfg);
+        } else
+#endif
+#if CONFIG_ESP_BOARD_DEV_DISPLAY_LCD_SUB_DSI_SUPPORT
+        if (strcmp(board_lcd_cfg->sub_type, ESP_BOARD_DEVICE_LCD_SUB_TYPE_DSI) == 0) {
+            lvgl_port_display_dsi_cfg_t board_dsi_cfg = {};
+            board_dsi_cfg.flags.avoid_tearing = false;
+            s_disp = lvgl_port_add_disp_dsi(&board_disp_cfg, &board_dsi_cfg);
+        } else
+#endif
+        {
+            s_disp = lvgl_port_add_disp(&board_disp_cfg);
+        }
         ESP_LOGI(TAG, "Panel '${lcd.name}' from board '${board}': %s %dx%d",
                  board_lcd_cfg->chip, board_lcd_cfg->lcd_width, board_lcd_cfg->lcd_height);
     }
