@@ -1,8 +1,5 @@
 {
     esp_matter::endpoint::humidity_sensor::config_t {{prefix_lc}}_cfg;
-    /* 0-100 %RH, in 0.01 % units. The casts pick the value overload, not null. */
-    {{prefix_lc}}_cfg.relative_humidity_measurement.min_measured_value = (uint16_t)0;
-    {{prefix_lc}}_cfg.relative_humidity_measurement.max_measured_value = (uint16_t)10000;
     esp_matter::endpoint_t *ep = esp_matter::endpoint::humidity_sensor::create(
         node, &{{prefix_lc}}_cfg, ENDPOINT_FLAG_NONE, NULL);
     if (!ep) {
