@@ -1,7 +1,6 @@
 {
     esp_matter::endpoint::pressure_sensor::config_t {{prefix_lc}}_cfg;
-    /* Range unknown (null): it depends on the sensor. esp_matter 1.6.0
-     * defaults both to 0, which CHIP aborts on at boot. */
+    /* Range unknown (null): it depends on the sensor. */
     {{prefix_lc}}_cfg.pressure_measurement.min_measured_value = nullptr;
     {{prefix_lc}}_cfg.pressure_measurement.max_measured_value = nullptr;
     esp_matter::endpoint_t *ep = esp_matter::endpoint::pressure_sensor::create(

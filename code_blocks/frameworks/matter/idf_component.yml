@@ -4,9 +4,7 @@ dependencies:
   # from 1.4 to 1.6, and its README names ESP-IDF commit e9da155 for
   # ESP32-S31 — the combination we build on.
   #
-  # Why 1.6.1: measured ranges default to null, not the 0/0 that aborts at
-  # boot, and code-driven clusters get public accessors. attribute::update()
-  # on such a cluster now returns ESP_ERR_NOT_SUPPORTED, not a silent ESP_OK.
+  # Why 1.6.1: bug fixes over 1.6.0.
   #
   # Flat, not target-conditional. A `matches:` clause pinning 1.4.2 for
   # everything and 1.6.0 for the S31 was the right shape while the fleet was
