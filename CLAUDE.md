@@ -989,16 +989,16 @@ Watch out for these common authoring pitfalls:
    `cmake_priv_requires.<component>` or you'll get
    `fatal error: foo.h: No such file or directory` at compile time
    even though the dependency was downloaded.
-3. **Matter attribute writes off the CHIP thread.** Prefer
-   `esp_matter::attribute::update(...)` for attribute reporting — it takes
-   the CHIP stack lock internally, so it is safe to call from a driver
-   callback, a sensor poll timer, or a console command. Do NOT reach for a
-   raw `*Server::Set*` cluster setter or a direct CHIP data-model call from
-   those contexts: they do not lock, so off the Matter event-loop thread they
-   trip `AssertChipStackLockedByCurrentThread` and abort at runtime (compiles
-   fine, so only functional_testing catches it). If you genuinely need a raw
-   setter, wrap it in `esp_matter::lock::chip_stack_lock()` /
-   `chip_stack_unlock()` or dispatch it via `PlatformMgr().ScheduleWork(...)`.
+3. **Matter attribute writes off the CHIP thread.**
+   `esp_matter::attribute::update(...)` takes the CHIP stack lock itself, so
+   it is safe from a driver callback, a sensor poll timer or a console
+   command, but only for an attribute esp-matter stores (rule 5). A cluster
+   setter or any other direct CHIP data-model call does not lock: off the
+   Matter event-loop thread it trips `AssertChipStackLockedByCurrentThread`
+   and aborts at runtime (compiles fine, so only functional_testing catches
+   it). Hold `esp_matter::lock::ScopedChipStackLock lk(portMAX_DELAY);`
+   around it, as the sensor device_types do; it does nothing on the Matter
+   thread, which already holds the lock.
 4. **Zigbee ZCL writes off the Zigbee task need the stack lock.** Any
    `ezb_zcl_*` call from a driver callback, timer, or console command
    must be wrapped in `esp_zigbee_lock_acquire(portMAX_DELAY)` /
@@ -1006,11 +1006,18 @@ Watch out for these common authoring pitfalls:
    state at runtime (same class as the Matter chip-stack-lock rule above).
    The generated `zigbee_driver_cb` scaffolding does this; keep the
    discipline in any hand-written additions.
-5. **`MANAGED_INTERNALLY` attributes are served by the cluster's server, not
-   esp-matter storage.** `attribute::update()` refuses them with
-   `ESP_ERR_NOT_SUPPORTED` — check that return, or the failure is silent in
-   practice. (On the generated data model this covers every attribute a delegate
-   cluster serves, not only the measurement values.) How to change one depends
+5. **Some attributes are served by a CHIP cluster object, not esp-matter
+   storage.** That is every cluster esp_matter has an integration for under
+   `components/esp_matter/data_model_provider/clusters/` (the measurement
+   clusters, BooleanState, OccupancySensing, AirQuality, ClosureControl,
+   FanControl, SmokeCoAlarm, …) and every attribute flagged
+   `MANAGED_INTERNALLY`. `attribute::update()` refuses such an attribute with
+   `ESP_ERR_NOT_SUPPORTED` unless it is writable, and the controller never sees
+   the value — check that return, or the failure is silent in practice. Most
+   integrations export the cluster object (`FindClusterOnEndpoint`,
+   `GetClusterInstance`) and the measurement ones a `SetMeasuredValue`; for one
+   that exports nothing, look the cluster up in the provider registry, as
+   `device_types/air_quality_sensor` does for AirQuality. How to change one depends
    on how the server's `Read()` sources that attribute — look it up per
    attribute, not per cluster; the same cluster mixes both:
    - **The server keeps it itself** and exposes a setter (`OperationalState` via
