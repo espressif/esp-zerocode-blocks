@@ -61,9 +61,19 @@ export interface DeviceDataRow {
   default?: string
   label: string
   required: boolean
+  /**
+   * Who supplies the value at flash time. Absent = `user`: the person.
+   * `generated`: the flash form mints it. `product`: the host writes the id
+   * of the product being flashed, so an image inherited by a fork or a
+   * template says which product flashed it, not which one built it.
+   */
+  source?: 'user' | 'generated' | 'product'
+  generate?: 'hex4' | 'hex8' | 'hex16' | 'hex32'
   /** The blocks that declare it, in product order. */
   from: string[]
 }
+
+export const GENERATE_SHAPES = ['hex4', 'hex8', 'hex16', 'hex32'] as const
 
 function nameProblem(what: string, name: unknown): string | null {
   if (typeof name !== 'string' || name === '') return `${what} must be a non-empty string`
@@ -85,6 +95,20 @@ function keyProblems(k: DeviceDataKey): string[] {
     out.push(`${at}: label must be a single-line string`)
   }
   if (k.required !== undefined && typeof k.required !== 'boolean') out.push(`${at}: required must be true or false`)
+  if (k.source !== undefined && k.source !== 'user' && k.source !== 'generated' && k.source !== 'product') out.push(`${at}: source must be user, generated or product`)
+  if (k.source === 'product') {
+    if (type !== 'data' || k.encoding !== 'string') out.push(`${at}: a product key must be data/string`)
+    if (k.default !== undefined) out.push(`${at}: a product key has no default — the host writes the product's id`)
+    if (k.required === false) out.push(`${at}: a product key is always written; required must not be false`)
+  }
+  if (k.source === 'generated') {
+    if (!(GENERATE_SHAPES as readonly string[]).includes(String(k.generate))) out.push(`${at}: a generated key needs generate = ${GENERATE_SHAPES.join(' | ')}`)
+    if (type !== 'data' || k.encoding !== 'string') out.push(`${at}: a generated key must be data/string`)
+    if (k.default !== undefined) out.push(`${at}: a generated key has no default — the form mints it`)
+    if (k.required === false) out.push(`${at}: a generated key is always written; required must not be false`)
+  } else if (k.generate !== undefined) {
+    out.push(`${at}: generate is only for a generated key (source: generated)`)
+  }
   if (k.default === undefined) return out
   if (type === 'file') {
     out.push(`${at}: a file key takes no default — its bytes are always the user's, supplied at flash time`)
@@ -159,13 +183,15 @@ function rowOf(namespace: string, k: DeviceDataKey, from: string): DeviceDataRow
     ...(k.default !== undefined ? { default: String(k.default) } : {}),
     label: k.label ?? k.key,
     required: k.required ?? true,
+    ...(k.source === 'generated' ? { source: 'generated' as const, generate: k.generate } : {}),
+    ...(k.source === 'product' ? { source: 'product' as const } : {}),
     from: [from],
   }
 }
 
 function sameRow(a: DeviceDataRow, b: DeviceDataRow): boolean {
   return a.type === b.type && a.encoding === b.encoding && a.default === b.default &&
-    a.label === b.label && a.required === b.required
+    a.label === b.label && a.required === b.required && a.source === b.source && a.generate === b.generate
 }
 
 /**
@@ -222,15 +248,23 @@ export function deviceDataCsv(rows: DeviceDataRow[]): string {
     '# Device data this firmware reads from the fctry partition, generated from the',
     "# blocks' device_data and the product's own keys. Values stay blank: they are",
     '# entered in the browser at flash time and never stored with the firmware.',
-    'key,type,encoding,value,label,required',
   ]
+  // `source` / `generate`: who supplies the value at flash time (blank = the
+  // person; `generated` = the flash form mints it, in the shape named;
+  // `product` = the host writes the flashed product's id). The two columns
+  // are written only when a row uses them, so a product without such a row
+  // gets the six-column file it always had.
+  const sourced = rows.some((r) => r.source === 'generated' || r.source === 'product')
+  lines.push(sourced ? 'key,type,encoding,value,label,required,source,generate' : 'key,type,encoding,value,label,required')
   let namespace: string | null = null
   for (const r of rows) {
     if (r.namespace !== namespace) {
-      lines.push(`${r.namespace},namespace,,,,`)
+      lines.push(sourced ? `${r.namespace},namespace,,,,,,` : `${r.namespace},namespace,,,,`)
       namespace = r.namespace
     }
-    lines.push([r.key, r.type, r.encoding, r.default ?? '', r.label, r.required ? 'yes' : 'no'].map(csvField).join(','))
+    const cells = [r.key, r.type, r.encoding, r.default ?? '', r.label, r.required ? 'yes' : 'no']
+    if (sourced) cells.push(r.source === 'generated' || r.source === 'product' ? r.source : '', r.source === 'generated' ? (r.generate ?? '') : '')
+    lines.push(cells.map(csvField).join(','))
   }
   return `${lines.join('\n')}\n`
 }
