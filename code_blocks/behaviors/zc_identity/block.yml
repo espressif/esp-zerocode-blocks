@@ -1,0 +1,41 @@
+description: >-
+  The product's identity for the ZeroCode phone app: on the Bluetooth
+  provisioning link (a `zc` section of proto-ver: the product id, the running
+  build's ELF SHA-256 and the pairing-code tag) and as node attributes
+  (`zc_product`, `zc_build`). Reads the product id and the pairing code the
+  flash form wrote into the fctry partition (namespace zc_id): the id is the
+  product that FLASHED the board, so an image a fork or a template inherited
+  announces the fork, not its parent (without one, the id the image was built
+  with); the pairing code is the provisioning proof of possession, so the
+  owner's phone pairs without typing one (without it, the random code as
+  before). A default of every RainMaker product. The
+  contract is esp-zerocode-ai docs/contracts/device-app-contract.md.
+
+requires_frameworks: [rainmaker]
+
+# The pairing code and its tag: minted by the flash form (never typed), written
+# with the rest of the device data. The device advertises the tag; the owner's
+# phone fetches the code by it.
+device_data:
+  namespace: zc_id
+  keys:
+    # Written by the studio with the id of the product it flashes: an inherited
+    # image (a fork, a template instance) is built under another product's id.
+    - key: product
+      encoding: string
+      label: Product
+      source: product
+    - key: pop
+      encoding: string
+      label: Pairing code
+      source: generated
+      generate: hex8
+    - key: tag
+      encoding: string
+      label: Pairing tag
+      source: generated
+      generate: hex4
+
+facts:
+  identity: "The device tells the ZeroCode phone app which product and build it is, over Bluetooth before setup and as node attributes after, so the app opens the right screen for it. The product is the one the board was flashed for, so a fork's board names the fork."
+  pairing_code: "The pairing code the flash form made is on the device and recorded for the owner's phone; writing the device data again makes a new one, and so does flashing a board the form has not set up."

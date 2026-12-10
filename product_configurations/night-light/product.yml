@@ -1,81 +1,50 @@
 id: night-light
-name: Night Light
-description: Simple on/off pathway/night light (single-channel LED)
-keywords: [night, pathway, light, plug-in]
-frameworks: [matter]
+name: Night light
+description: >-
+  The phone-app pilot's product (esp-zerocode-ai
+  docs/superpowers/specs/2026-11-25-phone-app-mini-app-pilot.md): a colour
+  night light on an ESP32-C6-DevKitC-1's own hardware, on ESP RainMaker.
+  The on-board RGB LED is the light (drivers/board_led_strip in colour mode),
+  the BOOT button toggles it (drivers/board_button) and reports its last press
+  to the app (behaviors/button_last_press), and the product's identity and
+  pairing code ride with every RainMaker product (behaviors/zc_identity, a
+  framework default). Nothing is wired.
+keywords: [night light, rainmaker, phone app, devkit, board-manager, rgb, boot-button, pilot]
+
+frameworks: [rainmaker]
+
+# The board.yaml beside this file is the C6 devkit; a build on any other chip
+# would prove nothing about the board it names.
+ci_chips: [esp32c6]
 
 instances:
-  - block: drivers/relay
-    prefix: NIGHT
+  - block: drivers/board_led_strip
+    prefix: LED
     cfg:
-      gpio: 7
-      active_level: 1
+      device: led_strip
       param_id: APP_DRIVER_PARAM_POWER
+      hue_param: APP_DRIVER_PARAM_HUE
+      saturation_param: APP_DRIVER_PARAM_SATURATION
+      brightness_param: APP_DRIVER_PARAM_BRIGHTNESS
 
-  - block: device_types/light
-    prefix: NIGHT
+  - block: device_types/color_light
+    prefix: LIGHT
     cfg:
-      power_param: APP_DRIVER_PARAM_POWER
+      label: Night light
 
-  - include: baseline-connectivity
-
-  # ── Status LED + identify + commissioning indicator ────────────
-  # Visible feedback during commissioning and for Matter Identify commands.
-  # GPIO 15 is a sensible default (free across the catalog); reassign per
-  # board as actual hardware is selected. Status-LED blocks share
-  # APP_DRIVER_PARAM_LED_PATTERN so blink_pattern arbitrates between
-  # commissioning_led and identify_blink.
-  - block: drivers/status_led
-    prefix: STATUS_LED
+  - block: drivers/board_button
+    prefix: BTN
     cfg:
-      gpio: 10
-      active_level: 1
-
-  - block: behaviors/blink_pattern
-    prefix: STATUS
-    cfg:
-      gpio: 10
-      active_level: 1
-      pattern_param: APP_DRIVER_PARAM_LED_PATTERN
-
-  - block: behaviors/commissioning_led
-    prefix: COMM_LED
-    cfg:
-      pattern_param: APP_DRIVER_PARAM_LED_PATTERN
-
-  - block: behaviors/identify_blink
-    prefix: ID_BLINK
-    cfg:
-      pattern_param: APP_DRIVER_PARAM_LED_PATTERN
-      identify_pattern: 3
-      idle_pattern: 1
-
-  # ── State persistence (survives reboot) ───────────────────────
-  - block: behaviors/nvs_persist_bool
-    prefix: PERSIST_POWER
-    cfg:
+      device: boot_button
       target_param: APP_DRIVER_PARAM_POWER
-      nvs_namespace: app
-      nvs_key: power
+      double_click_ms: 350
 
-  - include: console-diagnostics
-
-  # ── Console set/get for actuator params ───────────────────────────
-  - block: behaviors/console_param_cmd
-    prefix: CMD_POWER
+  - block: behaviors/button_last_press
+    prefix: PRESS
     cfg:
-      command_name: power
-      target_param: APP_DRIVER_PARAM_POWER
-      value_kind: bool
-  - block: behaviors/console_param_get
-    prefix: GET_POWER
-    cfg:
-      command_name: get-power
-      target_param: APP_DRIVER_PARAM_POWER
-      value_kind: bool
-
-  - include: diagnostics-core
+      device: light
+      trigger_param: APP_DRIVER_PARAM_POWER
 
 product_metadata:
   vendor_name: ZeroCode AI
-  product_name: ZeroCode Night Light
+  product_name: ZeroCode Night light

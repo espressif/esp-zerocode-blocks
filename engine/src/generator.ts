@@ -93,6 +93,13 @@ export interface GeneratorPaths extends CatalogPaths {
 export interface GenerateInput {
   product: Product
   outDir: string
+  /** The ZeroCode product id the firmware advertises as its identity
+   *  (APP_PRODUCT_ID — behaviors/zc_identity; the contract is esp-zerocode-ai
+   *  docs/contracts/device-app-contract.md). The host passes its own id: the
+   *  composition's `id:` is the catalog product it was copied from (a product
+   *  built from the night-light fixture advertised "night-light", and the
+   *  phone refused it as another project). Omitted, the composition's id. */
+  productId?: string
   /** The hardware this INSTANCE runs on — a parsed board.yaml, or null for
    *  none. A separate input because the board is not a property of the catalog
    *  entry: the same product is a bare module for one person and a devkit for
@@ -327,7 +334,7 @@ export async function generate(paths: GeneratorPaths, input: GenerateInput): Pro
   )
   await writeFileMk(
     path.join(outDir, 'components/app_config/include/app_config.h'),
-    genAppConfigH(product, rendered),
+    genAppConfigH(product, rendered, input.productId ?? product.id),
   )
   await writeFileMk(
     path.join(outDir, 'components/app_driver/app_driver.cpp'),
@@ -634,7 +641,7 @@ export async function generate(paths: GeneratorPaths, input: GenerateInput): Pro
   const warnings = rendered.filter(r => r.bmgrFallback).map(r => r.bmgrFallback!)
   const reactions = collectReactions(rendered, product.frameworks ?? [])
   return {
-    productId: product.id,
+    productId: input.productId ?? product.id,
     outDir,
     blocks: product.instances.map(i => i.block),
     deviceData: deviceData.rows,
@@ -960,7 +967,7 @@ typedef void (*app_driver_notify_cb_t)(
 `
 }
 
-function genAppConfigH(product: Product, rendered: RenderedInstance[]): string {
+function genAppConfigH(product: Product, rendered: RenderedInstance[], productId: string = product.id): string {
   const meta = product.product_metadata ?? {}
   return `#pragma once
 
@@ -968,6 +975,10 @@ ${collectSlot(rendered, 'config_defines')}
 
 #define APP_PRODUCT_NAME        "${meta.product_name ?? product.name}"
 #define APP_VENDOR_NAME         "${meta.vendor_name ?? 'ZeroCode AI'}"
+/* The ZeroCode product id — what a device advertises as its identity
+ * (behaviors/zc_identity; the contract is esp-zerocode-ai
+ * docs/contracts/device-app-contract.md). */
+#define APP_PRODUCT_ID          "${productId}"
 `
 }
 
