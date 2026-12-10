@@ -79,9 +79,11 @@ test('a block naming the param with another type is refused', async () => {
   })), /APP_DRIVER_PARAM_MATTER_COMMISSIONED: conflicting types/)
 })
 
-test('a framework block that does not declare the params gets no writes (older catalog)', () => {
+test('a framework block that does not declare the params gets no writes, only the log line (older catalog)', () => {
   const src = eng.genAppMatterCpp([matterFw({})])
-  assert.doesNotMatch(src, /MATTER_COMMISSIONED|MATTER_PAIRING_OPEN|zc_matter_publish/)
+  assert.doesNotMatch(src, /MATTER_COMMISSIONED|MATTER_PAIRING_OPEN|zc_matter_publish_(commissioned|pairing_open)/)
+  assert.match(src, /"pairing state: fabrics=%u"/)
+  assert.match(src, /ScheduleWork\(zc_matter_publish_boot_state/)
 })
 
 test('owned_params must be APP_DRIVER_PARAM_ names with a bus type', () => {
@@ -98,6 +100,7 @@ const HARNESS = (generated) => String.raw`
 #include <stdio.h>
 #include <stdint.h>
 #include <string>
+#define ESP_LOGI(tag, fmt, ...) do { char b[96]; snprintf(b, sizeof b, fmt, __VA_ARGS__); g_trace += std::string("[") + b + "] "; } while (0)
 #define ESP_LOGW(tag, fmt, ...) ((void)(tag))
 #define ESP_LOGE(tag, fmt, ...) ((void)(tag))
 #define CHIP_NO_ERROR 0
@@ -163,7 +166,7 @@ function cut(src, startMarker, endMarker) {
 test('the published state follows the fabric table through reboot, partial removal and a cancelled pairing', { skip: !haveCxx && 'no host C++ compiler' }, () => {
   const src = eng.genAppMatterCpp([matterFw()])
   const cb = src.indexOf('static void app_matter_event_cb')
-  const generated = cut(src, '/* True while the device is on at least one fabric', 'static void app_matter_event_cb') +
+  const generated = cut(src, "/* The studio's pairing card", 'static void app_matter_event_cb') +
     src.slice(cb, src.indexOf('\n}\n', cb) + 3)
   const dir = mkdtempSync(join(tmpdir(), 'zc-matter-state-'))
   try {
@@ -171,7 +174,8 @@ test('the published state follows the fabric table through reboot, partial remov
     execFileSync(CXX, ['-std=c++17', '-Wall', '-Werror', '-Wno-unused-function', '-o', join(dir, 'a.out'), join(dir, 'main.cpp')])
     const out = execFileSync(join(dir, 'a.out'), { encoding: 'utf8' }).trim()
     // Our fake bus records every write; the real one dedupes repeats.
-    assert.equal(out, 'C=1 P=0 C=1 | C=1 | C=0 hook reset | P=1 P=0 | C=1')
+    const L = (n) => `[pairing state: fabrics=${n}]`
+    assert.equal(out, `${L(2)} C=1 P=0 ${L(2)} C=1 | ${L(1)} C=1 | ${L(0)} C=0 hook reset | P=1 P=0 | ${L(1)} C=1`)
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
