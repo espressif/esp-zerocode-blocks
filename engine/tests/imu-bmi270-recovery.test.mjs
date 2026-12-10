@@ -2,10 +2,12 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
-// drivers/imu_bmi270 against a simulated BMI270: one that answers only after
-// boot is picked up, and one that is power-cycled (forgetting its +/-2 g
-// configuration) is configured again — it used to probe once at boot and give
-// up for good.
+// drivers/imu_bmi270 against a simulated BMI270 that, like the real part,
+// produces no samples (all zero) until its configuration file is uploaded: one
+// that answers only after boot is picked up, one that is power-cycled
+// (forgetting its upload and its +/-2 g range) is configured again, and one
+// that loses its configuration with the bus still up is configured again too.
+// An all-zero read is never taken for movement.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
@@ -26,6 +28,7 @@ const HARNESS = (defines, statics, init) => String.raw`
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <string>
 typedef int esp_err_t;
 #define ESP_OK 0
@@ -50,22 +53,62 @@ static esp_err_t i2c_master_bus_add_device(i2c_master_bus_handle_t, const i2c_de
 /* The simulated BMI270: registers survive only while powered. */
 static bool g_powered = false;
 static uint8_t g_reg[256];
-static void power_cycle(bool on) { g_powered = on; for (int i = 0; i < 256; i++) g_reg[i] = 0; g_reg[0x41] = 0x02; /* reset: +/-8 g */ }
+static void reset_regs() { for (int i = 0; i < 256; i++) g_reg[i] = 0; g_reg[0x41] = 0x02; /* reset: +/-8 g */ }
+static void power_cycle(bool on) { g_powered = on; reset_regs(); }
 static bool g_range_stuck = false;
-static esp_err_t i2c_master_transmit(i2c_master_dev_handle_t, const uint8_t *b, size_t n, int) { if (!g_powered) return ESP_FAIL; if (n == 2 && !(g_range_stuck && b[0] == 0x41)) g_reg[b[0]] = b[1]; return ESP_OK; }
+static size_t g_uploaded = 0;
+static esp_err_t i2c_master_transmit(i2c_master_dev_handle_t, const uint8_t *b, size_t n, int)
+{
+    if (!g_powered) return ESP_FAIL;
+    if (b[0] == 0x5E) { g_uploaded += n - 1; return ESP_OK; }
+    if (n != 2) return ESP_OK;
+    if (b[0] == 0x7E && b[1] == 0xB6) { reset_regs(); g_uploaded = 0; return ESP_OK; }
+    if (b[0] == 0x59 && b[1] == 0x01) { g_reg[0x21] = g_uploaded >= 8192 ? 0x01 : 0x02; return ESP_OK; }
+    if (!(g_range_stuck && b[0] == 0x41)) g_reg[b[0]] = b[1];
+    return ESP_OK;
+}
 static esp_err_t i2c_master_transmit_receive(i2c_master_dev_handle_t, const uint8_t *w, size_t, uint8_t *r, size_t n, int)
 {
     if (!g_powered) return ESP_FAIL;
     uint8_t reg = w[0];
     if (reg == 0x00) { r[0] = 0x24; return ESP_OK; }
-    if (reg == 0x0C) { int16_t z = 16384; uint8_t d[6] = { 0, 0, 0, 0, (uint8_t)(z & 0xFF), (uint8_t)(z >> 8) }; for (size_t i = 0; i < n; i++) r[i] = d[i]; return ESP_OK; }
+    if (reg == 0x0C) { int16_t z = g_reg[0x21] == 0x01 ? 16384 : 0; uint8_t d[6] = { 0, 0, 0, 0, (uint8_t)(z & 0xFF), (uint8_t)(z >> 8) }; for (size_t i = 0; i < n; i++) r[i] = d[i]; return ESP_OK; }
     for (size_t i = 0; i < n; i++) r[i] = g_reg[reg + i];
     return ESP_OK;
 }
 union app_driver_param_val_t { bool b; uint8_t u8; uint16_t u16; };
 enum { P_MOTION };
 #define APP_DRIVER_SOURCE_LOCAL 0
-static int app_driver_set_param(int, app_driver_param_val_t, int) { return 0; }
+static int g_moves = 0;
+static int app_driver_set_param(int, app_driver_param_val_t v, int) { if (v.b) g_moves++; return 0; }
+/* Bosch's Sensor API, as far as this block uses it: soft reset, then the
+   upload in read_write_len chunks, then the status. */
+#define BMI2_INTF_RETURN_TYPE int8_t
+#define BMI2_INTF_RET_SUCCESS 0
+#define BMI2_E_COM_FAIL -2
+#define BMI2_OK 0
+#define BMI2_I2C_INTF 1
+struct bmi2_dev {
+    int intf;
+    BMI2_INTF_RETURN_TYPE (*read)(uint8_t, uint8_t *, uint32_t, void *);
+    BMI2_INTF_RETURN_TYPE (*write)(uint8_t, const uint8_t *, uint32_t, void *);
+    void (*delay_us)(uint32_t, void *);
+    uint16_t read_write_len;
+    uint8_t load_status;
+};
+static int8_t bmi270_init(bmi2_dev *d)
+{
+    static uint8_t blob[8192];
+    uint8_t v = 0xB6;
+    if (d->write(0x7E, &v, 1, nullptr) != 0) return BMI2_E_COM_FAIL;
+    v = 0x00; d->write(0x59, &v, 1, nullptr);
+    for (size_t at = 0; at < sizeof(blob); at += d->read_write_len)
+        if (d->write(0x5E, &blob[at], d->read_write_len, nullptr) != 0) return BMI2_E_COM_FAIL;
+    v = 0x01; d->write(0x59, &v, 1, nullptr);
+    d->delay_us(20000, nullptr);
+    if (d->read(0x21, &d->load_status, 1, nullptr) != 0) return BMI2_E_COM_FAIL;
+    return d->load_status == 0x01 ? BMI2_OK : -9;
+}
 typedef void (*app_driver_poll_fn_t)(void *);
 static app_driver_poll_fn_t g_cb;
 static esp_err_t app_driver_poll_every(app_driver_poll_fn_t fn, void *, uint32_t) { g_cb = fn; return ESP_OK; }
@@ -84,7 +127,11 @@ int main()
     power_cycle(true); polls(1);     /* back, unconfigured: configured again */
     /* A part whose range write never lands: retried every poll, warned once. */
     g_warns = 0; g_range_stuck = true; power_cycle(false); polls(3); power_cycle(true); polls(5);
-    out += "w" + std::to_string(g_warns);
+    out += "w" + std::to_string(g_warns) + " ";
+    g_range_stuck = false; polls(1);  /* the range write lands again */
+    /* Configuration lost with the bus still up: zero reads, then configured again. */
+    g_reg[0x21] = 0x00; polls(2); polls(1); polls(1);
+    out += "m" + std::to_string(g_moves);
     printf("%s\n", out.c_str());
     return 0;
 }
@@ -95,7 +142,7 @@ test('imu_bmi270: absent at boot is picked up later; a power-cycled part is conf
   try {
     writeFileSync(join(dir, 'main.cpp'), HARNESS(fill('config_defines.h'), fill('driver_statics.c'), fill('driver_init.c')))
     execFileSync(CXX, ['-std=c++20', '-Wno-unused-function', '-o', join(dir, 'a.out'), join(dir, 'main.cpp')], { stdio: 'pipe' })
-    assert.equal(execFileSync(join(dir, 'a.out'), { encoding: 'utf8' }).trim(), '0- 1c 1c 0- 1c 0- 0- w3')
+    assert.equal(execFileSync(join(dir, 'a.out'), { encoding: 'utf8' }).trim(), '0- 1c 1c 0- 1c 0- 0- w3 1c 1c 0c 1c m0')
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }

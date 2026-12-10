@@ -10,21 +10,21 @@ description: >-
 # orientation as an enum. Raw streaming belongs to a future block that owns its
 # own transport.
 #
-# THE CONFIG LOAD IS DELIBERATELY SKIPPED. A BMI270 normally needs an 8 KB
-# firmware blob written to it before its gyro and interrupt engine work. That
-# blob is a licensed binary from Bosch's BMI270-Sensor-API and is not something
-# this repo can vendor. Accelerometer-only mode needs NO blob: power up, set
-# PWR_CTRL, read ACC_X/Y/Y. Tilt and motion both come from the accelerometer,
-# so the blob buys nothing this block reports. If gyro rates are ever needed,
-# that is the moment to pull in Bosch's driver as a managed component.
+# THE CONFIGURATION UPLOAD IS REQUIRED. The part stays in suspend mode after
+# every power-on or soft reset until Bosch's 8 KB configuration file is written
+# to it (datasheet BST-BMI270-DS000 §4.4), and that includes the accelerometer:
+# skipped, the data registers read 0 on a real ESP-Mosaico and every reading
+# looked like a 1000 mg movement. The upload comes from Bosch's Sensor API
+# (espressif2022/bmi270, BSD-3-Clause), the same component the Mosaico board
+# pack's own imu_sensor device uses.
 #
 # ESP-Mosaico (v1.2): 0x69 on the shared I2C0 bus (SDA 56 / SCL 3), SENSOR_INT on
 # GPIO2. The interrupt line is not used here — polling at 10 Hz costs almost
 # nothing and avoids owning an ISR for a feature this coarse.
-# NOT yet hardware-verified.
+# Verified on esp-emu; NOT yet hardware-verified.
 
 cmake_priv_requires:
-  app_driver: [esp_driver_i2c, esp_timer]
+  app_driver: [esp_driver_i2c, esp_timer, espressif2022__bmi270, espressif__i2c_bus]
 
 # This block TALKS on an I2C bus it does not configure: it attaches a device to
 # whatever bus already exists on the port below (driver/i2c_master.h,

@@ -1,0 +1,4 @@
+dependencies:
+  # Bosch's BMI270 Sensor API: it carries the configuration file the part needs
+  # before it produces any sample.
+  espressif2022/bmi270: "~1.1.0"

@@ -34,12 +34,14 @@ static esp_err_t {{prefix_lc}}_i2c_attach(void)
     return {{prefix_lc}}_err;
 }
 
-/* {{prefix_lc}}: BMI270 accelerometer — tilt + motion, no firmware blob.
+/* {{prefix_lc}}: BMI270 accelerometer — tilt + motion.
  * Register access goes through the device handle attached above — the same
  * shape every other sensor block here uses, so they all share one bus. */
 
 static bool s_{{prefix_lc}}_present = false;
 static bool s_{{prefix_lc}}_range_warned = false;
+static bool s_{{prefix_lc}}_init_warned = false;
+static uint32_t s_{{prefix_lc}}_zero_reads = 0;
 static bool s_{{prefix_lc}}_motion = false;
 static int64_t s_{{prefix_lc}}_last_move_ms = 0;
 
@@ -52,6 +54,40 @@ static esp_err_t {{prefix_lc}}_wr(uint8_t reg, uint8_t val)
 {
     uint8_t b[2] = { reg, val };
     return i2c_master_transmit(s_{{prefix_lc}}_i2c_dev, b, sizeof(b), 50);
+}
+
+/* Bosch's Sensor API (espressif2022/bmi270) does the configuration upload; it
+ * reaches the part through these, over the same device handle. */
+static struct bmi2_dev s_{{prefix_lc}}_bmi;
+
+static BMI2_INTF_RETURN_TYPE {{prefix_lc}}_bmi_read(uint8_t reg, uint8_t *data, uint32_t len, void *intf_ptr)
+{
+    (void)intf_ptr;
+    return {{prefix_lc}}_rd(reg, data, len) == ESP_OK ? BMI2_INTF_RET_SUCCESS : BMI2_E_COM_FAIL;
+}
+
+static BMI2_INTF_RETURN_TYPE {{prefix_lc}}_bmi_write(uint8_t reg, const uint8_t *data, uint32_t len, void *intf_ptr)
+{
+    (void)intf_ptr;
+    uint8_t buf[{{prefix}}_IMU_RW_LEN + 1];
+    if (len > {{prefix}}_IMU_RW_LEN) return BMI2_E_COM_FAIL;
+    buf[0] = reg;
+    memcpy(&buf[1], data, len);
+    return i2c_master_transmit(s_{{prefix_lc}}_i2c_dev, buf, len + 1, 50) == ESP_OK ?
+           BMI2_INTF_RET_SUCCESS : BMI2_E_COM_FAIL;
+}
+
+/* The API waits up to 20 ms for the upload to settle; yield for the long
+ * waits rather than spin the poll task. One tick extra, because vTaskDelay(n)
+ * can return up to a tick early. */
+static void {{prefix_lc}}_bmi_delay_us(uint32_t period_us, void *intf_ptr)
+{
+    (void)intf_ptr;
+    if (period_us >= 10000) {
+        vTaskDelay(pdMS_TO_TICKS((period_us + 999) / 1000) + 1);
+    } else {
+        esp_rom_delay_us(period_us);
+    }
 }
 
 /* Orientation from the gravity vector: whichever axis carries most of 1 g, and
@@ -69,7 +105,7 @@ static uint8_t {{prefix_lc}}_orientation(int32_t x_mg, int32_t y_mg, int32_t z_m
 }
 
 /* Probe + configure, on the poll task (it waits). True once the BMI270 answers
- * with its CHIP_ID and holds +/-2 g. Run until it succeeds — a part whose rail
+ * with its CHIP_ID, has taken its configuration and holds +/-2 g. Run until it succeeds — a part whose rail
  * comes up late, or one bus glitch at boot, used to disable motion until the
  * next power cycle — and again after repeated failed reads, since a
  * power-cycled part forgets its configuration. */
@@ -80,9 +116,27 @@ static bool {{prefix_lc}}_bring_up(void)
         id != {{prefix}}_IMU_CHIP_ID_VAL) {
         return false;
     }
-    /* Accelerometer on, gyro and temperature off — see block.yml: the gyro
-       is what would need the licensed firmware blob, and nothing here reads
-       it. Leaving it off also saves the power an always-on panel cares about. */
+    /* The 8 KB configuration upload. Without it the part produces no samples,
+       accelerometer included: the data registers stay 0 (datasheet §4.4). The
+       API soft-resets the part first, so running it again after a power cycle
+       is what the datasheet asks for, not a second load. */
+    s_{{prefix_lc}}_bmi.intf = BMI2_I2C_INTF;
+    s_{{prefix_lc}}_bmi.read = {{prefix_lc}}_bmi_read;
+    s_{{prefix_lc}}_bmi.write = {{prefix_lc}}_bmi_write;
+    s_{{prefix_lc}}_bmi.delay_us = {{prefix_lc}}_bmi_delay_us;
+    s_{{prefix_lc}}_bmi.read_write_len = {{prefix}}_IMU_RW_LEN;
+    int8_t rslt = bmi270_init(&s_{{prefix_lc}}_bmi);
+    if (rslt != BMI2_OK) {
+        if (!s_{{prefix_lc}}_init_warned) {
+            ESP_LOGW(TAG, "{{prefix_lc}}: BMI270 configuration upload failed (rslt %d, status 0x%02x) — will retry",
+                     (int)rslt, (unsigned)s_{{prefix_lc}}_bmi.load_status);
+            s_{{prefix_lc}}_init_warned = true;
+        }
+        return false;
+    }
+    s_{{prefix_lc}}_init_warned = false;
+    /* Accelerometer on, gyro and temperature off: nothing here reads them, and
+       leaving them off saves the power an always-on panel cares about. */
     /* Advanced power save OFF first. PWR_CONF resets to 0x03, and with
        adv_power_save set the part needs >= 450 us between register writes —
        the back-to-back ACC_CONF/ACC_RANGE pair below could drop the range
@@ -142,6 +196,19 @@ static void {{prefix_lc}}_poll_cb(void *arg)
     int16_t x = (int16_t)((uint16_t)d[1] << 8 | d[0]);
     int16_t y = (int16_t)((uint16_t)d[3] << 8 | d[2]);
     int16_t z = (int16_t)((uint16_t)d[5] << 8 | d[4]);
+    /* Exactly 0 on every axis is a part with no sample, never a reading: at
+       rest gravity alone is 1 g. Judged as one it is a 1000 mg "movement". A
+       part that keeps reading it lost its configuration (a brown-out that
+       left the bus up), so configure it again. */
+    if (x == 0 && y == 0 && z == 0) {
+        if (++s_{{prefix_lc}}_zero_reads >= 3) {
+            s_{{prefix_lc}}_present = false;
+            s_{{prefix_lc}}_zero_reads = 0;
+            ESP_LOGW(TAG, "{{prefix_lc}}: BMI270 reads no samples — configuring again");
+        }
+        return;
+    }
+    s_{{prefix_lc}}_zero_reads = 0;
 
     int32_t x_mg = ((int32_t)x * 1000) / {{prefix}}_IMU_LSB_PER_G;
     int32_t y_mg = ((int32_t)y * 1000) / {{prefix}}_IMU_LSB_PER_G;
