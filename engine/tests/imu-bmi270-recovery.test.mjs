@@ -7,7 +7,9 @@
 // that answers only after boot is picked up, one that is power-cycled
 // (forgetting its upload and its +/-2 g range) is configured again, and one
 // that loses its configuration with the bus still up is configured again too.
-// An all-zero read is never taken for movement.
+// An all-zero read is never taken for movement. A part the board manager
+// already configured is not uploaded to again, one it later resets is, and a
+// knock fires one event per impact.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
@@ -21,10 +23,11 @@ const eng = await import(join(ROOT, 'engine/dist/index.js'))
 const CXX = process.env.CXX || 'c++'
 const haveCxx = spawnSync(CXX, ['--version']).status === 0
 const SLOTS = join(ROOT, 'code_blocks/drivers/imu_bmi270/slots')
-const cfg = { i2c_port: 0, i2c_address: 0x68, i2c_freq_hz: 400000, poll_interval_ms: 100, motion_threshold_mg: 150, motion_hold_ms: 2000, motion_param: 'P_MOTION', orientation_param: '' }
-const fill = (f) => eng.__substituteForTest(readFileSync(join(SLOTS, f), 'utf8'), { prefix: 'IMU', prefix_lc: 'imu', cfg })
+const base = { i2c_port: 0, i2c_address: 0x68, i2c_freq_hz: 400000, poll_interval_ms: 100, motion_threshold_mg: 150, motion_hold_ms: 2000, knock_threshold_mg: 650, knock_poll_ms: 10, board_device: '', motion_param: 'P_MOTION', knock_param: '', orientation_param: '' }
+const fill = (f, cfg) => eng.__substituteForTest(readFileSync(join(SLOTS, f), 'utf8'), { prefix: 'IMU', prefix_lc: 'imu', cfg })
 
-const HARNESS = (defines, statics, init) => String.raw`
+const HARNESS = (defines, statics, init, body, board) => String.raw`
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -57,12 +60,15 @@ static void reset_regs() { for (int i = 0; i < 256; i++) g_reg[i] = 0; g_reg[0x4
 static void power_cycle(bool on) { g_powered = on; reset_regs(); }
 static bool g_range_stuck = false;
 static size_t g_uploaded = 0;
+static int g_uploads = 0;
+/* Total acceleration the simulated part feels, along z, in mg. */
+static int g_z_mg = 1000;
 static esp_err_t i2c_master_transmit(i2c_master_dev_handle_t, const uint8_t *b, size_t n, int)
 {
     if (!g_powered) return ESP_FAIL;
     if (b[0] == 0x5E) { g_uploaded += n - 1; return ESP_OK; }
     if (n != 2) return ESP_OK;
-    if (b[0] == 0x7E && b[1] == 0xB6) { reset_regs(); g_uploaded = 0; return ESP_OK; }
+    if (b[0] == 0x7E && b[1] == 0xB6) { reset_regs(); g_uploaded = 0; g_uploads++; return ESP_OK; }
     if (b[0] == 0x59 && b[1] == 0x01) { g_reg[0x21] = g_uploaded >= 8192 ? 0x01 : 0x02; return ESP_OK; }
     if (!(g_range_stuck && b[0] == 0x41)) g_reg[b[0]] = b[1];
     return ESP_OK;
@@ -72,15 +78,17 @@ static esp_err_t i2c_master_transmit_receive(i2c_master_dev_handle_t, const uint
     if (!g_powered) return ESP_FAIL;
     uint8_t reg = w[0];
     if (reg == 0x00) { r[0] = 0x24; return ESP_OK; }
-    if (reg == 0x0C) { int16_t z = g_reg[0x21] == 0x01 ? 16384 : 0; uint8_t d[6] = { 0, 0, 0, 0, (uint8_t)(z & 0xFF), (uint8_t)(z >> 8) }; for (size_t i = 0; i < n; i++) r[i] = d[i]; return ESP_OK; }
+    if (reg == 0x0C) { bool on = g_reg[0x21] == 0x01 && (g_reg[0x7D] & 0x04); int32_t raw = (int32_t)g_z_mg * 16384 / 1000; int16_t z = on ? (int16_t)(raw > 32767 ? 32767 : raw) : 0; uint8_t d[6] = { 0, 0, 0, 0, (uint8_t)(z & 0xFF), (uint8_t)(z >> 8) }; for (size_t i = 0; i < n; i++) r[i] = d[i]; return ESP_OK; }
     for (size_t i = 0; i < n; i++) r[i] = g_reg[reg + i];
     return ESP_OK;
 }
 union app_driver_param_val_t { bool b; uint8_t u8; uint16_t u16; };
-enum { P_MOTION };
+enum { P_MOTION, P_KNOCK };
 #define APP_DRIVER_SOURCE_LOCAL 0
 static int g_moves = 0;
 static int app_driver_set_param(int, app_driver_param_val_t v, int) { if (v.b) g_moves++; return 0; }
+static std::string g_knocks;
+static int app_driver_fire_event(int, app_driver_param_val_t v, int) { g_knocks += "k" + std::to_string(v.u16) + " "; return 0; }
 /* Bosch's Sensor API, as far as this block uses it: soft reset, then the
    upload in read_write_len chunks, then the status. */
 #define BMI2_INTF_RETURN_TYPE int8_t
@@ -116,11 +124,31 @@ ${defines}
 ${statics}
 static std::string out;
 static void polls(int n) { for (int i = 0; i < n; i++) g_cb(nullptr); out += std::to_string(s_imu_present) + (g_reg[0x41] == 0x00 ? "c" : "-") + " "; }
+${board}
 int main()
 {
     power_cycle(false);
     ${init}
-    polls(3);                        /* absent at boot */
+${body}
+    printf("%s\n", out.c_str());
+    return 0;
+}
+`
+
+function run(cfg, body, board = '') {
+  const dir = mkdtempSync(join(tmpdir(), 'zc-imu-'))
+  try {
+    writeFileSync(join(dir, 'main.cpp'), HARNESS(fill('config_defines.h', cfg), fill('driver_statics.c', cfg), fill('driver_init.c', cfg), body, board))
+    /* An undefined weak function is null on ELF; Mach-O's linker must be told. */
+    const weak = process.platform === 'darwin' ? ['-Wl,-U,_esp_board_manager_init_device_by_name'] : []
+    execFileSync(CXX, ['-std=c++20', '-Wall', '-Werror', '-Wno-unused-function', '-Wno-unused-but-set-variable', ...weak, '-o', join(dir, 'a.out'), join(dir, 'main.cpp')], { stdio: 'pipe' })
+    return execFileSync(join(dir, 'a.out'), { encoding: 'utf8' }).trim()
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+}
+
+const RECOVERY = String.raw`    polls(3);                        /* absent at boot */
     power_cycle(true); polls(1);     /* appears: probed and configured */
     polls(2);                        /* steady */
     power_cycle(false); polls(3);    /* gone: back to probing */
@@ -132,18 +160,57 @@ int main()
     /* Configuration lost with the bus still up: zero reads, then configured again. */
     g_reg[0x21] = 0x00; polls(2); polls(1); polls(1);
     out += "m" + std::to_string(g_moves);
-    printf("%s\n", out.c_str());
-    return 0;
-}
 `
 
 test('imu_bmi270: absent at boot is picked up later; a power-cycled part is configured again', { skip: !haveCxx && 'no host C++ compiler' }, () => {
-  const dir = mkdtempSync(join(tmpdir(), 'zc-imu-'))
-  try {
-    writeFileSync(join(dir, 'main.cpp'), HARNESS(fill('config_defines.h'), fill('driver_statics.c'), fill('driver_init.c')))
-    execFileSync(CXX, ['-std=c++20', '-Wno-unused-function', '-o', join(dir, 'a.out'), join(dir, 'main.cpp')], { stdio: 'pipe' })
-    assert.equal(execFileSync(join(dir, 'a.out'), { encoding: 'utf8' }).trim(), '0- 1c 1c 0- 1c 0- 0- w3 1c 1c 0c 1c m0')
-  } finally {
-    rmSync(dir, { recursive: true, force: true })
-  }
+  assert.equal(run(base, RECOVERY), '0- 1c 1c 0- 1c 0- 0- w3 1c 1c 0c 1c m0')
+})
+
+/* The board manager's device init, as the ESP-Mosaico's imu_sensor does it:
+   the part powered and configured, or an error. */
+const boardManager = (result) => String.raw`
+static int g_bd_calls = 0;
+extern "C" esp_err_t esp_board_manager_init_device_by_name(const char *name)
+{
+    g_bd_calls++;
+    if (strcmp(name, "imu_sensor") != 0 || ${result} != ESP_OK) return ${result};
+    g_powered = true; reset_regs(); g_reg[0x21] = 0x01;
+    return ESP_OK;
+}`
+const boardCfg = { ...base, board_device: 'imu_sensor' }
+
+test('imu_bmi270: a part the board configured is not uploaded to; a later reset of it is recovered', { skip: !haveCxx && 'no host C++ compiler' }, () => {
+  const body = String.raw`
+    polls(2);
+    out += "b" + std::to_string(g_bd_calls) + " u" + std::to_string(g_uploads) + " ";
+    g_reg[0x7D] = 0x00;                      /* re-initialised by the board: accelerometer off */
+    polls(3); polls(1);
+    out += "u" + std::to_string(g_uploads) + " m" + std::to_string(g_moves);
+`
+  assert.equal(run(boardCfg, body, boardManager('ESP_OK')), '1c b1 u0 0c 1c u1 m0')
+})
+
+test('imu_bmi270: board_device falls back to its own upload when the board fails or is absent', { skip: !haveCxx && 'no host C++ compiler' }, () => {
+  const body = String.raw`
+    power_cycle(true); polls(2);
+    out += "u" + std::to_string(g_uploads) + " w" + std::to_string(g_warns);
+`
+  assert.equal(run(boardCfg, body, boardManager('ESP_FAIL')), '1c u1 w1')
+  assert.equal(run(boardCfg, body), '1c u1 w1')
+})
+
+test('imu_bmi270: one knock event per impact, none at boot or from all-zero reads', { skip: !haveCxx && 'no host C++ compiler' }, () => {
+  const body = String.raw`
+    power_cycle(true);
+    g_z_mg = 0; polls(1);                    /* unconfigured reads would be 1000 mg away */
+    g_z_mg = 1000; polls(3);                 /* calm: arms */
+    g_z_mg = 2400; polls(1);                 /* a knock (the +/-2 g range saturates near 2000 mg) */
+    g_z_mg = 1900; polls(3);                 /* still ringing: no second event */
+    g_z_mg = 1000; polls(4);                 /* settles, re-arms */
+    g_z_mg = 300; polls(1);                  /* a second knock, the other way */
+    g_z_mg = 1000; polls(4);
+    g_reg[0x21] = 0x00; polls(3);            /* configuration lost: zeros, no knock */
+    out += g_knocks + "m" + std::to_string(g_moves);
+`
+  assert.equal(run({ ...base, motion_param: '', knock_param: 'P_KNOCK' }, body), '1c 1c 1c 1c 1c 1c 1c 0c k999 k701 m0')
 })

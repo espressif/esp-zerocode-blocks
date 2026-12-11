@@ -94,6 +94,7 @@ instances:
     cfg:
       i2c_port: 0
       i2c_address: 0x69
+      board_device: imu_sensor
       motion_param: APP_DRIVER_PARAM_IMU_MOTION
 
   - block: drivers/fuel_gauge_bq27220

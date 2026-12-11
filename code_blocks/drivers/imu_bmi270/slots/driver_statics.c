@@ -1,4 +1,8 @@
-/* THE BUS IS SOMEBODY ELSE'S. Whoever owns this port created it — an earlier
+{{#if cfg.board_device}}/* Weak, not included: app_driver gets the board manager's header only when
+   another block asks for the component. On a board build the board manager
+   is linked whole-archive and this resolves; otherwise it is null. */
+extern "C" esp_err_t esp_board_manager_init_device_by_name(const char *dev_name) __attribute__((weak));
+{{/if}}/* THE BUS IS SOMEBODY ELSE'S. Whoever owns this port created it — an earlier
  * peripherals/i2c_bus instance in a product that wires its own, or the board
  * manager on a board that owns the port — and ESP-IDF's own registry is the
  * join. So this block names a PORT, asks the driver for that port's bus, and
@@ -38,13 +42,19 @@ static esp_err_t {{prefix_lc}}_i2c_attach(void)
  * Register access goes through the device handle attached above — the same
  * shape every other sensor block here uses, so they all share one bus. */
 
+
 static bool s_{{prefix_lc}}_present = false;
 static bool s_{{prefix_lc}}_range_warned = false;
 static bool s_{{prefix_lc}}_init_warned = false;
 static uint32_t s_{{prefix_lc}}_zero_reads = 0;
-static bool s_{{prefix_lc}}_motion = false;
+static bool s_{{prefix_lc}}_zero_warned = false;
+static bool s_{{prefix_lc}}_force_upload = false;
+{{#if cfg.motion_param}}static bool s_{{prefix_lc}}_motion = false;
 static int64_t s_{{prefix_lc}}_last_move_ms = 0;
-
+{{/if}}{{#if cfg.knock_param}}static bool s_{{prefix_lc}}_knock_armed = false;
+static uint32_t s_{{prefix_lc}}_knock_calm = 0;
+static int64_t s_{{prefix_lc}}_last_knock_ms = -{{prefix}}_IMU_KNOCK_REFRACTORY_MS;
+{{/if}}
 static esp_err_t {{prefix_lc}}_rd(uint8_t reg, uint8_t *buf, size_t len)
 {
     return i2c_master_transmit_receive(s_{{prefix_lc}}_i2c_dev, &reg, 1, buf, len, 50);
@@ -104,22 +114,11 @@ static uint8_t {{prefix_lc}}_orientation(int32_t x_mg, int32_t y_mg, int32_t z_m
     return 0;
 }
 
-/* Probe + configure, on the poll task (it waits). True once the BMI270 answers
- * with its CHIP_ID, has taken its configuration and holds +/-2 g. Run until it succeeds — a part whose rail
- * comes up late, or one bus glitch at boot, used to disable motion until the
- * next power cycle — and again after repeated failed reads, since a
- * power-cycled part forgets its configuration. */
-static bool {{prefix_lc}}_bring_up(void)
+/* Bosch's bmi270_init: soft reset, the 8 KB upload, then INTERNAL_STATUS.
+ * Running it again after a power cycle is what the datasheet asks for, not a
+ * second load. */
+static bool {{prefix_lc}}_upload(void)
 {
-    uint8_t id = 0;
-    if ({{prefix_lc}}_rd({{prefix}}_IMU_REG_CHIP_ID, &id, 1) != ESP_OK ||
-        id != {{prefix}}_IMU_CHIP_ID_VAL) {
-        return false;
-    }
-    /* The 8 KB configuration upload. Without it the part produces no samples,
-       accelerometer included: the data registers stay 0 (datasheet §4.4). The
-       API soft-resets the part first, so running it again after a power cycle
-       is what the datasheet asks for, not a second load. */
     s_{{prefix_lc}}_bmi.intf = BMI2_I2C_INTF;
     s_{{prefix_lc}}_bmi.read = {{prefix_lc}}_bmi_read;
     s_{{prefix_lc}}_bmi.write = {{prefix_lc}}_bmi_write;
@@ -135,6 +134,35 @@ static bool {{prefix_lc}}_bring_up(void)
         return false;
     }
     s_{{prefix_lc}}_init_warned = false;
+    return true;
+}
+
+/* Probe + configure, on the poll task (it waits). True once the BMI270 answers
+ * with its CHIP_ID, holds its configuration and +/-2 g. Run until it succeeds — a part whose rail
+ * comes up late, or one bus glitch at boot, used to disable motion until the
+ * next power cycle — and again after repeated failed reads, since a
+ * power-cycled part forgets its configuration. */
+static bool {{prefix_lc}}_bring_up(void)
+{
+    uint8_t id = 0;
+    if ({{prefix_lc}}_rd({{prefix}}_IMU_REG_CHIP_ID, &id, 1) != ESP_OK ||
+        id != {{prefix}}_IMU_CHIP_ID_VAL) {
+        return false;
+    }
+    /* Without its configuration the part produces no samples, accelerometer
+       included: the data registers stay 0 (datasheet §4.4). The upload is
+       skipped while INTERNAL_STATUS says the part holds it — the board's own
+       device loaded it (board_device), or the chip kept power across a restart
+       of ours — but never after the part has read all-zero samples. */
+    uint8_t status = 0;
+    if (!s_{{prefix_lc}}_force_upload &&
+        {{prefix_lc}}_rd({{prefix}}_IMU_REG_INTERNAL_STATUS, &status, 1) == ESP_OK &&
+        (status & 0x0F) == 0x01) {
+        ESP_LOGI(TAG, "{{prefix_lc}}: BMI270 already configured — no upload");
+    } else if (!{{prefix_lc}}_upload()) {
+        return false;
+    }
+    s_{{prefix_lc}}_force_upload = false;
     /* Accelerometer on, gyro and temperature off: nothing here reads them, and
        leaving them off saves the power an always-on panel cares about. */
     /* Advanced power save OFF first. PWR_CONF resets to 0x03, and with
@@ -146,8 +174,7 @@ static bool {{prefix_lc}}_bring_up(void)
     {{prefix_lc}}_wr({{prefix}}_IMU_REG_PWR_CTRL, 0x04);
     /* 10 ms, not 5: pdMS_TO_TICKS() rounds DOWN, and under one tick it is 0. */
     vTaskDelay(pdMS_TO_TICKS(10));
-    /* 100 Hz ODR, normal filter. Polling is slower on purpose. */
-    {{prefix_lc}}_wr({{prefix}}_IMU_REG_ACC_CONF, 0xA8);
+    {{prefix_lc}}_wr({{prefix}}_IMU_REG_ACC_CONF, {{prefix}}_IMU_ACC_CONF);
     {{prefix_lc}}_wr({{prefix}}_IMU_REG_ACC_RANGE, 0x00);  /* +/-2 g */
     vTaskDelay(pdMS_TO_TICKS(10));
     /* Read the range back: every mg figure assumes +/-2 g, and a write that
@@ -179,7 +206,9 @@ static void {{prefix_lc}}_poll_cb(void *arg)
         }
         s_{{prefix_lc}}_present = true;
         s_{{prefix_lc}}_fails = 0;
-        ESP_LOGI(TAG, "{{prefix_lc}}: BMI270 ready");
+{{#if cfg.knock_param}}        s_{{prefix_lc}}_knock_armed = false;
+        s_{{prefix_lc}}_knock_calm = 0;
+{{/if}}        ESP_LOGI(TAG, "{{prefix_lc}}: BMI270 ready");
     }
 
     uint8_t d[6] = {0};
@@ -197,43 +226,76 @@ static void {{prefix_lc}}_poll_cb(void *arg)
     int16_t y = (int16_t)((uint16_t)d[3] << 8 | d[2]);
     int16_t z = (int16_t)((uint16_t)d[5] << 8 | d[4]);
     /* Exactly 0 on every axis is a part with no sample, never a reading: at
-       rest gravity alone is 1 g. Judged as one it is a 1000 mg "movement". A
-       part that keeps reading it lost its configuration (a brown-out that
-       left the bus up), so configure it again. */
+       rest gravity alone is 1 g. Judged as one it is a 1000 mg "movement" (or
+       a knock). A part that keeps reading it lost its configuration (a
+       brown-out that left the bus up), so upload it again. */
     if (x == 0 && y == 0 && z == 0) {
         if (++s_{{prefix_lc}}_zero_reads >= 3) {
             s_{{prefix_lc}}_present = false;
             s_{{prefix_lc}}_zero_reads = 0;
-            ESP_LOGW(TAG, "{{prefix_lc}}: BMI270 reads no samples — configuring again");
+            s_{{prefix_lc}}_force_upload = true;
+            if (!s_{{prefix_lc}}_zero_warned) {
+                ESP_LOGW(TAG, "{{prefix_lc}}: BMI270 reads no samples — configuring again");
+                s_{{prefix_lc}}_zero_warned = true;
+            }
         }
         return;
     }
     s_{{prefix_lc}}_zero_reads = 0;
+    s_{{prefix_lc}}_zero_warned = false;
 
     int32_t x_mg = ((int32_t)x * 1000) / {{prefix}}_IMU_LSB_PER_G;
     int32_t y_mg = ((int32_t)y * 1000) / {{prefix}}_IMU_LSB_PER_G;
     int32_t z_mg = ((int32_t)z * 1000) / {{prefix}}_IMU_LSB_PER_G;
 
-    /* Motion from the MAGNITUDE's deviation from 1 g, not from per-axis deltas:
-     * a board sitting still reads ~1000 mg however it is oriented, so this needs
-     * no reference sample and does not false-trigger when someone simply turns
-     * the panel around. sqrt is avoided by comparing squares. */
+    /* Motion and knocks from the MAGNITUDE's deviation from 1 g, not from
+     * per-axis deltas: a board sitting still reads ~1000 mg however it is
+     * oriented, so this needs no reference sample and does not false-trigger
+     * when someone simply turns the panel around. */
     int64_t mag_sq = (int64_t)x_mg * x_mg + (int64_t)y_mg * y_mg + (int64_t)z_mg * z_mg;
-    int64_t lo = (int64_t)(1000 - {{prefix}}_IMU_THRESH_MG) * (1000 - {{prefix}}_IMU_THRESH_MG);
-    int64_t hi = (int64_t)(1000 + {{prefix}}_IMU_THRESH_MG) * (1000 + {{prefix}}_IMU_THRESH_MG);
-
     int64_t now_ms = esp_timer_get_time() / 1000;
-    if (mag_sq < lo || mag_sq > hi) s_{{prefix_lc}}_last_move_ms = now_ms;
-    bool moving = s_{{prefix_lc}}_last_move_ms != 0 &&
-                  (now_ms - s_{{prefix_lc}}_last_move_ms) < {{prefix}}_IMU_HOLD_MS;
-
-    if (moving != s_{{prefix_lc}}_motion) {
-        s_{{prefix_lc}}_motion = moving;
-        app_driver_param_val_t v = { .b = moving };
-        app_driver_set_param({{cfg.motion_param}}, v, APP_DRIVER_SOURCE_LOCAL);
-        ESP_LOGI(TAG, "{{prefix_lc}}: motion %s", moving ? "started" : "stopped");
+    (void)mag_sq; (void)now_ms;   /* a product may bind neither motion nor knock */
+{{#if cfg.motion_param}}
+    {
+        int64_t lo = (int64_t)(1000 - {{prefix}}_IMU_THRESH_MG) * (1000 - {{prefix}}_IMU_THRESH_MG);
+        int64_t hi = (int64_t)(1000 + {{prefix}}_IMU_THRESH_MG) * (1000 + {{prefix}}_IMU_THRESH_MG);
+        if (mag_sq < lo || mag_sq > hi) s_{{prefix_lc}}_last_move_ms = now_ms;
+        bool moving = s_{{prefix_lc}}_last_move_ms != 0 &&
+                      (now_ms - s_{{prefix_lc}}_last_move_ms) < {{prefix}}_IMU_HOLD_MS;
+        if (moving != s_{{prefix_lc}}_motion) {
+            s_{{prefix_lc}}_motion = moving;
+            app_driver_param_val_t v = { .b = moving };
+            app_driver_set_param({{cfg.motion_param}}, v, APP_DRIVER_SOURCE_LOCAL);
+            ESP_LOGI(TAG, "{{prefix_lc}}: motion %s", moving ? "started" : "stopped");
+        }
     }
-{{#if cfg.orientation_param}}
+{{/if}}{{#if cfg.knock_param}}
+    {
+        /* One event per impact: the first sample past the threshold fires,
+           and the detector re-arms only after the board has settled back near
+           1 g for a few samples and the refractory time has passed. Arming the
+           same way at bring-up keeps a reading taken mid-reset from firing. */
+        int32_t dev = labs((int32_t)lroundf(sqrtf((float)mag_sq)) - 1000);
+        if (s_{{prefix_lc}}_knock_armed) {
+            if (dev >= {{prefix}}_IMU_KNOCK_MG) {
+                s_{{prefix_lc}}_knock_armed = false;
+                s_{{prefix_lc}}_knock_calm = 0;
+                s_{{prefix_lc}}_last_knock_ms = now_ms;
+                app_driver_param_val_t kv = {};
+                kv.u16 = (uint16_t)(dev > 65535 ? 65535 : dev);
+                app_driver_fire_event({{cfg.knock_param}}, kv, APP_DRIVER_SOURCE_LOCAL);
+                ESP_LOGI(TAG, "{{prefix_lc}}: knock (%d mg)", (int)dev);
+            }
+        } else if (dev < {{prefix}}_IMU_KNOCK_MG / 2 &&
+                   now_ms - s_{{prefix_lc}}_last_knock_ms >= {{prefix}}_IMU_KNOCK_REFRACTORY_MS) {
+            if (++s_{{prefix_lc}}_knock_calm >= {{prefix}}_IMU_KNOCK_CALM_SAMPLES) {
+                s_{{prefix_lc}}_knock_armed = true;
+            }
+        } else {
+            s_{{prefix_lc}}_knock_calm = 0;
+        }
+    }
+{{/if}}{{#if cfg.orientation_param}}
     {
         static uint8_t last_or = 255;
         uint8_t o = {{prefix_lc}}_orientation(x_mg, y_mg, z_mg);

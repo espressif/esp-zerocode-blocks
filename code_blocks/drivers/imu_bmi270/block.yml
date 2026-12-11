@@ -1,13 +1,14 @@
 description: >-
   BMI270 6-axis IMU (accelerometer + gyroscope) over I2C — publishes tilt
-  orientation and a motion flag. The ESP-Mosaico's onboard IMU; depends on
-  peripherals/i2c_bus.
+  orientation, a motion flag and a knock event. The ESP-Mosaico's onboard IMU
+  (board_device: imu_sensor); depends on an I2C bus on its port.
 
 # WHAT THIS PUBLISHES, and why not raw axes: the driver param bus carries
 # scalars, and six raw 16-bit axes at 100 Hz is a firehose no device type can
 # bind to. What products actually want from an IMU is "is it moving" and "which
 # way up is it", so that is what this reports — motion as a debounced bool,
-# orientation as an enum. Raw streaming belongs to a future block that owns its
+# orientation as an enum, plus a knock as an event for a tap or two boards
+# snapping together. Raw streaming belongs to a future block that owns its
 # own transport.
 #
 # THE CONFIGURATION UPLOAD IS REQUIRED. The part stays in suspend mode after
@@ -16,11 +17,11 @@ description: >-
 # skipped, the data registers read 0 on a real ESP-Mosaico and every reading
 # looked like a 1000 mg movement. The upload comes from Bosch's Sensor API
 # (espressif2022/bmi270, BSD-3-Clause), the same component the Mosaico board
-# pack's own imu_sensor device uses.
+# pack's own imu_sensor device uses (board_device).
 #
 # ESP-Mosaico (v1.2): 0x69 on the shared I2C0 bus (SDA 56 / SCL 3), SENSOR_INT on
-# GPIO2. The interrupt line is not used here — polling at 10 Hz costs almost
-# nothing and avoids owning an ISR for a feature this coarse.
+# GPIO2. The interrupt line is not used here — polling costs almost nothing and
+# avoids owning an ISR (and the virtual board's part drives no interrupt pin).
 # Verified on esp-emu; NOT yet hardware-verified.
 
 cmake_priv_requires:
@@ -54,6 +55,14 @@ params:
       SCL clock for THIS device, in Hz. The new I2C driver clocks each device
       rather than the bus, so two sensors sharing one bus may legitimately ask
       for different speeds.
+  board_device:
+    type: string
+    default: ""
+    description: >-
+      The board's own BMI270 device in its board_devices.yaml (imu_sensor on
+      the ESP-Mosaico). Set it on a board that declares one: the board manager
+      brings the part up, configuration upload included. Empty: the block
+      uploads the configuration itself, as for a breakout wired to a devkit.
   i2c_port:  { type: int, default: 0 }
   i2c_address: { type: int, default: 0x69, description: 0x69 on the Mosaico; 0x68 with SDO low }
   poll_interval_ms: { type: int, default: 100 }
@@ -67,12 +76,34 @@ params:
     type: int
     default: 2000
     description: motion stays asserted this long after the last movement
+  knock_threshold_mg:
+    type: int
+    default: 650
+    description: >-
+      How far one sample must depart from 1 g to be a knock, in milli-g. Used
+      only with knock_param.
+  knock_poll_ms:
+    type: int
+    default: 10
+    description: >-
+      Read interval while knock_param is set (poll_interval_ms otherwise). The
+      poll task waits in FreeRTOS ticks, so below one tick (10 ms at the
+      default 100 Hz) it still reads once per tick.
 
 driver_params:
   motion_param:
     type: bool
-    required: true
-    description: true while the board is being moved
+    required: false
+    default: ""
+    description: (Optional) true while the board is being moved. Empty disables.
+  knock_param:
+    type: u16
+    required: false
+    default: ""
+    description: >-
+      (Optional) FIRED once per knock with how far it departed from 1 g, in
+      milli-g — an event, so two knocks are two notifications. Empty disables,
+      and the block polls at poll_interval_ms.
   orientation_param:
     type: u8
     required: false
@@ -80,3 +111,7 @@ driver_params:
     description: >-
       (Optional) 0 unknown, 1 face-up, 2 face-down, 3 portrait, 4 portrait
       inverted, 5 landscape, 6 landscape inverted.
+
+facts:
+  knock: "A knock is one reading at least knock_threshold_mg away from 1 g; the block reads every knock_poll_ms (10 ms, one FreeRTOS tick, at the shortest), so a jolt shorter than that can fall between two reads, and it re-arms after three calm readings and 300 ms."
+  board_device: "With board_device set, the board manager brings the BMI270 up; otherwise, or when that fails, the block uploads Bosch's configuration itself, so the part reads 0 mg only while it is absent."

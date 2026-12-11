@@ -11,3 +11,4 @@
 #include <string.h>
 #include <bmi270.h>
 #include <esp_rom_sys.h>
+#include <math.h>
