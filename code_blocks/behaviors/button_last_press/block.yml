@@ -28,7 +28,7 @@ driver_params:
 
 interface:
   rainmaker:
-    device: "*"
+    device_of: "{{cfg.device}}"
     params:
       - { id: last_press, label: Last button press, type: int, unit: unix_s, access: r, ui: timestamp, param: "{{cfg.label}}", rmaker_type: esp.param.timestamp, section: Device }
     events:
