@@ -863,13 +863,6 @@ for sd in sorted(ROOT.glob('product_configurations/*/scenes')):
     if not (sd / 'main.json').exists():
         err(pid, 'scenes/: main.json is required (the firmware starts on the main scene)')
 
-if errors:
-    print('\n'.join(f'ERROR {e}' for e in errors))
-    print(f'\n{len(errors)} error(s)')
-    sys.exit(1)
-print(f'OK: {len(block_ids)} blocks, {len(baselines)} baselines, '
-      f'{len(list(ROOT.glob("product_configurations/*/product.yml")))} products — structurally valid')
-
 # INTERFACE: what a block's firmware creates as a PHONE sees it (zc-interface/1;
 # the platform derives interface.json from these declarations — esp-zerocode-ai
 # docs/contracts/device-app-contract.md). Declared, never parsed from the
@@ -966,8 +959,11 @@ for by in sorted(ROOT.glob('code_blocks/*/*/block.yml')):
         if not isinstance(k, dict):
             continue
         src = k.get('source')
-        if src not in (None, 'user', 'generated'):
-            err(owner, f'device_data key "{k.get("key")}": source must be user or generated')
+        if src not in (None, 'user', 'generated', 'product'):
+            err(owner, f'device_data key "{k.get("key")}": source must be user, generated or product')
+        if src == 'product':
+            if k.get('type', 'data') != 'data' or k.get('encoding') != 'string' or 'default' in k or k.get('required') is False:
+                err(owner, f'device_data key "{k.get("key")}": a product key is data/string, required, with no default')
         if src == 'generated':
             if k.get('generate') not in ('hex4', 'hex8', 'hex16', 'hex32'):
                 err(owner, f'device_data key "{k.get("key")}": a generated key needs generate = hex4 | hex8 | hex16 | hex32')
@@ -975,3 +971,10 @@ for by in sorted(ROOT.glob('code_blocks/*/*/block.yml')):
                 err(owner, f'device_data key "{k.get("key")}": a generated key is data/string, required, with no default')
         elif 'generate' in k:
             err(owner, f'device_data key "{k.get("key")}": generate is only for a generated key')
+
+if errors:
+    print('\n'.join(f'ERROR {e}' for e in errors))
+    print(f'\n{len(errors)} error(s)')
+    sys.exit(1)
+print(f'OK: {len(block_ids)} blocks, {len(baselines)} baselines, '
+      f'{len(list(ROOT.glob("product_configurations/*/product.yml")))} products — structurally valid')
