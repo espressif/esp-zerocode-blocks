@@ -923,10 +923,20 @@ for by in sorted(ROOT.glob('code_blocks/*/*/block.yml')):
     if not isinstance(rm, dict):
         err(owner, 'interface.rainmaker must be a mapping'); continue
     for k in rm:
-        if k not in {'device', 'params', 'events', 'services'}:
+        if k not in {'device', 'device_of', 'params', 'events', 'services'}:
             err(owner, f'interface.rainmaker: unknown key "{k}"')
     if 'device' in rm and not isinstance(rm['device'], str):
         err(owner, 'interface.rainmaker.device must be a string ("{{cfg.label}}" or "*")')
+    # device_of: the params go on the device an EARLIER instance created, named
+    # by that instance's prefix through one of this block's own params.
+    if 'device_of' in rm:
+        m = re.fullmatch(r'\{\{\s*cfg\.([A-Za-z0-9_]+)\s*\}\}', rm['device_of']) if isinstance(rm['device_of'], str) else None
+        if 'device' in rm:
+            err(owner, 'interface.rainmaker: declare device or device_of, not both')
+        elif not m:
+            err(owner, 'interface.rainmaker.device_of must be "{{cfg.<param>}}"')
+        elif m.group(1) not in (doc.get('params') or {}):
+            err(owner, f'interface.rainmaker.device_of names cfg.{m.group(1)}, which is not one of the block\'s params')
     ids = _check_if_params(owner, 'interface.rainmaker', rm['params']) if 'params' in rm else set()
     for i, e in enumerate(rm.get('events') or []):
         at = f'interface.rainmaker.events[{i}]'
@@ -946,7 +956,7 @@ for by in sorted(ROOT.glob('code_blocks/*/*/block.yml')):
             if not isinstance(svc, dict) or not isinstance(svc.get('name'), str):
                 err(owner, f'{at}: needs a name'); continue
             _check_if_params(owner, at, svc.get('params') or [])
-    if bd.parent.name in ('frameworks',) and 'device' in rm:
+    if bd.parent.name in ('frameworks',) and ('device' in rm or 'device_of' in rm):
         err(owner, 'interface.rainmaker.device: a framework block declares services, not a device')
 
 # A generated device-data key (source: generated) is the flash form's to mint:

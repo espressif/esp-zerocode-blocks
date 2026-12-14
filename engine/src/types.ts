@@ -285,7 +285,9 @@ export interface Block {
    *  the platform's derived `interface.json` (zc-interface/1; the contract is
    *  esp-zerocode-ai docs/contracts/device-app-contract.md). Declared, never
    *  parsed from the slots: `rainmaker.device` is the device the instance
-   *  creates (`{{cfg.label}}`; `"*"` = the product's first device),
+   *  creates (`{{cfg.label}}`; `"*"` = the product's first device), or
+   *  `rainmaker.device_of` the prefix of the earlier instance whose device the
+   *  params go on (`{{cfg.device}}`),
    *  `rainmaker.params[]` the params it adds (`id`, `label`, `type`, `access`,
    *  `ui`, `param` = the RainMaker param id the slot creates, `rmaker_type`,
    *  `section`), `rainmaker.events[]` (`id`, `label`, `on_param`), and on a
@@ -404,6 +406,7 @@ export interface BlockInterfaceParam {
 export interface BlockInterfaceDecl {
   rainmaker?: {
     device?: string
+    device_of?: string
     params?: BlockInterfaceParam[]
     events?: { id: string; label: string; on_param: string }[]
     services?: { name: string; params: BlockInterfaceParam[] }[]
