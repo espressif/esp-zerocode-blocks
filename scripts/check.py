@@ -19,6 +19,7 @@ What it verifies:
 It does NOT run the generator or a build — that's the engine's job (CI /
 scripts/test-product.sh). This is the fast, offline first line of defence.
 """
+import hashlib
 import pathlib
 import re
 import subprocess
@@ -610,6 +611,37 @@ for by in sorted(ROOT.glob('code_blocks/*/*/block.yml')):
             err(fid, f'facts.{k} must be a non-empty string')
         elif len(v) > 400:
             err(fid, f'facts.{k} is {len(v)} characters; keep a fact to one sentence (400 at most)')
+
+# The display framework's icon fonts (scripts/material_symbols.py): each TTF is
+# the one the manifest describes, app_display_icons.h names exactly the
+# manifest's icons at their codepoints, the Apache-2.0 text rides in the
+# component's NOTICE (what the platform's notice generator reads), and every
+# APP_ICON_* the framework's facts promise exists. A hand-edited header or a
+# font regenerated without its manifest would otherwise draw blanks.
+_app_display = ROOT / 'code_blocks/frameworks/display/components/app_display'
+_icons_manifest = _app_display / 'fonts' / 'MaterialSymbols.json'
+if _icons_manifest.is_file():
+    _fid = 'frameworks/display'
+    _m = json.loads(_icons_manifest.read_text())
+    for _name, _meta in (_m.get('files') or {}).items():
+        _f = _app_display / 'fonts' / _name
+        if not _f.is_file():
+            err(_fid, f'fonts/{_name} is in MaterialSymbols.json but missing; run scripts/material_symbols.py')
+        elif hashlib.sha256(_f.read_bytes()).hexdigest() != _meta.get('sha256'):
+            err(_fid, f'fonts/{_name} does not match MaterialSymbols.json; run scripts/material_symbols.py, never edit a font by hand')
+    _want = {f'APP_ICON_{n.upper()}': int(cp, 16) for n, cp in (_m.get('icons') or {}).items()}
+    _hdr = (_app_display / 'include' / 'app_display_icons.h').read_text()
+    _have = {}
+    for _mm in re.finditer(r'^#define (APP_ICON_\w+)\s+"((?:\\x[0-9A-Fa-f]{2})+)"', _hdr, re.M):
+        _have[_mm.group(1)] = ord(bytes.fromhex(_mm.group(2).replace('\\x', '')).decode('utf-8'))
+    if _have != _want:
+        err(_fid, 'include/app_display_icons.h does not match fonts/MaterialSymbols.json; run scripts/material_symbols.py')
+    if 'Material Symbols' not in (_app_display / 'NOTICE').read_text() or not (_app_display / 'fonts' / 'LICENSE-MaterialSymbols.txt').is_file():
+        err(_fid, 'the Material Symbols icons ship without their Apache-2.0 notice (app_display/NOTICE, fonts/LICENSE-MaterialSymbols.txt)')
+    _facts_text = (ROOT / 'code_blocks/frameworks/display/block.yml').read_text()
+    for _icon in sorted(set(re.findall(r'APP_ICON_\w+', _facts_text))):
+        if _icon not in _have:
+            err(_fid, f'block.yml names {_icon}, which app_display_icons.h does not define')
 
 # base_firmware/facts.yml: the facts every product's seed carries
 # (`firmwareFacts`), same shape as a block's, and every console command it

@@ -133,8 +133,8 @@ test('commissioning_led derives paired / unpaired from MATTER_COMMISSIONED', { s
   try {
     const src = readFileSync(join(outDir, 'components/app_matter/app_matter.cpp'), 'utf8')
     const statics = between(src, 'static thread_local bool s_from_driver = false;', 'static void matter_driver_cb(') +
-      between(src, 'return ESP_OK;\n}\n\n/* True while the device is on', 'static void app_matter_event_cb')
-        .replace(/^/, '/* True while the device is on')
+      between(src, "return ESP_OK;\n}\n\n/* The studio's pairing card", 'static void app_matter_event_cb')
+        .replace(/^/, "/* The studio's pairing card")
     const evStart = src.indexOf('static void app_matter_event_cb') + 'static void app_matter_event_cb'.length
     const eventCb = src.slice(evStart, src.indexOf('\n}\n', evStart) + 3)
     const initSlots = between(src, 's_handle = app_driver_register_solution("matter", matter_driver_cb, NULL);', 'node::config_t node_config;')
