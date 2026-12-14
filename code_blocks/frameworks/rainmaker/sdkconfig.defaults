@@ -4,3 +4,7 @@ CONFIG_ESP_RMAKER_USE_NVS="y"
 CONFIG_APP_NETWORK_ASYNCHRONOUS_CONNECTION="y"
 CONFIG_BT_ENABLED="y"
 CONFIG_BT_NIMBLE_ENABLED="y"
+# RainMaker's OTA check (and other MQTT sends from its timers) runs in the
+# FreeRTOS timer task; with ESP-IDF's PSA crypto a TLS send overflows the 2 KB
+# default there ("Stack protection fault" in Tmr Svc, 5 s after connecting).
+CONFIG_FREERTOS_TIMER_TASK_STACK_DEPTH=4096

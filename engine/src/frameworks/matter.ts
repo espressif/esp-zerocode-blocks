@@ -19,10 +19,13 @@ function matterStateCode(rendered: RenderedInstance[]): { statics: string; event
   const owned = new Set(rendered.filter(r => isFramework(r, 'matter')).flatMap(r => Object.keys(r.block.owned_params ?? {})))
   const commissioned = owned.has(MATTER_COMMISSIONED_PARAM)
   const pairing = owned.has(MATTER_PAIRING_OPEN_PARAM)
-  if (!commissioned && !pairing) return { statics: '', eventCases: '', afterStart: '' }
-  const fns: string[] = []
-  const boot: string[] = []
-  const cases: string[] = []
+  const fns: string[] = [`/* The studio's pairing card reads this line: fabrics > 0 means paired. */
+static void zc_matter_log_pairing_state(void)
+{
+    ESP_LOGI(TAG, "pairing state: fabrics=%u", (unsigned)chip::Server::GetInstance().GetFabricTable().FabricCount());
+}`]
+  const boot: string[] = ['    zc_matter_log_pairing_state();']
+  const onFabricChange: string[] = ['        zc_matter_log_pairing_state();']
   if (commissioned) {
     fns.push(`/* True while the device is on at least one fabric. Read from the fabric
  * table, never inferred from an event: a fabric removed while others remain
@@ -34,12 +37,13 @@ static void zc_matter_publish_commissioned(void)
     app_driver_set_param(${MATTER_COMMISSIONED_PARAM}, v, s_handle);
 }`)
     boot.push('    zc_matter_publish_commissioned();')
-    cases.push(`    case chip::DeviceLayer::DeviceEventType::kCommissioningComplete:
+    onFabricChange.push('        zc_matter_publish_commissioned();')
+  }
+  const cases: string[] = [`    case chip::DeviceLayer::DeviceEventType::kCommissioningComplete:
     case chip::DeviceLayer::DeviceEventType::kFabricCommitted:
     case chip::DeviceLayer::DeviceEventType::kFabricRemoved:
-        zc_matter_publish_commissioned();
-        break;`)
-  }
+${onFabricChange.join('\n')}
+        break;`]
   if (pairing) {
     fns.push(`/* True while the device advertises itself for pairing (BLE / DNS-SD): from
  * the window opening until a phone connects to pair, the window times out or
