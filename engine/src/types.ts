@@ -281,6 +281,16 @@ export interface Block {
    *  (drivers/camera_motion_dvp). The validator refuses two owners; check.py
    *  refuses an esp_camera_init() caller that does not declare it. */
   owns_camera?: boolean
+  /** What this block's firmware creates, as a PHONE sees it — the input of
+   *  the platform's derived `interface.json` (zc-interface/1; the contract is
+   *  esp-zerocode-ai docs/contracts/device-app-contract.md). Declared, never
+   *  parsed from the slots: `rainmaker.device` is the device the instance
+   *  creates (`{{cfg.label}}`; `"*"` = the product's first device),
+   *  `rainmaker.params[]` the params it adds (`id`, `label`, `type`, `access`,
+   *  `ui`, `param` = the RainMaker param id the slot creates, `rmaker_type`,
+   *  `section`), `rainmaker.events[]` (`id`, `label`, `on_param`), and on a
+   *  framework block `rainmaker.services[]` (`name`, `params[]`). */
+  interface?: BlockInterfaceDecl
   /** Per-device values this block's firmware reads from the `fctry` NVS
    *  partition — see DeviceDataDecl. */
   device_data?: DeviceDataDecl
@@ -363,6 +373,41 @@ export interface DeviceDataKey {
   label?: string
   /** Absent = true. */
   required?: boolean
+  /** Who supplies the value at flash time: the person (`user`, the default)
+   *  or the flash form itself (`generated`: minted in the browser, shown
+   *  read-only, re-minted on request). A generated key is `data`/`string`,
+   *  required, with no default; `generate` names its shape. `product`: the
+   *  host writes the id of the product being flashed (`data`/`string`,
+   *  required, no default), so an image a fork or template inherited says
+   *  which product flashed it. */
+  source?: 'user' | 'generated' | 'product'
+  generate?: 'hex4' | 'hex8' | 'hex16' | 'hex32'
+}
+
+/** One param of a block's declared phone interface (see Block.interface). */
+export interface BlockInterfaceParam {
+  id: string
+  label: string
+  type: 'bool' | 'int' | 'float' | 'string'
+  access: 'r' | 'rw'
+  ui?: string
+  min?: number
+  max?: number
+  step?: number
+  unit?: string
+  suggest?: 'phone'
+  param: string
+  rmaker_type?: string
+  section?: string
+}
+
+export interface BlockInterfaceDecl {
+  rainmaker?: {
+    device?: string
+    params?: BlockInterfaceParam[]
+    events?: { id: string; label: string; on_param: string }[]
+    services?: { name: string; params: BlockInterfaceParam[] }[]
+  }
 }
 
 /** The device data a block needs: values that differ per physical device

@@ -863,6 +863,115 @@ for sd in sorted(ROOT.glob('product_configurations/*/scenes')):
     if not (sd / 'main.json').exists():
         err(pid, 'scenes/: main.json is required (the firmware starts on the main scene)')
 
+# INTERFACE: what a block's firmware creates as a PHONE sees it (zc-interface/1;
+# the platform derives interface.json from these declarations — esp-zerocode-ai
+# docs/contracts/device-app-contract.md). Declared, never parsed from the
+# slots, so the shape is checked here: ids are [a-z0-9_]+, every param names
+# the RainMaker param the slot creates, an event names a param the same block
+# declares, and services belong to framework blocks only.
+_IF_TYPES = {'bool', 'int', 'float', 'string'}
+_IF_UIS = {'toggle', 'slider', 'hue', 'number', 'text', 'timestamp', 'timezone'}
+_IF_ID = re.compile(r'^[a-z0-9_]+$')
+
+def _check_if_params(owner: str, where: str, params) -> set:
+    ids = set()
+    if not isinstance(params, list):
+        err(owner, f'{where}: params must be a list')
+        return ids
+    for i, p in enumerate(params):
+        at = f'{where}.params[{i}]'
+        if not isinstance(p, dict):
+            err(owner, f'{at}: must be a mapping'); continue
+        pid = p.get('id')
+        if not isinstance(pid, str) or not _IF_ID.match(pid):
+            err(owner, f'{at}.id must match [a-z0-9_]+')
+        elif pid in ids:
+            err(owner, f'{at}.id "{pid}" is declared twice')
+        else:
+            ids.add(pid)
+        if not isinstance(p.get('label'), str) or not p['label'].strip():
+            err(owner, f'{at}.label must be a non-empty string')
+        if p.get('type') not in _IF_TYPES:
+            err(owner, f'{at}.type must be one of {sorted(_IF_TYPES)}')
+        if p.get('access') not in ('r', 'rw'):
+            err(owner, f'{at}.access must be r or rw')
+        if 'ui' in p and p['ui'] not in _IF_UIS:
+            err(owner, f'{at}.ui must be one of {sorted(_IF_UIS)}')
+        if not isinstance(p.get('param'), str) or not p['param'].strip():
+            err(owner, f'{at}.param (the RainMaker param id the slot creates) must be a non-empty string')
+        for k in ('min', 'max', 'step'):
+            if k in p and not isinstance(p[k], (int, float)):
+                err(owner, f'{at}.{k} must be a number')
+        if 'suggest' in p and p['suggest'] != 'phone':
+            err(owner, f'{at}.suggest may only be "phone"')
+        for k in p:
+            if k not in {'id', 'label', 'type', 'access', 'ui', 'min', 'max', 'step', 'unit', 'suggest', 'param', 'rmaker_type', 'section'}:
+                err(owner, f'{at}: unknown key "{k}"')
+    return ids
+
+for by in sorted(ROOT.glob('code_blocks/*/*/block.yml')):
+    bd = by.parent
+    owner = f'{bd.parent.name}/{bd.name}'
+    doc = yaml.safe_load(by.read_text()) or {}
+    decl = doc.get('interface')
+    if decl is None:
+        continue
+    if not isinstance(decl, dict) or set(decl) - {'rainmaker'}:
+        err(owner, 'interface: must be a mapping with only `rainmaker:` (zc-interface/1 binds through RainMaker)')
+        continue
+    rm = decl.get('rainmaker')
+    if not isinstance(rm, dict):
+        err(owner, 'interface.rainmaker must be a mapping'); continue
+    for k in rm:
+        if k not in {'device', 'params', 'events', 'services'}:
+            err(owner, f'interface.rainmaker: unknown key "{k}"')
+    if 'device' in rm and not isinstance(rm['device'], str):
+        err(owner, 'interface.rainmaker.device must be a string ("{{cfg.label}}" or "*")')
+    ids = _check_if_params(owner, 'interface.rainmaker', rm['params']) if 'params' in rm else set()
+    for i, e in enumerate(rm.get('events') or []):
+        at = f'interface.rainmaker.events[{i}]'
+        if not isinstance(e, dict):
+            err(owner, f'{at}: must be a mapping'); continue
+        if not isinstance(e.get('id'), str) or not _IF_ID.match(e['id']):
+            err(owner, f'{at}.id must match [a-z0-9_]+')
+        if not isinstance(e.get('label'), str) or not e['label'].strip():
+            err(owner, f'{at}.label must be a non-empty string')
+        if e.get('on_param') not in ids:
+            err(owner, f'{at}.on_param must name a param this block declares')
+    if 'services' in rm:
+        if bd.parent.name != 'frameworks':
+            err(owner, 'interface.rainmaker.services: only a framework block declares services')
+        for i, svc in enumerate(rm['services'] or []):
+            at = f'interface.rainmaker.services[{i}]'
+            if not isinstance(svc, dict) or not isinstance(svc.get('name'), str):
+                err(owner, f'{at}: needs a name'); continue
+            _check_if_params(owner, at, svc.get('params') or [])
+    if bd.parent.name in ('frameworks',) and 'device' in rm:
+        err(owner, 'interface.rainmaker.device: a framework block declares services, not a device')
+
+# A generated device-data key (source: generated) is the flash form's to mint:
+# data/string, required, no default, with a shape.
+for by in sorted(ROOT.glob('code_blocks/*/*/block.yml')):
+    bd = by.parent
+    owner = f'{bd.parent.name}/{bd.name}'
+    dd = (yaml.safe_load(by.read_text()) or {}).get('device_data') or {}
+    for k in (dd.get('keys') or []) if isinstance(dd, dict) else []:
+        if not isinstance(k, dict):
+            continue
+        src = k.get('source')
+        if src not in (None, 'user', 'generated', 'product'):
+            err(owner, f'device_data key "{k.get("key")}": source must be user, generated or product')
+        if src == 'product':
+            if k.get('type', 'data') != 'data' or k.get('encoding') != 'string' or 'default' in k or k.get('required') is False:
+                err(owner, f'device_data key "{k.get("key")}": a product key is data/string, required, with no default')
+        if src == 'generated':
+            if k.get('generate') not in ('hex4', 'hex8', 'hex16', 'hex32'):
+                err(owner, f'device_data key "{k.get("key")}": a generated key needs generate = hex4 | hex8 | hex16 | hex32')
+            if k.get('type', 'data') != 'data' or k.get('encoding') != 'string' or 'default' in k or k.get('required') is False:
+                err(owner, f'device_data key "{k.get("key")}": a generated key is data/string, required, with no default')
+        elif 'generate' in k:
+            err(owner, f'device_data key "{k.get("key")}": generate is only for a generated key')
+
 if errors:
     print('\n'.join(f'ERROR {e}' for e in errors))
     print(f'\n{len(errors)} error(s)')
