@@ -20,3 +20,6 @@ CONFIG_LWIP_IPV4="n"
 
 # No block uses the OpenThread CLI.
 CONFIG_OPENTHREAD_CLI="n"
+
+# Platform mDNS, so the device registers with the border router over SRP.
+CONFIG_USE_MINIMAL_MDNS="n"
