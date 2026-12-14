@@ -80,8 +80,9 @@ test('a cards product gets LVGL and none of the scene files', async (t) => {
   assert.match(read(out, 'components/app_display/app_display.cpp'), /lvgl_port_/)
   assert.ok(!existsSync(join(out, 'scenes')), 'no scenes/ in a cards tree')
   assert.deepEqual(readdirSync(join(out, 'components/app_display/fonts')).sort(),
-    ['OFL-Outfit.txt', 'Outfit-Light.ttf', 'Outfit-Regular.ttf'],
-    'a cards tree keeps the two weights app_display_font() embeds, and their licence')
+    ['LICENSE-MaterialSymbols.txt', 'MaterialSymbols-Filled.ttf', 'MaterialSymbols-Outlined.ttf',
+      'OFL-Outfit.txt', 'Outfit-Light.ttf', 'Outfit-Regular.ttf'],
+    'a cards tree keeps the two weights app_display_font() embeds, the two icon styles, and their licences')
   assert.match(read(out, 'main/idf_component.yml'), /lvgl\/lvgl/)
   assert.doesNotMatch(read(out, 'main/idf_component.yml'), /esp-gsp/)
 })

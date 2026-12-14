@@ -72,3 +72,31 @@ test('a framework-only display product compiles against the block CMakeLists, wh
     assert.match(cpp, /app_display_font_light\(int px\)/)
   } finally { cleanup() }
 })
+
+// Icons: Material Symbols (Apache-2.0), outlined and filled, each style in its
+// own source file so a style nothing calls is not linked; both CMakeLists
+// compile and embed them, a cards tree keeps the two TTFs and their licence,
+// and app_display.h reaches the APP_ICON_* names.
+test('cards mode: app_display_icon_font() and its filled twin are compiled from their own sources and embed their fonts', async () => {
+  for (const instances of [[panel], [panel, { block: 'device_types/light', prefix: 'LAMP', cfg: { label: 'Lamp', power_param: 'APP_DRIVER_PARAM_POWER' } }]]) {
+    const { outDir, cleanup } = await generate({ id: 'p', name: 'p', frameworks: ['display'], instances }, 'esp32c3')
+    try {
+      const dir = join(outDir, 'components/app_display')
+      const cmake = readFileSync(join(dir, 'CMakeLists.txt'), 'utf8')
+      assert.match(cmake, /set\(ZC_ICON_SRCS "app_display_icons.cpp" "app_display_icons_filled.cpp"\)/)
+      assert.match(cmake, /set\(ZC_ICON_FONTS "fonts\/MaterialSymbols-Outlined.ttf" "fonts\/MaterialSymbols-Filled.ttf"\)/)
+      assert.match(cmake, /SRCS "app_display.cpp" \$\{ZC_ICON_SRCS\}/)
+      assert.match(cmake, /EMBED_FILES \$\{ZC_OUTFIT_FONTS\} \$\{ZC_ICON_FONTS\}/)
+      assert.match(readFileSync(join(dir, 'app_display_icons.cpp'), 'utf8'), /asm\("_binary_MaterialSymbols_Outlined_ttf_start"\)/)
+      assert.match(readFileSync(join(dir, 'app_display_icons_filled.cpp'), 'utf8'), /asm\("_binary_MaterialSymbols_Filled_ttf_start"\)/)
+      for (const f of ['MaterialSymbols-Outlined.ttf', 'MaterialSymbols-Filled.ttf', 'LICENSE-MaterialSymbols.txt']) readFileSync(join(dir, 'fonts', f))
+      assert.throws(() => readFileSync(join(dir, 'fonts/MaterialSymbols.json')), 'the manifest is the catalog\'s, not the product\'s')
+      assert.match(readFileSync(join(dir, 'NOTICE'), 'utf8'), /Material Symbols[\s\S]*Apache License\s+Version 2\.0/)
+      const header = readFileSync(join(dir, 'include/app_display.h'), 'utf8')
+      assert.match(header, /#include "app_display_icons.h"/)
+      assert.match(header, /const struct _lv_font_t \*app_display_icon_font\(int px\);/)
+      assert.match(header, /const struct _lv_font_t \*app_display_icon_font_filled\(int px\);/)
+      assert.match(readFileSync(join(dir, 'include/app_display_icons.h'), 'utf8'), /^#define APP_ICON_CHESS_KNIGHT\s+"\\xEF\\x89\\x9E"/m)
+    } finally { cleanup() }
+  }
+})
