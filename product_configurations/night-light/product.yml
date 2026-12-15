@@ -1,9 +1,8 @@
 id: night-light
 name: Night light
 description: >-
-  The phone-app pilot's product (esp-zerocode-ai
-  docs/superpowers/specs/2026-11-25-phone-app-mini-app-pilot.md): a colour
-  night light on an ESP32-C6-DevKitC-1's own hardware, on ESP RainMaker.
+  A colour night light on an ESP32-C6-DevKitC-1's own hardware, on ESP
+  RainMaker, controlled from the phone app.
   The on-board RGB LED is the light (drivers/board_led_strip in colour mode),
   the BOOT button toggles it (drivers/board_button) and reports its last press
   to the app (behaviors/button_last_press), and the product's identity and

@@ -96,9 +96,8 @@ export interface GenerateInput {
   /** The ZeroCode product id the firmware advertises as its identity
    *  (APP_PRODUCT_ID — behaviors/zc_identity; the contract is esp-zerocode-ai
    *  docs/contracts/device-app-contract.md). The host passes its own id: the
-   *  composition's `id:` is the catalog product it was copied from (a product
-   *  built from the night-light fixture advertised "night-light", and the
-   *  phone refused it as another project). Omitted, the composition's id. */
+   *  composition's `id:` is the catalog product it was copied from, which is
+   *  not the product the phone knows. Omitted, the composition's id. */
   productId?: string
   /** The hardware this INSTANCE runs on — a parsed board.yaml, or null for
    *  none. A separate input because the board is not a property of the catalog

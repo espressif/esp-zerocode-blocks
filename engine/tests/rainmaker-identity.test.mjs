@@ -123,9 +123,9 @@ test('the firmware advertises the HOST\'s product id when the host names one', a
   // catalog's id (night-light), and the phone refuses it as another project.
   const { paths } = setup(t)
   const outDir = join(paths.templatesDir, '..', 'out-id')
-  const result = await eng.generate(paths, { product: NIGHT_LIGHT, board: null, outDir, chip: 'esp32c6', productId: 'night-light-mwx6fbwl' })
-  assert.equal(result.productId, 'night-light-mwx6fbwl')
-  assert.ok(readFileSync(join(outDir, 'components/app_config/include/app_config.h'), 'utf8').includes('#define APP_PRODUCT_ID          "night-light-mwx6fbwl"'))
+  const result = await eng.generate(paths, { product: NIGHT_LIGHT, board: null, outDir, chip: 'esp32c6', productId: 'night-light-mwz3k9ab' })
+  assert.equal(result.productId, 'night-light-mwz3k9ab')
+  assert.ok(readFileSync(join(outDir, 'components/app_config/include/app_config.h'), 'utf8').includes('#define APP_PRODUCT_ID          "night-light-mwz3k9ab"'))
 })
 
 test('the tag is advertised only beside a pairing code the board uses', async (t) => {
