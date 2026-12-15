@@ -243,7 +243,12 @@ ${epCalls.join('\n')}
     ESP_ERROR_CHECK(set_openthread_platform_config(&ot_platform_config));
 #endif
 
-    ESP_ERROR_CHECK(esp_matter::start(app_matter_event_cb));
+    /* Not ESP_ERROR_CHECK: Matter builds disable assertions, which makes it a no-op. */
+    esp_err_t start_err = esp_matter::start(app_matter_event_cb);
+    if (start_err != ESP_OK) {
+        ESP_LOGE(TAG, "Matter start failed: 0x%x", start_err);
+        return start_err;
+    }
 ${state.afterStart}    ESP_LOGI(TAG, "Matter initialized");
     return ESP_OK;
 }
