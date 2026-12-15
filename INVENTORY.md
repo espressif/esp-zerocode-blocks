@@ -181,13 +181,15 @@ after reset, and a reason to reassign per board.
 `rainmaker-fan-light` (light + fan, real-board verified), `rainmaker-smart-plug`
 (relay + button, bool actuator reference), `rainmaker-temp-sensor` (I2C temp +
 humidity, read-only telemetry reference), `rainmaker-color-bulb` (PWM RGB,
-multi-param actuator reference). All `frameworks: [rainmaker]`, 4mb partition
-table (fctry for self-claiming), status LED on GPIO 10 (15 is a flash pin on
-esp32c3). `night-light` is the phone-app pilot's product: a colour light on an
-ESP32-C6-DevKitC-1's own RGB LED and BOOT button (it carries `board.yaml`),
-with the last press reported to the app and the identity every RainMaker
-product gets (`behaviors/zc_identity`). It was a Matter on/off light until
-the pilot took the id.
+multi-param actuator reference). These four are `frameworks: [rainmaker]` on
+no particular board: 4mb partition table (fctry for self-claiming), status LED
+on GPIO 10 (15 is a flash pin on esp32c3). `night-light` is the phone-app
+pilot's product and differs: it carries `board.yaml` (an ESP32-C6-DevKitC-1,
+built on esp32c6 only), has no status LED, and is a colour light on the
+board's own RGB LED with its BOOT button, the last press reported to the app.
+All five get the identity every RainMaker product gets
+(`behaviors/zc_identity`). `night-light` was a Matter on/off light until the pilot took
+the id.
 
 47 of 53 device_type blocks carry `rainmaker_*` bindings (same-block
 multi-framework slots). The 6 controller-side / event-emitting types
