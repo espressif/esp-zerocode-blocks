@@ -978,8 +978,20 @@ ${collectSlot(rendered, 'config_defines')}
 /* The ZeroCode product id — what a device advertises as its identity
  * (behaviors/zc_identity; the contract is esp-zerocode-ai
  * docs/contracts/device-app-contract.md). */
-#define APP_PRODUCT_ID          "${productId}"
+#define APP_PRODUCT_ID          ${cStringLiteral(productId)}
 `
+}
+
+/** `s` as a C string literal. The host's ids are plain, but the fallback is the
+ *  composition's `id:`, which a writer or the person can edit: a quote or a
+ *  backslash in it must not end the literal early or break the build. A
+ *  control character becomes a `\xNN` escape, closed off (`""`) so the next
+ *  character is never read as more hex digits. */
+export function cStringLiteral(s: string): string {
+  const body = s
+    .replace(/[\\"]/g, (c) => `\\${c}`)
+    .replace(/[\x00-\x1f\x7f]/g, (c) => `\\x${c.charCodeAt(0).toString(16).padStart(2, '0')}""`)
+  return `"${body}"`
 }
 
 function genAppDriverCpp(rendered: RenderedInstance[]): string {

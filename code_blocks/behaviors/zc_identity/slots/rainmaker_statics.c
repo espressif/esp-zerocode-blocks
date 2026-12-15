@@ -25,6 +25,16 @@ static const char *{{prefix_lc}}_product(void)
     return s_{{prefix_lc}}_product[0] ? s_{{prefix_lc}}_product : APP_PRODUCT_ID;
 }
 
+/* Whether `s` is exactly `n` lowercase hex digits: the pairing code (8) and its tag (4) as the flash form mints them. */
+static bool {{prefix_lc}}_is_hex(const char *s, size_t n)
+{
+    if (strlen(s) != n) return false;
+    for (const char *p = s; *p; p++) {
+        if (!((*p >= '0' && *p <= '9') || (*p >= 'a' && *p <= 'f'))) return false;
+    }
+    return true;
+}
+
 /* A product id as the platform makes them: letters, digits, '-', '_', '.'. */
 static bool {{prefix_lc}}_is_product_id(const char *s)
 {
@@ -38,7 +48,11 @@ static bool {{prefix_lc}}_is_product_id(const char *s)
 
 /* The product id, the pairing code and its tag the flash form wrote into fctry
  * (namespace zc_id), when it did: a board flashed without the form runs on
- * the built-in id and the random code, and advertises no tag. */
+ * the built-in id and the random code, and advertises no tag. The tag is kept
+ * only beside a pairing code this board will use: a phone that reads a tag
+ * fetches the code recorded for it and sends it as the proof of possession,
+ * and on a board running the random code every such try is a mismatch that
+ * counts towards provisioning being stopped. */
 static void {{prefix_lc}}_read_fctry(void)
 {
     esp_err_t err = nvs_flash_init_partition("fctry");
@@ -66,8 +80,12 @@ static void {{prefix_lc}}_read_fctry(void)
         ESP_LOGW(TAG, "{{prefix_lc}}: the product id in fctry is not one — using the built-in id");
         s_{{prefix_lc}}_product[0] = '\0';
     }
-    if (s_{{prefix_lc}}_pop[0] && strlen(s_{{prefix_lc}}_pop) != 8) {
-        ESP_LOGW(TAG, "{{prefix_lc}}: the pairing code in fctry is not 8 characters — ignored");
+    if (s_{{prefix_lc}}_pop[0] && !{{prefix_lc}}_is_hex(s_{{prefix_lc}}_pop, 8)) {
+        ESP_LOGW(TAG, "{{prefix_lc}}: the pairing code in fctry is not 8 hex digits — ignored");
         s_{{prefix_lc}}_pop[0] = '\0';
+    }
+    if (s_{{prefix_lc}}_tag[0] && (!s_{{prefix_lc}}_pop[0] || !{{prefix_lc}}_is_hex(s_{{prefix_lc}}_tag, 4))) {
+        ESP_LOGW(TAG, "{{prefix_lc}}: no usable pairing code and tag in fctry — advertising no tag");
+        s_{{prefix_lc}}_tag[0] = '\0';
     }
 }

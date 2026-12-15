@@ -127,3 +127,31 @@ test('the firmware advertises the HOST\'s product id when the host names one', a
   assert.equal(result.productId, 'night-light-mwx6fbwl')
   assert.ok(readFileSync(join(outDir, 'components/app_config/include/app_config.h'), 'utf8').includes('#define APP_PRODUCT_ID          "night-light-mwx6fbwl"'))
 })
+
+test('the tag is advertised only beside a pairing code the board uses', async (t) => {
+  // A phone that reads a tag sends the code recorded for it; on a board running
+  // the random code every such try is a mismatch towards provisioning stopping.
+  const { gen } = setup(t)
+  const { read } = await gen(NIGHT_LIGHT)
+  const cpp = read('components/app_rainmaker/app_rainmaker.cpp')
+  // Read from fctry: a malformed code is dropped, and a tag without a usable code goes with it.
+  assert.ok(cpp.includes('!zc_identity_is_hex(s_zc_identity_pop, 8)'))
+  assert.ok(cpp.includes("if (s_zc_identity_tag[0] && (!s_zc_identity_pop[0] || !zc_identity_is_hex(s_zc_identity_tag, 4))) {"))
+  // The code refused by the network helper drops the tag too, before provisioning
+  // starts and adds the zc section.
+  const failed = cpp.indexOf('could not set the pairing code')
+  assert.ok(failed > 0)
+  const cleared = cpp.indexOf("s_zc_identity_tag[0] = '\\0';", failed)
+  assert.ok(cleared > failed && cleared < cpp.indexOf('app_network_start(zc_pop_type)'))
+  // The section counts the tag only when it is still there.
+  assert.ok(cpp.includes('size_t zc_n = s_zc_identity_tag[0] ? 3 : 2;'))
+})
+
+test('a product id that is not plain cannot break the config header', async (t) => {
+  // The fallback is the composition's id:, which can be edited by hand.
+  const { paths } = setup(t)
+  const outDir = join(paths.templatesDir, '..', 'out-quoted')
+  await eng.generate(paths, { product: { ...NIGHT_LIGHT, id: 'lamp "x"\\y\n1' }, board: null, outDir, chip: 'esp32c6' })
+  const header = readFileSync(join(outDir, 'components/app_config/include/app_config.h'), 'utf8')
+  assert.ok(header.includes('#define APP_PRODUCT_ID          "lamp \\"x\\"\\\\y\\x0a""1"'), header)
+})
