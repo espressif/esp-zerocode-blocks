@@ -188,7 +188,8 @@ pilot's product and differs: it carries `board.yaml` (an ESP32-C6-DevKitC-1,
 built on esp32c6 only), has no status LED, and is a colour light on the
 board's own RGB LED with its BOOT button, the last press reported to the app.
 All five get the identity every RainMaker product gets
-(`behaviors/zc_identity`). `night-light` was a Matter on/off light until the pilot took
+(`behaviors/zc_identity`) and answer `zc params` on the console for the
+studio's phone page (`behaviors/zc_params_console`). `night-light` was a Matter on/off light until the pilot took
 the id.
 
 47 of 53 device_type blocks carry `rainmaker_*` bindings (same-block
@@ -625,6 +626,11 @@ its product-specific drivers/device types:
 - `behaviors/console_heap_stats` — `heap` (per-region detail)
 - `behaviors/console_param_cmd` per stateful param — `<name> <value>` (bench override on the bus; actuator/setpoint params, not sensor params)
 - `behaviors/console_param_get` per stateful param — `get-<name>`
+
+Every RainMaker product also carries `behaviors/zc_params_console` — `zc params
+get|set|watch <tag> …`, the console face of the studio's phone page (its params
+as RainMaker's JSON, a set through RainMaker's own set-params handling, one
+`ZC1 {…}` line per answer). A framework default, silent until asked.
 
 The console base also ships 3 always-on built-ins (not blocks):
 `reboot`, `factory_reset`, `mem`.
