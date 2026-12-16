@@ -308,8 +308,8 @@ export async function generate(paths: GeneratorPaths, input: GenerateInput): Pro
     }
   }
   // The display block's typefaces serve a scene. A cards product keeps only
-  // the two weights app_display_font() / app_display_font_light() embed, and
-  // their licence; the rest would ride in every tree unread.
+  // what its CMakeLists embeds (two Outfit weights, the two icon styles) and
+  // their licences; the rest would ride in every tree unread.
   if (product.ui !== 'scene') {
     const fontsDir = path.join(outDir, 'components/app_display/fonts')
     for (const name of await fs.readdir(fontsDir).catch(() => [] as string[])) {
@@ -1734,8 +1734,12 @@ function mib(bytes: number): string {
  */
 
 /** What a cards tree keeps of the display block's fonts/: the weights its
- *  CMakeLists embeds for app_display_font(), and their licence. */
-const CARDS_FONT_FILES = new Set(['Outfit-Regular.ttf', 'Outfit-Light.ttf', 'OFL-Outfit.txt'])
+ *  CMakeLists embeds for app_display_font(), the icon fonts it embeds for
+ *  app_display_icon_font(), and their licences. */
+const CARDS_FONT_FILES = new Set([
+  'Outfit-Regular.ttf', 'Outfit-Light.ttf', 'OFL-Outfit.txt',
+  'MaterialSymbols-Outlined.ttf', 'MaterialSymbols-Filled.ttf', 'LICENSE-MaterialSymbols.txt',
+])
 
 /** Panel controllers that only accept a draw window on a pixel grid: X start
  *  and width on 4 pixels, Y on 2. Handed an unaligned edge, they snap the

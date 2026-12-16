@@ -19,6 +19,7 @@ What it verifies:
 It does NOT run the generator or a build — that's the engine's job (CI /
 scripts/test-product.sh). This is the fast, offline first line of defence.
 """
+import hashlib
 import pathlib
 import re
 import subprocess
@@ -611,6 +612,37 @@ for by in sorted(ROOT.glob('code_blocks/*/*/block.yml')):
         elif len(v) > 400:
             err(fid, f'facts.{k} is {len(v)} characters; keep a fact to one sentence (400 at most)')
 
+# The display framework's icon fonts (scripts/material_symbols.py): each TTF is
+# the one the manifest describes, app_display_icons.h names exactly the
+# manifest's icons at their codepoints, the Apache-2.0 text rides in the
+# component's NOTICE (what the platform's notice generator reads), and every
+# APP_ICON_* the framework's facts promise exists. A hand-edited header or a
+# font regenerated without its manifest would otherwise draw blanks.
+_app_display = ROOT / 'code_blocks/frameworks/display/components/app_display'
+_icons_manifest = _app_display / 'fonts' / 'MaterialSymbols.json'
+if _icons_manifest.is_file():
+    _fid = 'frameworks/display'
+    _m = json.loads(_icons_manifest.read_text())
+    for _name, _meta in (_m.get('files') or {}).items():
+        _f = _app_display / 'fonts' / _name
+        if not _f.is_file():
+            err(_fid, f'fonts/{_name} is in MaterialSymbols.json but missing; run scripts/material_symbols.py')
+        elif hashlib.sha256(_f.read_bytes()).hexdigest() != _meta.get('sha256'):
+            err(_fid, f'fonts/{_name} does not match MaterialSymbols.json; run scripts/material_symbols.py, never edit a font by hand')
+    _want = {f'APP_ICON_{n.upper()}': int(cp, 16) for n, cp in (_m.get('icons') or {}).items()}
+    _hdr = (_app_display / 'include' / 'app_display_icons.h').read_text()
+    _have = {}
+    for _mm in re.finditer(r'^#define (APP_ICON_\w+)\s+"((?:\\x[0-9A-Fa-f]{2})+)"', _hdr, re.M):
+        _have[_mm.group(1)] = ord(bytes.fromhex(_mm.group(2).replace('\\x', '')).decode('utf-8'))
+    if _have != _want:
+        err(_fid, 'include/app_display_icons.h does not match fonts/MaterialSymbols.json; run scripts/material_symbols.py')
+    if 'Material Symbols' not in (_app_display / 'NOTICE').read_text() or not (_app_display / 'fonts' / 'LICENSE-MaterialSymbols.txt').is_file():
+        err(_fid, 'the Material Symbols icons ship without their Apache-2.0 notice (app_display/NOTICE, fonts/LICENSE-MaterialSymbols.txt)')
+    _facts_text = (ROOT / 'code_blocks/frameworks/display/block.yml').read_text()
+    for _icon in sorted(set(re.findall(r'APP_ICON_\w+', _facts_text))):
+        if _icon not in _have:
+            err(_fid, f'block.yml names {_icon}, which app_display_icons.h does not define')
+
 # base_firmware/facts.yml: the facts every product's seed carries
 # (`firmwareFacts`), same shape as a block's, and every console command it
 # names is registered by the base console.
@@ -831,13 +863,6 @@ for sd in sorted(ROOT.glob('product_configurations/*/scenes')):
     if not (sd / 'main.json').exists():
         err(pid, 'scenes/: main.json is required (the firmware starts on the main scene)')
 
-if errors:
-    print('\n'.join(f'ERROR {e}' for e in errors))
-    print(f'\n{len(errors)} error(s)')
-    sys.exit(1)
-print(f'OK: {len(block_ids)} blocks, {len(baselines)} baselines, '
-      f'{len(list(ROOT.glob("product_configurations/*/product.yml")))} products — structurally valid')
-
 # INTERFACE: what a block's firmware creates as a PHONE sees it (zc-interface/1;
 # the platform derives interface.json from these declarations — esp-zerocode-ai
 # docs/contracts/device-app-contract.md). Declared, never parsed from the
@@ -898,10 +923,20 @@ for by in sorted(ROOT.glob('code_blocks/*/*/block.yml')):
     if not isinstance(rm, dict):
         err(owner, 'interface.rainmaker must be a mapping'); continue
     for k in rm:
-        if k not in {'device', 'params', 'events', 'services'}:
+        if k not in {'device', 'device_of', 'params', 'events', 'services'}:
             err(owner, f'interface.rainmaker: unknown key "{k}"')
     if 'device' in rm and not isinstance(rm['device'], str):
         err(owner, 'interface.rainmaker.device must be a string ("{{cfg.label}}" or "*")')
+    # device_of: the params go on the device an EARLIER instance created, named
+    # by that instance's prefix through one of this block's own params.
+    if 'device_of' in rm:
+        m = re.fullmatch(r'\{\{\s*cfg\.([A-Za-z0-9_]+)\s*\}\}', rm['device_of']) if isinstance(rm['device_of'], str) else None
+        if 'device' in rm:
+            err(owner, 'interface.rainmaker: declare device or device_of, not both')
+        elif not m:
+            err(owner, 'interface.rainmaker.device_of must be "{{cfg.<param>}}"')
+        elif m.group(1) not in (doc.get('params') or {}):
+            err(owner, f'interface.rainmaker.device_of names cfg.{m.group(1)}, which is not one of the block\'s params')
     ids = _check_if_params(owner, 'interface.rainmaker', rm['params']) if 'params' in rm else set()
     for i, e in enumerate(rm.get('events') or []):
         at = f'interface.rainmaker.events[{i}]'
@@ -921,7 +956,7 @@ for by in sorted(ROOT.glob('code_blocks/*/*/block.yml')):
             if not isinstance(svc, dict) or not isinstance(svc.get('name'), str):
                 err(owner, f'{at}: needs a name'); continue
             _check_if_params(owner, at, svc.get('params') or [])
-    if bd.parent.name in ('frameworks',) and 'device' in rm:
+    if bd.parent.name in ('frameworks',) and ('device' in rm or 'device_of' in rm):
         err(owner, 'interface.rainmaker.device: a framework block declares services, not a device')
 
 # A generated device-data key (source: generated) is the flash form's to mint:
@@ -934,8 +969,11 @@ for by in sorted(ROOT.glob('code_blocks/*/*/block.yml')):
         if not isinstance(k, dict):
             continue
         src = k.get('source')
-        if src not in (None, 'user', 'generated'):
-            err(owner, f'device_data key "{k.get("key")}": source must be user or generated')
+        if src not in (None, 'user', 'generated', 'product'):
+            err(owner, f'device_data key "{k.get("key")}": source must be user, generated or product')
+        if src == 'product':
+            if k.get('type', 'data') != 'data' or k.get('encoding') != 'string' or 'default' in k or k.get('required') is False:
+                err(owner, f'device_data key "{k.get("key")}": a product key is data/string, required, with no default')
         if src == 'generated':
             if k.get('generate') not in ('hex4', 'hex8', 'hex16', 'hex32'):
                 err(owner, f'device_data key "{k.get("key")}": a generated key needs generate = hex4 | hex8 | hex16 | hex32')
@@ -943,3 +981,10 @@ for by in sorted(ROOT.glob('code_blocks/*/*/block.yml')):
                 err(owner, f'device_data key "{k.get("key")}": a generated key is data/string, required, with no default')
         elif 'generate' in k:
             err(owner, f'device_data key "{k.get("key")}": generate is only for a generated key')
+
+if errors:
+    print('\n'.join(f'ERROR {e}' for e in errors))
+    print(f'\n{len(errors)} error(s)')
+    sys.exit(1)
+print(f'OK: {len(block_ids)} blocks, {len(baselines)} baselines, '
+      f'{len(list(ROOT.glob("product_configurations/*/product.yml")))} products — structurally valid')
