@@ -1,0 +1,15 @@
+description: >-
+  The product's RainMaker params on the device console, for the phone page in
+  the ZeroCode studio: `zc params get <tag>` prints every param as JSON,
+  `zc params set <tag> '<json>'` writes params through RainMaker's own
+  set-params handling (the path a phone's cloud or local-control write takes,
+  so the device's write callbacks run as for a phone), and `zc params watch
+  <tag> on|off` prints the params again each time one changes. Every answer is
+  one line that starts with `ZC1 `. Silent until asked: nothing is printed and
+  nothing runs until a command arrives. A default of every RainMaker product.
+  The wire format is esp-zerocode-ai docs/contracts/device-app-contract.md.
+
+requires_frameworks: [rainmaker]
+
+facts:
+  console: "The device answers `zc params` on its console so the studio's phone page can drive the virtual device the way the phone app drives the real one. It prints nothing until asked."
