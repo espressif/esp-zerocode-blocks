@@ -1,28 +1,25 @@
 description: >-
   BMI270 6-axis IMU (accelerometer + gyroscope) over I2C — publishes tilt
-  orientation, a motion flag and a knock event. The ESP-Mosaico's onboard IMU
-  (board_device: imu_sensor); depends on an I2C bus on its port.
+  orientation, a motion flag and a knock event. Depends on an I2C bus on its
+  port.
 
 # WHAT THIS PUBLISHES, and why not raw axes: the driver param bus carries
 # scalars, and six raw 16-bit axes at 100 Hz is a firehose no device type can
 # bind to. What products actually want from an IMU is "is it moving" and "which
 # way up is it", so that is what this reports — motion as a debounced bool,
-# orientation as an enum, plus a knock as an event for a tap or two boards
-# snapping together. Raw streaming belongs to a future block that owns its
+# orientation as an enum, plus a knock as an event for a short impact. Raw
+# streaming belongs to a future block that owns its
 # own transport.
 #
 # THE CONFIGURATION UPLOAD IS REQUIRED. The part stays in suspend mode after
 # every power-on or soft reset until Bosch's 8 KB configuration file is written
 # to it (datasheet BST-BMI270-DS000 §4.4), and that includes the accelerometer:
-# skipped, the data registers read 0 on a real ESP-Mosaico and every reading
-# looked like a 1000 mg movement. The upload comes from Bosch's Sensor API
-# (espressif2022/bmi270, BSD-3-Clause), the same component the Mosaico board
-# pack's own imu_sensor device uses (board_device).
+# skipped, the data registers read 0 and every reading looked like a 1000 mg
+# movement. The upload comes from Bosch's Sensor API (espressif2022/bmi270,
+# BSD-3-Clause).
 #
-# ESP-Mosaico (v1.2): 0x69 on the shared I2C0 bus (SDA 56 / SCL 3), SENSOR_INT on
-# GPIO2. The interrupt line is not used here — polling costs almost nothing and
-# avoids owning an ISR (and the virtual board's part drives no interrupt pin).
-# Verified on esp-emu; NOT yet hardware-verified.
+# The interrupt line is not used — polling costs almost nothing and avoids
+# owning an ISR.
 
 cmake_priv_requires:
   app_driver: [esp_driver_i2c, esp_timer, espressif2022__bmi270, espressif__i2c_bus]
@@ -59,12 +56,12 @@ params:
     type: string
     default: ""
     description: >-
-      The board's own BMI270 device in its board_devices.yaml (imu_sensor on
-      the ESP-Mosaico). Set it on a board that declares one: the board manager
+      The name of the board's own BMI270 device in its board_devices.yaml.
+      Set it on a board that declares one: the board manager
       brings the part up, configuration upload included. Empty: the block
       uploads the configuration itself, as for a breakout wired to a devkit.
   i2c_port:  { type: int, default: 0 }
-  i2c_address: { type: int, default: 0x69, description: 0x69 on the Mosaico; 0x68 with SDO low }
+  i2c_address: { type: int, default: 0x69, description: 0x69 with SDO high, 0x68 with SDO low }
   poll_interval_ms: { type: int, default: 100 }
   motion_threshold_mg:
     type: int

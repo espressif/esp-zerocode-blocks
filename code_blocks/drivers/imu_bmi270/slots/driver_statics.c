@@ -101,7 +101,7 @@ static void {{prefix_lc}}_bmi_delay_us(uint32_t period_us, void *intf_ptr)
 }
 
 /* Orientation from the gravity vector: whichever axis carries most of 1 g, and
- * its sign. Deliberately coarse — the point is "which way is the panel facing",
+ * its sign. Deliberately coarse — the point is "which way up is it",
  * not a quaternion. Returns the block.yml enum. */
 static uint8_t {{prefix_lc}}_orientation(int32_t x_mg, int32_t y_mg, int32_t z_mg)
 {
@@ -164,7 +164,7 @@ static bool {{prefix_lc}}_bring_up(void)
     }
     s_{{prefix_lc}}_force_upload = false;
     /* Accelerometer on, gyro and temperature off: nothing here reads them, and
-       leaving them off saves the power an always-on panel cares about. */
+       leaving them off saves power. */
     /* Advanced power save OFF first. PWR_CONF resets to 0x03, and with
        adv_power_save set the part needs >= 450 us between register writes —
        the back-to-back ACC_CONF/ACC_RANGE pair below could drop the range
@@ -251,7 +251,7 @@ static void {{prefix_lc}}_poll_cb(void *arg)
     /* Motion and knocks from the MAGNITUDE's deviation from 1 g, not from
      * per-axis deltas: a board sitting still reads ~1000 mg however it is
      * oriented, so this needs no reference sample and does not false-trigger
-     * when someone simply turns the panel around. */
+     * when someone simply turns the device around. */
     int64_t mag_sq = (int64_t)x_mg * x_mg + (int64_t)y_mg * y_mg + (int64_t)z_mg * z_mg;
     int64_t now_ms = esp_timer_get_time() / 1000;
     (void)mag_sq; (void)now_ms;   /* a product may bind neither motion nor knock */
