@@ -7,5 +7,5 @@
 idf_component_register(
     SRCS "app_rainmaker.cpp"
     INCLUDE_DIRS "include"
-    PRIV_REQUIRES espressif__esp_rainmaker espressif__rmaker_app_network espressif__network_provisioning esp_event app_driver app_config
+    PRIV_REQUIRES espressif__esp_rainmaker espressif__rmaker_app_network espressif__network_provisioning esp_event nvs_flash esp_app_format app_driver app_config
 )

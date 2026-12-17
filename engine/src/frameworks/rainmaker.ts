@@ -132,6 +132,9 @@ esp_err_t app_rainmaker_init(void)
     }
 
 ${devCalls.join('\n')}
+
+    /* The standard service every product gets: the time zone the phone sets. */
+    esp_rmaker_timezone_service_enable();
 ${nodeAttributes(rendered)}
     /* Node-level features contributed by behavior blocks (OTA, services, …) */
 ${collectSlot(rendered, 'rainmaker_node_init', 4)}
@@ -186,7 +189,7 @@ export const rainmakerGlue: FrameworkGlue = {
       out.push({ path: 'components/app_rainmaker/CMakeLists.txt', content: `idf_component_register(
     SRCS "app_rainmaker.cpp"
     INCLUDE_DIRS "include"
-    PRIV_REQUIRES espressif__esp_rainmaker espressif__rmaker_app_network espressif__network_provisioning esp_event app_driver app_config
+    PRIV_REQUIRES espressif__esp_rainmaker espressif__rmaker_app_network espressif__network_provisioning esp_event nvs_flash esp_app_format app_driver app_config
 )
 ` })
     }
