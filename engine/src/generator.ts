@@ -93,6 +93,12 @@ export interface GeneratorPaths extends CatalogPaths {
 export interface GenerateInput {
   product: Product
   outDir: string
+  /** The ZeroCode product id the firmware advertises as its identity
+   *  (APP_PRODUCT_ID — behaviors/zc_identity; the contract is esp-zerocode-ai
+   *  docs/contracts/device-app-contract.md). The host passes its own id: the
+   *  composition's `id:` is the catalog product it was copied from, which is
+   *  not the product the phone knows. Omitted, the composition's id. */
+  productId?: string
   /** The hardware this INSTANCE runs on — a parsed board.yaml, or null for
    *  none. A separate input because the board is not a property of the catalog
    *  entry: the same product is a bare module for one person and a devkit for
@@ -327,7 +333,7 @@ export async function generate(paths: GeneratorPaths, input: GenerateInput): Pro
   )
   await writeFileMk(
     path.join(outDir, 'components/app_config/include/app_config.h'),
-    genAppConfigH(product, rendered),
+    genAppConfigH(product, rendered, input.productId ?? product.id),
   )
   await writeFileMk(
     path.join(outDir, 'components/app_driver/app_driver.cpp'),
@@ -634,7 +640,7 @@ export async function generate(paths: GeneratorPaths, input: GenerateInput): Pro
   const warnings = rendered.filter(r => r.bmgrFallback).map(r => r.bmgrFallback!)
   const reactions = collectReactions(rendered, product.frameworks ?? [])
   return {
-    productId: product.id,
+    productId: input.productId ?? product.id,
     outDir,
     blocks: product.instances.map(i => i.block),
     deviceData: deviceData.rows,
@@ -960,7 +966,7 @@ typedef void (*app_driver_notify_cb_t)(
 `
 }
 
-function genAppConfigH(product: Product, rendered: RenderedInstance[]): string {
+function genAppConfigH(product: Product, rendered: RenderedInstance[], productId: string = product.id): string {
   const meta = product.product_metadata ?? {}
   return `#pragma once
 
@@ -968,7 +974,23 @@ ${collectSlot(rendered, 'config_defines')}
 
 #define APP_PRODUCT_NAME        "${meta.product_name ?? product.name}"
 #define APP_VENDOR_NAME         "${meta.vendor_name ?? 'ZeroCode AI'}"
+/* The ZeroCode product id — what a device advertises as its identity
+ * (behaviors/zc_identity; the contract is esp-zerocode-ai
+ * docs/contracts/device-app-contract.md). */
+#define APP_PRODUCT_ID          ${cStringLiteral(productId)}
 `
+}
+
+/** `s` as a C string literal. The host's ids are plain, but the fallback is the
+ *  composition's `id:`, which a writer or the person can edit: a quote or a
+ *  backslash in it must not end the literal early or break the build. A
+ *  control character becomes a `\xNN` escape, closed off (`""`) so the next
+ *  character is never read as more hex digits. */
+export function cStringLiteral(s: string): string {
+  const body = s
+    .replace(/[\\"]/g, (c) => `\\${c}`)
+    .replace(/[\x00-\x1f\x7f]/g, (c) => `\\x${c.charCodeAt(0).toString(16).padStart(2, '0')}""`)
+  return `"${body}"`
 }
 
 function genAppDriverCpp(rendered: RenderedInstance[]): string {
