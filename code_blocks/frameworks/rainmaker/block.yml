@@ -1,4 +1,4 @@
-description: ESP RainMaker protocol — cloud-connected node, phone-app provisioning (BLE/SoftAP)
+description: ESP RainMaker protocol — cloud-connected node, phone-app provisioning (BLE/SoftAP), local control on the same Wi-Fi (esp_local_ctrl, Security 1)
 # Every product with this framework carries its identity: the product id and
 # build on the provisioning link and as node attributes, and the pairing code
 # the flash form wrote (behaviors/zc_identity).
@@ -49,7 +49,9 @@ facts:
   pairing_window: "If the device is not set up within 30 minutes of powering up, setup stops until it is restarted."
   cloud_identity: "No certificate or cloud account is prepared by hand: the device gets its own cloud identity during setup."
   in_the_app: "Each part of the product (light, plug, sensor…) appears as its own tile named after its label, renameable in the app; switches, remotes and scene buttons have no RainMaker form and do not appear."
-  offline: "The app reaches the device only through the RainMaker cloud (no local control, schedules or scenes), so app control needs internet, while the device's own buttons and rules keep working offline."
+  offline: "A phone on the same Wi-Fi can control the device directly, without the cloud; away from that Wi-Fi the app goes through the RainMaker cloud and needs internet; the framework adds no schedules or scenes, and the device's own buttons and rules keep working offline."
+  local_control: "Once set up, the device serves ESP local control on its Wi-Fi (esp_local_ctrl over HTTP on port 8080, announced by mDNS as _esp_local_ctrl._tcp with its node id), each session secured with Security 1 by a proof-of-possession code."
+  local_control_code: "The local-control code is 8 random hex characters the device makes once and keeps until a factory reset, and it is published in the node's Local Control service, so everyone the device is shared with in RainMaker can read it and control the device on the local Wi-Fi."
   time: "Once online, the device knows the real time of day."
   restored_state: "A device's on/off shown in the app is restored and applied again at power-up, so the last command repeats after a power cut; a momentary action from the app (a door-opener press, a feed) is a setting tile of the product's own instead, which is never replayed."
   own_settings: "The product's own settings and readings — a mode switch, a limit, a time of day for a schedule (shown as HH:MM text) — can each appear in the app as a tile of their own; a value set there is kept by the product, and nothing set in the app is replayed by itself at the next power-up."

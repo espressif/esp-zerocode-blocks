@@ -8,3 +8,14 @@ CONFIG_BT_NIMBLE_ENABLED="y"
 # FreeRTOS timer task; with ESP-IDF's PSA crypto a TLS send overflows the 2 KB
 # default there ("Stack protection fault" in Tmr Svc, 5 s after connecting).
 CONFIG_FREERTOS_TIMER_TASK_STACK_DEPTH=4096
+# Local control on the Wi-Fi (esp_local_ctrl over HTTP on port 8080, found by
+# mDNS as _esp_local_ctrl._tcp), started by esp_rmaker_start() once the device
+# is on the network, so a phone on the same Wi-Fi controls it without the
+# cloud. Security 1: a session keyed by the proof of possession (PoP) the
+# firmware makes once and keeps in NVS, published in the node's "Local Control"
+# service — readable from the cloud by everyone the node is shared with. A new
+# PoP only after a factory reset (NVS erased). Mutually exclusive with
+# CONFIG_ESP_RMAKER_ON_NETWORK_CHAL_RESP_ENABLE (one protocomm_httpd), which
+# stays off: it needs challenge-response, disabled above.
+CONFIG_ESP_RMAKER_LOCAL_CTRL_AUTO_ENABLE="y"
+CONFIG_ESP_RMAKER_LOCAL_CTRL_SECURITY_1="y"
