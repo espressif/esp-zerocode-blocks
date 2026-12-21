@@ -13,3 +13,5 @@ requires_frameworks: [rainmaker]
 
 facts:
   console: "The device answers `zc params` on its console so the studio's phone page can drive the virtual device the way the phone app drives the real one. It prints nothing until asked."
+  set_checked: "A `zc params set` that names a device or param the product does not have, a read-only param or a value of the wrong type is refused with a reason and changes nothing; a set the console line cannot hold (over 4096 characters) is refused as too long."
+  watch_reset: "Watching is not kept across a restart: after the normal ESP-IDF boot output on the console, `zc params watch <tag> on` has to be sent again."
