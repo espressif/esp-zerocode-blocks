@@ -1,0 +1,16 @@
+## The camera's dependencies.
+##
+## WHY THIS IS A COMPONENT-LEVEL MANIFEST, not the block's own sidecar: the
+## assembler folds a block-root idf_component.yml into block.yml as scalar
+## "name: version" pairs, which destroys path: / rules: (CLAUDE.md pitfall #7).
+## A component-level manifest is copied verbatim with the components/ subtree
+## and honoured exactly as main/idf_component.yml would be.
+##
+## The camera IS media_stream's capture pump (see zc_camera.cpp), so every
+## vision product depends on it and needs KVS_SDK_PATH exported before idf.py
+## runs — an unset variable fails resolution with "Environment variable
+## KVS_SDK_PATH is not set".
+dependencies:
+  media_stream:
+    path: ${KVS_SDK_PATH}/components/media_stream
+    version: "*"

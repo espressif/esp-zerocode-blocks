@@ -114,11 +114,28 @@ pick_for_block() {
   # (the ES8311 codec is the case: it is the Mosaico's audio and nowhere else).
   # Fall back to the board product, which the caller builds on the chips it
   # declares. Returning nothing here would quietly leave the block untested.
+  # A framework none of whose products is chip-portable (vision: every camera
+  # product names its board) is matched by its `frameworks:` line here too —
+  # one product per chip they are built on first (the caller builds that chip),
+  # so a camera change compiles every chip its products are built on, not
+  # whichever product sorts first.
   if [ -z "$best" ]; then
+    local chips_seen=""
     for d in product_configurations/*/; do
-      grep -q '^ci_chips:' "$d/product.yml" 2>/dev/null || continue
-      if grep -qE "block: *$blk( |$)" "$d/product.yml" 2>/dev/null; then
-        best="$(basename "$d")"; break
+      local first
+      first="$(grep -m1 '^ci_chips:' "$d/product.yml" 2>/dev/null | sed 's/ci_chips: *//; s/[][]//g' | tr -d ' ' | cut -d, -f1)"
+      [ -z "$first" ] && continue
+      case " $chips_seen " in *" $first "*) continue ;; esac
+      local hit=0
+      if [ -n "$fw" ]; then
+        local line
+        line="$(grep -m1 '^frameworks:' "$d/product.yml" 2>/dev/null | sed 's/frameworks: *//; s/[][]//g' | tr -d ' ')"
+        case ",$line," in *",$fw,"*) hit=1 ;; esac
+      fi
+      [ $hit -eq 0 ] && grep -qE "block: *$blk( |$)" "$d/product.yml" 2>/dev/null && hit=1
+      if [ $hit -eq 1 ]; then
+        chips_seen="$chips_seen $first"
+        best="${best:+$best }$(basename "$d")"
       fi
     done
   fi
@@ -130,11 +147,13 @@ while read -r d; do
   [ -n "$d" ] && [ -d "product_configurations/$d" ] && PICKED="$PICKED $d"
 done < <(echo "$CHANGED" | sed -n 's|^product_configurations/\([^/]*\)/.*|\1|p' | sort -u)
 
+# A block is code_blocks/<kind>/<name>: a file anywhere under it (slots/, a
+# framework's components/<component>/...) is a change to that block.
 while read -r blk; do
   [ -z "$blk" ] && continue
   rep="$(pick_for_block "$blk")"
   [ -n "$rep" ] && PICKED="$PICKED $rep"
-done < <(echo "$CHANGED" | sed -n 's|^code_blocks/\(.*\)/[^/]*$|\1|p' | sed 's|/slots$||' | sort -u)
+done < <(echo "$CHANGED" | sed -n 's|^code_blocks/\([^/]*/[^/]*\)/.*|\1|p' | sort -u)
 
 # A changed baseline: one product that includes it, same reasoning.
 while read -r bl; do

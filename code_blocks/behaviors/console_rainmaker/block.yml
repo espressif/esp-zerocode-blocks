@@ -1,0 +1,33 @@
+description: "Console commands for RainMaker nodes — wifi-reset and get-node-id, as esp-rainmaker's own console names them, minus the second REPL. The factory reset is base_firmware's factory_reset."
+
+# A default of frameworks/rainmaker: every RainMaker product gets it unless it
+# lists it itself or names it in `exclude:`. Contributes rainmaker_* slots, so
+# the commands land in app_rainmaker.cpp where the RainMaker APIs already are —
+# no extra managed dependency, and nothing is built into non-RainMaker products.
+#
+# ── WHY NOT esp_rmaker_console_init() ────────────────────────────────────
+# esp-rainmaker ships its own console (esp_rmaker_console_init), but it creates a
+# SECOND esp_console REPL. base_firmware already owns the console via
+# app_console_init(), and two REPLs on one UART/USB channel fight over stdin.
+# So these register through app_console_register_cmd() instead — the same
+# approach frameworks/zigbee uses for `zb-bind`.
+#
+# Registration happens from a rainmaker_node_init slot, which the generated
+# app_rainmaker_init() runs before esp_rmaker_start(). Registering before the
+# REPL exists is fine: esp_console_cmd_register() has no init precondition.
+#
+# ── COMMAND NAMES ────────────────────────────────────────────────────────
+# Hyphenated, matching esp-rainmaker's own (`wifi-reset`, `get-node-id`)
+# rather than underscored spellings, so muscle memory carries across. The
+# factory reset is base_firmware's `factory_reset` (app_utils_factory_reset()),
+# not a RainMaker command.
+
+params:
+  reset_delay_seconds:
+    type: int
+    default: 2
+    description: "Seconds before wifi-reset clears the credentials"
+  reboot_delay_seconds:
+    type: int
+    default: 2
+    description: "Seconds before the reboot that follows wifi-reset"

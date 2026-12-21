@@ -1,0 +1,21 @@
+menu "Vision (app_vision)"
+
+    config APP_VISION_CAMERA_BUS_FROM_BOARD
+        bool "The camera shares its control bus with the board manager"
+        default n
+        help
+            Set by the generator for a board whose camera is brought up from the
+            board definition (no esp-bsp board): the camera's sensor-control
+            (SCCB) I2C bus is the board manager's peripheral of that name, shared
+            with whatever else sits on it, instead of a second master opened by
+            media_stream.
+
+    config APP_VISION_CAMERA_BOARD_BUS
+        string "Board-manager I2C peripheral the camera uses"
+        depends on APP_VISION_CAMERA_BUS_FROM_BOARD
+        default "i2c_master"
+        help
+            The board_peripherals.yaml name of the I2C bus the camera's sensor
+            sits on.
+
+endmenu

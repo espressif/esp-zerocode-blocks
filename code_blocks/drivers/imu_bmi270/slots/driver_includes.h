@@ -8,4 +8,7 @@
 #include <driver/i2c_master.h>
 #include <esp_timer.h>
 #include <stdlib.h>
+#include <string.h>
+#include <bmi270.h>
 #include <esp_rom_sys.h>
+#include <math.h>

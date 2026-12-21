@@ -304,3 +304,14 @@ test('a board file missing selected/chip is refused, not half-honoured', () => {
   const b = parseBoardYaml('schema: zc-board/1\nselected: esp32-c6-devkitc-1\nchip: esp32c6\nbmgr:\n  board: esp32_c6_devkitc_1\n  resolved_from: exact\n')
   assert.deepEqual(b, { selected: 'esp32-c6-devkitc-1', chip: 'esp32c6', schema: 'zc-board/1', bmgr: { board: 'esp32_c6_devkitc_1', resolved_from: 'exact' } })
 })
+
+test('the board decides the console choice, and only the choice: its other settings stay the product\'s', async (t) => {
+  const { paths, outDir } = scaffold(t)
+  writeFileSync(join(paths.boardsDir, 'pack_one', 'demo_board', 'sdkconfig.defaults.board'),
+    '# demo board\nCONFIG_ESPTOOLPY_FLASHSIZE_4MB=y\nCONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y\n')
+  const extra = { CONFIG_ESP_CONSOLE_UART_DEFAULT: 'y', CONFIG_ESP_CONSOLE_UART_BAUDRATE: '921600' }
+  await generate(paths, { product: product({ partition_table: 't4mb', extra_sdkconfig: extra }), board: boardFile('demo_board'), chip: 'esp32c3', outDir })
+  const out = readFileSync(join(outDir, 'sdkconfig.defaults'), 'utf-8')
+  assert.ok(!out.includes('CONFIG_ESP_CONSOLE_UART_DEFAULT'), 'the board\'s console choice wins')
+  assert.ok(out.includes('CONFIG_ESP_CONSOLE_UART_BAUDRATE=921600'), 'a setting beside the choice is not the board\'s')
+})

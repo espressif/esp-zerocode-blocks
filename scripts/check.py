@@ -15,6 +15,7 @@ What it verifies:
   - product.yml instances reference blocks that exist here
   - `- include: <name>` resolves to baselines/<name>.yml
   - ids/dirs line up; assembly (scripts/assemble_blocks.py) succeeds
+  - component headers that declare functions carry `extern "C"` guards
 
 It does NOT run the generator or a build — that's the engine's job (CI /
 scripts/test-product.sh). This is the fast, offline first line of defence.
@@ -91,9 +92,35 @@ for bj in sorted(ROOT.glob('code_blocks/*/*/block.yml')):
                     err(bid, f'requires_frameworks names "{f}", which is not a framework')
                 elif bid == f'frameworks/{f}':
                     err(bid, 'requires_frameworks names the framework itself')
+    # enum_by: a param's allowed values per value of another param, which
+    # must exist and name only values that param can take.
+    for name, spec in (d.get('params') or {}).items():
+        by = (spec or {}).get('enum_by') if isinstance(spec, dict) else None
+        if by is None:
+            continue
+        other = (d.get('params') or {}).get(by.get('param')) if isinstance(by, dict) else None
+        if not (isinstance(by, dict) and other is not None and isinstance(by.get('values'), dict)
+                and all(isinstance(v, list) and all(isinstance(x, str) for x in v) for v in by['values'].values())):
+            err(bid, f'params.{name}.enum_by must be {{ param: <another param>, values: {{ <its value>: [<allowed>, …] }} }}')
+        elif other.get('enum') and set(by['values']) - set(other['enum']):
+            err(bid, f'params.{name}.enum_by names {sorted(set(by["values"]) - set(other["enum"]))}, which {by["param"]} cannot be')
     for name, spec in (d.get('driver_params') or {}).items():
         if not isinstance(spec, dict) or 'type' not in spec:
             err(bid, f'driver_param "{name}" needs a type')
+    # An instance block's sdkconfig may name its own cfg (`{{cfg.sensor}}`,
+    # rendered per instance); a name it does not declare fails generation.
+    if rel.parts[0] != 'frameworks':
+        for k, v in (d.get('sdkconfig') or {}).items():
+            for ref in re.findall(r'\{\{\s*([^}]+?)\s*\}\}', f'{k} {v}'):
+                if ref == '/if':
+                    continue
+                ref = ref[3:].strip() if ref.startswith('#if') else ref
+                if not (ref.startswith('cfg.') and ref[4:] in (d.get('params') or {})):
+                    err(bid, f'sdkconfig {k}: {{{{{ref}}}}} is not one of the block\'s params (cfg.<param>)')
+                else:
+                    spec = (d.get('params') or {})[ref[4:]] or {}
+                    if not (spec.get('required') or 'default' in spec):
+                        err(bid, f'sdkconfig {k}: {{{{{ref}}}}} names a param with no default that is not required — a product leaving it out fails generation')
     slots = bj.parent / 'slots'
     slot_names: set[str] = set()
     slot_text: dict[str, str] = {}
@@ -194,10 +221,7 @@ for bj in sorted(ROOT.glob('code_blocks/*/*/block.yml')):
     # driver_init, so blessing them as providers would bless a race — they are
     # deliberately outside the bus contract in both directions.
     # See CLAUDE.md → Shared buses ("Two things this deliberately does NOT do").
-    # camera_motion_v4l2 is the same shape in a vision node-init slot: it adopts
-    # an existing bus on its SCCB port, else esp_video creates one.
-    BUS_EXEMPT = {'drivers/display_touch_cst9220', 'drivers/display_touch_ft5x06',
-                  'drivers/camera_motion_v4l2'}
+    BUS_EXEMPT = {'drivers/display_touch_cst9220', 'drivers/display_touch_ft5x06'}
     bus_users = sorted(n for n in slot_names if BUS_CALLS.search(slot_text[n]))
     if bus_users and bid not in BUS_EXEMPT and not (d.get('requires_bus') or d.get('provides_bus')):
         err(bid, f'slots/{bus_users[0]} performs bus transactions but the block declares '
@@ -318,6 +342,15 @@ for bj in sorted(ROOT.glob('code_blocks/*/*/block.yml')):
                 if not pb:
                     err(bid, 'bmgr.device_param needs bmgr.provided_by — a board device '
                              'is matched by TYPE and only then fetched by name')
+            facts = bmgr.get('device_facts')
+            if facts is not None:
+                # Copied from the BOUND device: without device_param there is
+                # none, and the engine would skip them without a word.
+                if dp is None:
+                    err(bid, 'bmgr.device_facts needs bmgr.device_param — the facts '
+                             'are read from the board device it names')
+                if not isinstance(facts, dict) or any(k not in (d.get('params') or {}) for k in facts):
+                    err(bid, f'bmgr.device_facts must map params keys to device config keys (got {facts!r})')
             for g in bmgr.get('requires') or []:
                 if not isinstance(g, dict) or {'cfg', 'equals', 'reason'} - set(g):
                     err(bid, f'bmgr.requires entry needs cfg/equals/reason: {g!r}')
@@ -681,6 +714,91 @@ for by in sorted(ROOT.glob('code_blocks/frameworks/*/block.yml')):
             if any(f.name.startswith(f'{fw}_') for f in (dt / 'slots').glob('*')):
                 err(f'frameworks/{fw}', f'facts.{k} says "{human}" is not carried, but device_types/{dt.name} has {fw}_* slots')
 
+# FRAME ROUTES: every block's frame_source / frame_sink declaration, checked
+# here rather than only when a product routes it (engine/src/frame-routes.ts
+# checks the routed ends). Keys, required strings and formats mirror the engine;
+# a max_raw key a block or framework sidecar sets must equal its default, since
+# the validator reads only the product's own keys.
+FRAME_FORMATS = {'rgb565', 'rgb565_be', 'rgb888', 'gray8', 'h264', 'h265', 'mjpeg'}
+FRAME_DECL = {
+    'frame_source': ({'symbol', 'header', 'component'}, {'formats', 'max_raw'}),
+    'frame_sink': ({'show', 'header', 'component'}, {'formats', 'width', 'height', 'fps', 'active', 'needs_route'}),
+}
+max_raw_keys = {}
+for by in sorted(ROOT.glob('code_blocks/*/*/block.yml')):
+    d = yaml.safe_load(by.read_text()) or {}
+    bid = f'{by.parent.parent.name}/{by.parent.name}'
+    for side, (need, opt) in FRAME_DECL.items():
+        decl = d.get(side)
+        if decl is None:
+            continue
+        if not isinstance(decl, dict):
+            err(bid, f'{side} must be a map')
+            continue
+        for k in sorted(set(decl) - need - opt):
+            err(bid, f'{side}: unknown key "{k}" (known: {", ".join(sorted(need | opt))})')
+        for k in sorted(need):
+            if not isinstance(decl.get(k), str) or not decl[k].strip():
+                err(bid, f'{side}: "{k}" is required (a string)')
+        fmts = decl.get('formats')
+        if fmts is not None:
+            if not isinstance(fmts, list) or not fmts:
+                err(bid, f'{side}: formats must be a non-empty list')
+            else:
+                for f in fmts:
+                    if f not in FRAME_FORMATS:
+                        err(bid, f'{side}: unknown frame format "{f}" (one of {", ".join(sorted(FRAME_FORMATS))})')
+        mr = decl.get('max_raw') if side == 'frame_source' else None
+        if mr is not None:
+            if not isinstance(mr, dict) or not isinstance(mr.get('default'), int):
+                err(bid, 'frame_source.max_raw needs a whole-number default')
+                continue
+            parts = [mr]
+            minus = mr.get('minus')
+            if isinstance(minus, dict):
+                if not isinstance(minus.get('default'), int) or not isinstance(minus.get('plus', 0), int):
+                    err(bid, 'frame_source.max_raw.minus needs a whole-number default (and plus)')
+                parts.append(minus)
+            elif minus is not None and not isinstance(minus, int):
+                err(bid, 'frame_source.max_raw.minus must be a number or { sdkconfig, default, plus }')
+            for part in parts:
+                key = part.get('sdkconfig')
+                if key is not None:
+                    if not (isinstance(key, str) and key.startswith('CONFIG_')):
+                        err(bid, f'frame_source.max_raw: sdkconfig "{key}" is not a CONFIG_ key')
+                    elif isinstance(part.get('default'), int):
+                        max_raw_keys[key] = (bid, part['default'])
+for key, (owner, default) in sorted(max_raw_keys.items()):
+    for by in sorted(ROOT.glob('code_blocks/*/*/block.yml')):
+        bid = f'{by.parent.parent.name}/{by.parent.name}'
+        set_in = [((yaml.safe_load(by.read_text()) or {}).get('sdkconfig') or {}).get(key)]
+        for side in sorted(by.parent.glob('sdkconfig.*')):
+            for line in side.read_text().splitlines():
+                m = re.match(rf'^\s*{re.escape(key)}=(.*)$', line)
+                if m:
+                    set_in.append(m.group(1))
+        for v in set_in:
+            if v is not None and str(v).strip().strip('"') != str(default):
+                err(bid, f'sets {key}={v}, but {owner}\'s frame_source.max_raw counts its room from '
+                         f'default {default}: change both together')
+
+# REPLACES: a block may name the removed blocks it took over, so a product still
+# listing one is pointed at it. A name that is still a block was not removed.
+for by in sorted(ROOT.glob('code_blocks/*/*/block.yml')):
+    rep = (yaml.safe_load(by.read_text()) or {}).get('replaces')
+    if rep is None:
+        continue
+    bid = f'{by.parent.parent.name}/{by.parent.name}'
+    if not isinstance(rep, list) or not all(isinstance(r, str) for r in rep):
+        err(bid, '`replaces` must be a list of block ids')
+        continue
+    for r in rep:
+        if (ROOT / 'code_blocks' / r / 'block.yml').is_file():
+            err(bid, f'replaces: "{r}" is still a block — only a removed block can be replaced')
+    note = (yaml.safe_load(by.read_text()) or {}).get('replaces_note')
+    if note is not None and not (isinstance(note, str) and note.strip()):
+        err(bid, '`replaces_note` must be a sentence')
+
 # INCOMPATIBLE_FRAMEWORKS: a framework block may name frameworks that cannot
 # share a product with it. A name that is not a framework never matches, and
 # the pair it meant is silently allowed — catch the typo here, at the block.
@@ -777,6 +895,38 @@ for bd in sorted((ROOT / 'code_blocks' / 'frameworks').iterdir()):
     if pt is not None and not (ROOT / 'code_blocks' / 'partition-tables' / str(pt) / 'partitions.csv').is_file():
         err(f'frameworks/{bd.name}', f'partition_table: "{pt}" is not a bundled partition table (code_blocks/partition-tables/)')
 
+    # BOARD-DERIVED SDKCONFIG: device type -> sub_type (or *) -> CONFIG_ key ->
+    # literal or {{path}} into the board device (see boardDerivedSdkconfig).
+    bds = fd.get('board_device_sdkconfig')
+    if bds is not None:
+        ok = isinstance(bds, dict) and all(
+            isinstance(subs, dict) and all(
+                isinstance(keys, dict) and all(isinstance(k, str) and k.startswith('CONFIG_') for k in keys)
+                for keys in subs.values())
+            for subs in bds.values())
+        if not ok:
+            err(f'frameworks/{bd.name}', 'board_device_sdkconfig must be {device type: {sub_type: {CONFIG_KEY: value}}}')
+        else:
+            for dtype in bds:
+                if dtype not in (fd.get('drives_board_devices') or []):
+                    err(f'frameworks/{bd.name}', f'board_device_sdkconfig: "{dtype}" is not in drives_board_devices')
+            # An empty fallback renders `CONFIG_X=` with no value, a line Kconfig
+            # warns about and ignores for an int or hex option.
+            for subs in bds.values():
+                for keys in subs.values():
+                    for k, v in keys.items():
+                        for m in re.finditer(r'\{\{\s*[\w.]+\s*\?\?\s*(.*?)\s*\}\}', str(v)):
+                            if m.group(1) == '':
+                                err(f'frameworks/{bd.name}', f'board_device_sdkconfig {k}: an empty ?? fallback renders "{k}=" with no value; give it a value or no fallback')
+    # BOARD DEVICES A FRAMEWORK NEEDS / CHOICES IT DECLARES: lists of names.
+    for field in ('needs_board_devices', 'board_choice_prefixes'):
+        v = fd.get(field)
+        if v is not None and not (isinstance(v, list) and all(isinstance(x, str) and x for x in v)):
+            err(f'frameworks/{bd.name}', f'{field} must be a list of names')
+    for pfx in fd.get('board_choice_prefixes') or []:
+        if not (isinstance(pfx, str) and pfx.startswith('CONFIG_') and pfx.endswith('_')):
+            err(f'frameworks/{bd.name}', f'board_choice_prefixes: "{pfx}" must start with CONFIG_ and end with _ (a choice prefix; * for the varying part)')
+
 # DEPRECATED COMPONENTS: base_firmware/deprecated_components.yml is read by the
 # platform's component tools, so its shape is checked here, and no block may
 # depend on a listed component unless the entry names it under `allowed_in`.
@@ -822,6 +972,21 @@ for manifest in sorted([*ROOT.glob('code_blocks/**/idf_component.yml'), *ROOT.gl
         if key in deprecated and owner not in deprecated[key]:
             err(rel.as_posix(), f'depends on {key}, which is deprecated (base_firmware/deprecated_components.yml) — use its replacements, or list {owner} under allowed_in with the reason')
 
+# A component header that declares functions carries C linkage guards. The
+# components are C++ while block slots and a product's own components may be
+# C: without `extern "C"` a C caller compiles and then fails at link against
+# the mangled names.
+_PROTO = re.compile(r'^[A-Za-z_][\w \t*]*?\b\w+\s*\([^;{]*\)\s*(?:__attribute__\(\(\w+\)\)\s*)?;', re.M)
+for h in sorted([*ROOT.glob('base_firmware/components/*/include/**/*.h'),
+                 *ROOT.glob('code_blocks/**/include/**/*.h')]):
+    text = h.read_text(errors='ignore')
+    code = re.sub(r'//[^\n]*', '', re.sub(r'/\*.*?\*/', '', text, flags=re.S))
+    if re.search(r'\b(namespace|class|template)\b', code):
+        continue  # a C++-only header
+    if _PROTO.search(code) and '__cplusplus' not in text:
+        err(h.relative_to(ROOT).as_posix(), 'declares functions without an `extern "C"` guard (#ifdef __cplusplus) — C callers would not link')
+    if len(re.findall(r'extern\s+"C"\s*\{', code)) > 1:
+        err(h.relative_to(ROOT).as_posix(), 'opens `extern "C" {` more than once — one guard per header, or a brace is left unclosed')
 
 # MQTT PUBLISHES: an mqtt_* slot publishes with zc_mqtt_publish, which only
 # queues. esp_mqtt_client_publish blocks its caller on the network, and these

@@ -1,0 +1,63 @@
+id: s3-module-wired-camera
+name: ESP32-S3 Module Wired Camera Motion Sensor
+description: >-
+  Bench fixture: a camera motion sensor on a bare ESP32-S3 module board, its
+  OV2640 DVP camera wired by the owner (drivers/camera_dvp; the pin numbers
+  are the ESP32-S3-EYE camera's, the module's PSRAM quad — the S3-EYE itself is
+  the esp32_s3_eye board, octal PSRAM) — the
+  custom-board path, with the camera's pins and sensor stated by the product
+  instead of a board definition.
+keywords: [camera, motion, fixture]
+internal: true
+
+frameworks: [vision]
+# The bare module board states 4 MB of flash; vision's 8 MB default does not fit.
+partition_table: 4mb
+ci_chips: [esp32s3]
+
+frame_routes:
+  - { from: CAM, to: MOTION }
+
+instances:
+  - block: drivers/camera_dvp
+    prefix: WIRED
+    cfg:
+      sensor: OV2640
+      sccb_sda_gpio: 4
+      sccb_scl_gpio: 5
+      xclk_gpio: 15
+      xclk_hz: 16000000
+      vsync_gpio: 6
+      href_gpio: 7
+      pclk_gpio: 13
+      d0_gpio: 11
+      d1_gpio: 9
+      d2_gpio: 8
+      d3_gpio: 10
+      d4_gpio: 12
+      d5_gpio: 18
+      d6_gpio: 17
+      d7_gpio: 16
+
+  - block: device_types/camera
+    prefix: CAM
+    cfg:
+      width: 640
+      height: 480
+      fps: 15
+      bitrate_kbps: 500
+
+  - block: behaviors/motion_frame_diff
+    prefix: MOTION
+    cfg:
+      motion_param: APP_DRIVER_PARAM_OCCUPANCY
+      width: 160
+      height: 120
+
+  - block: device_types/occupancy_sensor
+    prefix: OCC
+    cfg:
+      label: Motion
+      occupied_param: APP_DRIVER_PARAM_OCCUPANCY
+
+  - include: console-diagnostics

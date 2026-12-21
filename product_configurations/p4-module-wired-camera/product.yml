@@ -1,0 +1,52 @@
+id: p4-module-wired-camera
+name: ESP32-P4 Module Wired Camera Motion Sensor
+description: >-
+  Bench fixture: a camera motion sensor on a bare ESP32-P4 module board, its
+  OV2710 MIPI-CSI camera wired by the owner (drivers/camera_mipi_csi) — the
+  custom-board path, with the camera's pins and sensor stated by the product
+  instead of a board definition.
+keywords: [camera, motion, fixture]
+internal: true
+
+frameworks: [vision]
+# The bare module board states 4 MB of flash; vision's 8 MB default does not fit.
+partition_table: 4mb
+ci_chips: [esp32p4]
+
+frame_routes:
+  - { from: CAM, to: MOTION }
+
+instances:
+  - block: drivers/camera_mipi_csi
+    prefix: WIRED
+    cfg:
+      sensor: OV2710
+      mode: RAW10_1280X720_25FPS
+      sccb_sda_gpio: 7
+      sccb_scl_gpio: 8
+      xclk_gpio: 9
+      reset_gpio: 10
+      pwdn_gpio: 11
+
+  - block: device_types/camera
+    prefix: CAM
+    cfg:
+      width: 1280
+      height: 720
+      fps: 25
+      bitrate_kbps: 500
+
+  - block: behaviors/motion_frame_diff
+    prefix: MOTION
+    cfg:
+      motion_param: APP_DRIVER_PARAM_OCCUPANCY
+      width: 160
+      height: 120
+
+  - block: device_types/occupancy_sensor
+    prefix: OCC
+    cfg:
+      label: Motion
+      occupied_param: APP_DRIVER_PARAM_OCCUPANCY
+
+  - include: console-diagnostics

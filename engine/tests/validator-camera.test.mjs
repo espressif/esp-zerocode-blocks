@@ -94,3 +94,32 @@ test('a camera that is a framework default names itself and exclude: as the way 
     .errors.map((e) => e.message).filter((x) => /camera owners/.test(x))
   assert.deepEqual(ok, [])
 })
+
+test('a removed block is answered with the block that replaced it', () => {
+  const blocks = new Map([['drivers/new_motion', { id: 'drivers/new_motion', kind: 'driver', description: 'Motion on a frame route.', replaces: ['drivers/old_motion'] }]])
+  const p = { id: 'p', name: 'p', description: 'p', frameworks: [], instances: [{ block: 'drivers/old_motion', prefix: 'M', cfg: {} }] }
+  const m = validateProduct(p, blocks).errors.map((e) => e.message)
+  assert.ok(m.some((x) => /unknown block 'drivers\/old_motion' — it was replaced by drivers\/new_motion: Motion on a frame route\./.test(x)), m.join('\n'))
+})
+
+test('a removed block is answered with the replacing block\'s migration note when it has one', () => {
+  const blocks = new Map([['drivers/new_motion', { id: 'drivers/new_motion', kind: 'driver', description: 'Motion on a frame route.',
+    replaces: ['drivers/old_motion'], replaces_note: 'route the camera to it instead.' }]])
+  const p = { id: 'p', name: 'p', description: 'p', frameworks: [], instances: [{ block: 'drivers/old_motion', prefix: 'M', cfg: {} }] }
+  const m = validateProduct(p, blocks).errors.map((e) => e.message)
+  assert.ok(m.some((x) => /replaced by drivers\/new_motion: route the camera to it instead\.$/.test(x)), m.join('\n'))
+})
+
+test('the motion detector\'s migration note names every chip vision builds for', async () => {
+  // The note is what a product still naming a removed camera driver is told.
+  // Naming fewer chips than vision claims sends an ESP32-P4 owner to an S3.
+  const { readFileSync } = await import('node:fs')
+  const { parse } = await import('yaml')
+  const read = (p) => parse(readFileSync(join(ROOT, 'code_blocks', p, 'block.yml'), 'utf-8'))
+  const note = String(read('behaviors/motion_frame_diff').replaces_note)
+  for (const chip of read('frameworks/vision').chips) {
+    const name = `ESP32-${chip.replace(/^esp32/, '').toUpperCase()}`
+    assert.ok(note.includes(name), `replaces_note does not name ${name}: ${note}`)
+  }
+  assert.doesNotMatch(note, /S3 only/)
+})

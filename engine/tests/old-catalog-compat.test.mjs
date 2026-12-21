@@ -97,7 +97,7 @@ test('an older base_firmware without param guards or app_utils_factory_reset get
     writeFileSync(join(dir, 'components/app_driver/include/app_driver.h'), 'bool app_driver_param_seen(app_driver_param_id_t id);\n')
     writeFileSync(join(dir, 'components/app_utils/include/app_utils.h'), 'void app_factory_reset_hook(void);\n')
     const old = await gen.detectCatalogFeatures(dir)
-    assert.deepEqual(old, { takeRefusal: false, utilsFactoryReset: false })
+    assert.deepEqual(old, { takeRefusal: false, utilsFactoryReset: false, visionCamera: true })
     const matter = gen.genAppMatterCpp([], old)
     assert.match(matter, /static inline bool app_driver_take_refusal\(/)
     assert.match(matter, /esp_matter::factory_reset\(\);/)
@@ -105,7 +105,7 @@ test('an older base_firmware without param guards or app_utils_factory_reset get
     const mqtt = gen.genAppMqttCpp([{ block: { id: 'frameworks/mqtt', kind: 'framework', slots: {} }, prefix: '', cfg: {}, slots: {} }], old)
     assert.match(mqtt, /static inline bool app_driver_take_refusal\(/)
 
-    const now = await gen.detectCatalogFeatures(join(ROOT, 'base_firmware'))
+    const now = await gen.detectCatalogFeatures(join(ROOT, 'base_firmware'), join(ROOT))
     assert.deepEqual(now, gen.CURRENT_CATALOG)
     const current = gen.genAppMatterCpp([], now)
     assert.doesNotMatch(current, /static inline bool app_driver_take_refusal/)
@@ -151,4 +151,12 @@ test('every product of the previous catalog generates with this engine and decla
     rmSync(dir, { recursive: true, force: true })
     rmSync(outRoot, { recursive: true, force: true })
   }
+})
+
+test('an older catalog\'s vision gets the app_vision.cpp its detector blocks report through', async () => {
+  const vision = await import(join(ROOT, 'engine/dist/frameworks/vision.js'))
+  const legacy = vision.genAppVisionCpp([], { ...gen.CURRENT_CATALOG, visionCamera: false })
+  assert.match(legacy, /zc_vision_emit/)
+  assert.doesNotMatch(legacy, /zc_camera_start_if_consumers/)
+  assert.match(vision.genAppVisionCpp([]), /zc_camera_start_if_consumers\(\)/)
 })

@@ -73,6 +73,25 @@ board_products_for_chip() {
   done
 }
 
+# Board-specific (ci_chips) products composing framework $1: one per chip they
+# are built on first, so each chip's path of the framework compiles. A product
+# with no board.yaml is preferred for a chip: it needs no board packs, which an
+# MR lane's worker may not have.
+board_reps() {
+  local fw="$1" seen="" pass
+  for pass in boardless board; do
+    for d in product_configurations/*/; do
+      local first line
+      if [ -f "$d/board.yaml" ]; then [ "$pass" = board ] || continue; else [ "$pass" = boardless ] || continue; fi
+      first="$(grep -m1 '^ci_chips:' "$d/product.yml" 2>/dev/null | sed 's/ci_chips: *//; s/[][]//g' | tr -d ' ' | cut -d, -f1)"
+      [ -z "$first" ] && continue
+      case " $seen " in *" $first "*) continue ;; esac
+      line="$(grep -m1 '^frameworks:' "$d/product.yml" 2>/dev/null | sed 's/frameworks: *//; s/[][]//g' | tr -d ' ')"
+      case ",$line," in *",$fw,"*) seen="$seen $first"; basename "$d" ;; esac
+    done
+  done
+}
+
 # Does the framework block claim this chip? Exit 2 means "no such framework
 # block, or it declares no chips" — a different thing from "not on this chip",
 # and reported differently.
@@ -102,15 +121,16 @@ declare -a ROWS
 OVERALL=0
 BUILT=0
 
-build_row() {                       # label, product
+build_row() {                       # label, product[, chip]
   # Not this lane's build → skip silently; another lane's table carries it.
   mine || return 0
   BUILT=$((BUILT + 1))
-  local label="$1" product="$2" start
-  local log="_logs/$product-$CHIP.ci.log"
+  local label="$1" product="$2" chip="${3:-$CHIP}" start
+  local log="_logs/$product-$chip.ci.log"
   start=$(date +%s)
   local row
-  if scripts/test-product.sh "$product" --build "$CHIP" >"$log" 2>&1; then
+  if scripts/ci-kvs-sdk.sh --for-chip "$chip" >"$log" 2>&1 &&
+     scripts/test-product.sh "$product" --build "$chip" >>"$log" 2>&1; then
     row="$(printf '%-6s %-12s %-26s %ss' PASS "$label" "$product" "$(( $(date +%s) - start ))")"
   else
     row="$(printf '%-6s %-12s %-26s %ss  log=%s' FAIL "$label" "$product" "$(( $(date +%s) - start ))" "$log")"
@@ -132,6 +152,26 @@ for fw in "${FRAMEWORKS[@]}"; do
   # is board-specific (vision is the case: both camera stacks are). Those are
   # built below, per chip. Said out loud so it reads as covered, not missed.
   if [ -z "$product" ]; then
+    # An MR's full sweep runs on one chip, where the board builds below may not
+    # include this framework at all (no camera product claims the canary).
+    # ZC_SWEEP_BOARD_REPS=1 builds one board product per chip (board_reps),
+    # each on the first chip it declares, so the framework is still compiled.
+    if [ "${ZC_SWEEP_BOARD_REPS:-0}" = 1 ] && boards="$(board_reps "$fw")" && [ -n "$boards" ]; then
+      for board in $boards; do
+        bchips="$(grep -m1 '^ci_chips:' "product_configurations/$board/product.yml" | sed 's/ci_chips: *//; s/[][]//g' | tr -d ' ')"
+        case ",$bchips," in
+          *",$CHIP,"*) ;;   # built below with the board products for this chip
+          *)
+            if [ -f "product_configurations/$board/board.yaml" ] && [ ! -d "${ZC_BOARDS_DIR:-${BMGR_PATH:-}}" ]; then
+              [ "$LANE" = 1 ] && ROWS+=("$(printf '%-6s %-12s %-26s %s' SKIP "$fw" "$board" "no board packs; set BMGR_PATH (esp-board-manager checkout)")")
+            else
+              build_row "$fw" "$board" "${bchips%%,*}"
+            fi
+            ;;
+        esac
+      done
+      continue
+    fi
     [ "$LANE" = 1 ] && ROWS+=("$(printf '%-6s %-12s %-26s %s' NOTE "$fw" "-" "no chip-portable product; covered by board builds")")
     continue
   fi

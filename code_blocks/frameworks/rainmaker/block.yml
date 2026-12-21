@@ -1,9 +1,14 @@
 description: ESP RainMaker protocol — cloud-connected node, phone-app provisioning (BLE/SoftAP)
 # Every product with this framework carries its identity: the product id and
 # build on the provisioning link and as node attributes, and the pairing code
-# the flash form wrote (behaviors/zc_identity).
+# the flash form wrote (behaviors/zc_identity), and answers `zc params` on its
+# console, so the studio's phone page can drive the virtual device
+# (behaviors/zc_params_console). The RainMaker console commands
+# (behaviors/console_rainmaker) are a default too; `exclude:` leaves any out.
 defaults:
   - behaviors/zc_identity
+  - behaviors/zc_params_console
+  - behaviors/console_rainmaker
 # What the framework itself gives a phone (zc-interface/1; the platform
 # derives interface.json from these declarations — esp-zerocode-ai
 # docs/contracts/device-app-contract.md): the Time service's zone.
