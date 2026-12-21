@@ -522,6 +522,8 @@ framework's top-layer regions (`app_display_region`: four edges x three
 alignments, plus the centre), `card` among the device cards, `overlay` full
 screen while shown. A product with anchored widgets only gets no card column.
 Mismatched kind and source, value type or QR size are `#error`s.
+`display-widget-sample` (internal, esp32s3) composes the param-driven kinds,
+anchored and as a card, so CI builds the block.
 
 ### Board samples (7 — the only products carrying `board.yaml`)
 The CI exercisers of the esp-board-manager path (CLAUDE.md → Boards):

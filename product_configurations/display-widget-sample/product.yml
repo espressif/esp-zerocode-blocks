@@ -1,0 +1,69 @@
+id: display-widget-sample
+name: Display Widget Sample
+description: >-
+  Bench fixture: every param-driven kind of behaviors/display_widget on an
+  ILI9341 panel, anchored and as a card, so CI builds the widget block. A
+  relay's state drives the dot, flag and icon; a console command sets the
+  level the value and bar show.
+keywords: [display, widget, fixture]
+internal: true
+
+frameworks: [display]
+ci_chips: [esp32s3]
+
+params:
+  APP_DRIVER_PARAM_LEVEL: u8
+
+instances:
+  - block: drivers/display_ili9341_spi
+    prefix: PANEL
+    cfg:
+      spi_host: 1
+      sclk_gpio: 12
+      mosi_gpio: 11
+      dc_gpio: 13
+      cs_gpio: 14
+      rst_gpio: 21
+      backlight_gpio: 47
+
+  - block: drivers/relay
+    prefix: OUT
+    cfg:
+      gpio: 10
+      param_id: APP_DRIVER_PARAM_POWER
+
+  - block: behaviors/console_param_cmd
+    prefix: SET_POWER
+    cfg:
+      command_name: power
+      target_param: APP_DRIVER_PARAM_POWER
+      value_kind: bool
+
+  - block: behaviors/console_param_cmd
+    prefix: SET_LEVEL
+    cfg:
+      command_name: level
+      target_param: APP_DRIVER_PARAM_LEVEL
+      value_kind: u8
+
+  - block: behaviors/display_widget
+    prefix: W_DOT
+    cfg: { kind: dot, param: APP_DRIVER_PARAM_POWER, position: top, align: start, text: OUT }
+
+  - block: behaviors/display_widget
+    prefix: W_FLAG
+    cfg: { kind: flag, param: APP_DRIVER_PARAM_POWER, position: top, align: end, text: "ON", color: green }
+
+  - block: behaviors/display_widget
+    prefix: W_ICON
+    cfg: { kind: icon, param: APP_DRIVER_PARAM_POWER, icon: POWER, position: right, align: center }
+
+  - block: behaviors/display_widget
+    prefix: W_VALUE
+    cfg: { kind: value, param: APP_DRIVER_PARAM_LEVEL, value_type: u8, position: bottom, align: center, text: Level, unit: "%" }
+
+  - block: behaviors/display_widget
+    prefix: W_BAR
+    cfg: { kind: bar, param: APP_DRIVER_PARAM_LEVEL, value_type: u8, place: card, text: Level }
+
+  - include: console-diagnostics
