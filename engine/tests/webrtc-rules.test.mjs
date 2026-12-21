@@ -38,3 +38,11 @@ test('webrtc inits after vision, whatever order the product lists', () => {
   const out = eng.applyFrameworkRules(product(['webrtc', 'vision']), fw)
   assert.deepEqual(out.frameworks, ['vision', 'webrtc'])
 })
+
+test('webrtc tells the owner what leaves the device and that nothing on it shows a viewer', () => {
+  // vision's privacy fact promises pictures leave only through a streaming
+  // framework; the streaming framework is where a spec learns what that means.
+  const privacy = fw.get('webrtc').facts?.privacy ?? ''
+  assert.match(privacy, /leave/)
+  assert.match(privacy, /no sign|nothing on the device shows/i)
+})

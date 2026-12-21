@@ -59,6 +59,8 @@ early_build:
 # product never carries a secret.
 # Stated to the owner (copied into every product's seed).
 facts:
+  privacy: "While someone watches, the camera's live video (and the microphone, when it is turned on) leaves the device through AWS Kinesis Video Streams to any viewer the AWS account lets join its signaling channel; nothing is recorded on the device. Nothing on the device shows that someone is watching unless the product adds a sign of its own (app_webrtc_viewer_count())."
+  s3_load: "On an ESP32-S3 the video is compressed in software: 320x240 at 3 to 8 frames a second, filling most of one CPU core and, beside RainMaker and a screen, all but about 16 KB of internal memory. Other work on the camera's pictures (reading codes, detecting, a preview) runs at 3 to 5 frames a second, or the device restarts while someone watches."
   aws_iot_beside: "Beside aws_iot the product carries two AWS identities, each flashed as device data: webrtc's (namespace zc_webrtc, for Kinesis Video Streams) and aws_iot's (zc_aws, for MQTT). The flash page asks for both; they may be the same certificate and thing."
 
 onboarding:
