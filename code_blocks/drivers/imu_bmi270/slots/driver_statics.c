@@ -48,7 +48,12 @@ static bool s_{{prefix_lc}}_range_warned = false;
 static bool s_{{prefix_lc}}_init_warned = false;
 static uint32_t s_{{prefix_lc}}_zero_reads = 0;
 static bool s_{{prefix_lc}}_zero_warned = false;
-static bool s_{{prefix_lc}}_force_upload = false;
+/* Failed configuration uploads in a row, and when the next may start. One
+   upload is ~8 KB of I2C (~0.8 s at 100 kHz) on the poll task every block on
+   this bus shares, so a part that answers its CHIP_ID but never finishes
+   initialising is retried with a growing pause rather than every period. */
+static uint32_t s_{{prefix_lc}}_upload_fails = 0;
+static int64_t s_{{prefix_lc}}_upload_retry_ms = 0;
 {{#if cfg.motion_param}}static bool s_{{prefix_lc}}_motion = false;
 static int64_t s_{{prefix_lc}}_last_move_ms = 0;
 {{/if}}{{#if cfg.knock_param}}static bool s_{{prefix_lc}}_knock_armed = false;
@@ -126,22 +131,39 @@ static bool {{prefix_lc}}_upload(void)
     s_{{prefix_lc}}_bmi.read_write_len = {{prefix}}_IMU_RW_LEN;
     int8_t rslt = bmi270_init(&s_{{prefix_lc}}_bmi);
     if (rslt != BMI2_OK) {
+        /* 250 ms, doubling, at most 4 s. */
+        uint32_t shift = s_{{prefix_lc}}_upload_fails < 4 ? s_{{prefix_lc}}_upload_fails : 4;
+        s_{{prefix_lc}}_upload_fails++;
+        s_{{prefix_lc}}_upload_retry_ms = esp_timer_get_time() / 1000 + ((int64_t)250 << shift);
         if (!s_{{prefix_lc}}_init_warned) {
-            ESP_LOGW(TAG, "{{prefix_lc}}: BMI270 configuration upload failed (rslt %d, status 0x%02x) — will retry",
+            ESP_LOGW(TAG, "{{prefix_lc}}: BMI270 configuration upload failed (rslt %d, status 0x%02x) — will retry, less often each time",
                      (int)rslt, (unsigned)s_{{prefix_lc}}_bmi.load_status);
             s_{{prefix_lc}}_init_warned = true;
         }
         return false;
     }
     s_{{prefix_lc}}_init_warned = false;
+    s_{{prefix_lc}}_upload_fails = 0;
+    s_{{prefix_lc}}_upload_retry_ms = 0;
     return true;
 }
 
 /* Probe + configure, on the poll task (it waits). True once the BMI270 answers
  * with its CHIP_ID, holds its configuration and +/-2 g. Run until it succeeds — a part whose rail
  * comes up late, or one bus glitch at boot, used to disable motion until the
- * next power cycle — and again after repeated failed reads, since a
- * power-cycled part forgets its configuration. */
+ * next power cycle — and again after repeated failed or all-zero reads, since
+ * a power-cycled part forgets its configuration.
+ *
+ * The upload soft-resets the part, so it runs only while INTERNAL_STATUS says
+ * the part is NOT initialised. A part that is — the board's own device brought
+ * it up (board_device), the chip kept power across a restart of ours, or it
+ * is simply lying still at 0 g on a simulated bench — is never reset from
+ * here; only the registers below are written again.
+ *
+ * Those writes still go to the part when the board owns it: gyro and
+ * temperature off, +/-2 g, this block's data rate. A board that shares the
+ * BMI270 with another reader (the gyro, another range) would see them change;
+ * no board this block knows of does. */
 static bool {{prefix_lc}}_bring_up(void)
 {
     uint8_t id = 0;
@@ -151,18 +173,18 @@ static bool {{prefix_lc}}_bring_up(void)
     }
     /* Without its configuration the part produces no samples, accelerometer
        included: the data registers stay 0 (datasheet §4.4). The upload is
-       skipped while INTERNAL_STATUS says the part holds it — the board's own
-       device loaded it (board_device), or the chip kept power across a restart
-       of ours — but never after the part has read all-zero samples. */
+       skipped while INTERNAL_STATUS says the part holds it. */
     uint8_t status = 0;
-    if (!s_{{prefix_lc}}_force_upload &&
-        {{prefix_lc}}_rd({{prefix}}_IMU_REG_INTERNAL_STATUS, &status, 1) == ESP_OK &&
+    if ({{prefix_lc}}_rd({{prefix}}_IMU_REG_INTERNAL_STATUS, &status, 1) == ESP_OK &&
         (status & 0x0F) == 0x01) {
-        ESP_LOGI(TAG, "{{prefix_lc}}: BMI270 already configured — no upload");
+        if (!s_{{prefix_lc}}_zero_warned) {
+            ESP_LOGI(TAG, "{{prefix_lc}}: BMI270 already configured — no upload");
+        }
+    } else if (esp_timer_get_time() / 1000 < s_{{prefix_lc}}_upload_retry_ms) {
+        return false;                       /* backing off after a failed upload */
     } else if (!{{prefix_lc}}_upload()) {
         return false;
     }
-    s_{{prefix_lc}}_force_upload = false;
     /* Accelerometer on, gyro and temperature off: nothing here reads them, and
        leaving them off saves power. */
     /* Advanced power save OFF first. PWR_CONF resets to 0x03, and with
@@ -208,7 +230,9 @@ static void {{prefix_lc}}_poll_cb(void *arg)
         s_{{prefix_lc}}_fails = 0;
 {{#if cfg.knock_param}}        s_{{prefix_lc}}_knock_armed = false;
         s_{{prefix_lc}}_knock_calm = 0;
-{{/if}}        ESP_LOGI(TAG, "{{prefix_lc}}: BMI270 ready");
+{{/if}}        if (!s_{{prefix_lc}}_zero_warned) {
+            ESP_LOGI(TAG, "{{prefix_lc}}: BMI270 ready");
+        }
     }
 
     uint8_t d[6] = {0};
@@ -228,12 +252,14 @@ static void {{prefix_lc}}_poll_cb(void *arg)
     /* Exactly 0 on every axis is a part with no sample, never a reading: at
        rest gravity alone is 1 g. Judged as one it is a 1000 mg "movement" (or
        a knock). A part that keeps reading it lost its configuration (a
-       brown-out that left the bus up), so upload it again. */
+       brown-out that left the bus up) or had its accelerometer switched off,
+       so bring it up again: bring_up uploads only if INTERNAL_STATUS says the
+       configuration is gone, so a part that really reads 0 g (a simulated one
+       set to x = y = z = 0) costs a few register writes, not a reset. */
     if (x == 0 && y == 0 && z == 0) {
         if (++s_{{prefix_lc}}_zero_reads >= 3) {
             s_{{prefix_lc}}_present = false;
             s_{{prefix_lc}}_zero_reads = 0;
-            s_{{prefix_lc}}_force_upload = true;
             if (!s_{{prefix_lc}}_zero_warned) {
                 ESP_LOGW(TAG, "{{prefix_lc}}: BMI270 reads no samples — configuring again");
                 s_{{prefix_lc}}_zero_warned = true;

@@ -111,4 +111,5 @@ driver_params:
 
 facts:
   knock: "A knock is one reading at least knock_threshold_mg away from 1 g; the block reads every knock_poll_ms (10 ms, one FreeRTOS tick, at the shortest), so a jolt shorter than that can fall between two reads, and it re-arms after three calm readings and 300 ms."
-  board_device: "With board_device set, the board manager brings the BMI270 up; otherwise, or when that fails, the block uploads Bosch's configuration itself, so the part reads 0 mg only while it is absent."
+  board_device: "With board_device set, the board manager brings the BMI270 up; otherwise, or when that fails, the block uploads Bosch's configuration itself. A part that is already initialised is never reset, but the block still sets it to accelerometer only (gyro off), +/-2 g and its own data rate."
+  upload_retry: "A part that answers but never finishes initialising is retried after 250 ms, then less often, at most every 4 s, so it does not hold up other sensors on the same bus."
