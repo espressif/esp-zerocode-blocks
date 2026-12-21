@@ -64,6 +64,9 @@ instances:
       d3_gpio: 9
       cs_gpio: 50
       rst_gpio: 44
+      # The AMOLED's supply switch on the ESP-Mosaico v1.2: LOW = on.
+      power_gpio: 60
+      power_active_level: 0
       hres: 480
       vres: 480
 

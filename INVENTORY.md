@@ -3,7 +3,7 @@
 Catalog of all code_blocks and product_configurations under
 `firmware/templates/`. Update when entries are added, removed, or renamed.
 
-- esp_matter pinned to **1.6.0** (Matter spec 1.6) in
+- esp_matter pinned to **1.6.1** (Matter spec 1.6) in
   `frameworks/matter/idf_component.yml`
 - esp-zigbee-lib pinned to **~2.0.0** in
   `frameworks/zigbee/idf_component.yml`
@@ -50,9 +50,9 @@ esp32p4 that rides ESP-Hosted for both Wi-Fi and BLE, which brings an
 esp_hosted version pin and a one-line esp_matter patch with it (CLAUDE.md →
 Chips).
 
-### Outlets / on-off (8)
+### Outlets / on-off (7)
 `smart-plug` (full-featured), `smart-plug-metered`, `usb-multi-plug`,
-`night-light`, `wall-switch-1gang`, `wall-switch-2gang`, `wall-switch-3gang`,
+`wall-switch-1gang`, `wall-switch-2gang`, `wall-switch-3gang`,
 `wall-switch-dimmer-combo`
 
 ### Lighting (8)
@@ -177,13 +177,19 @@ pin-check set. The defaults are all *usable* on c3/c6/s3 (no pin warning) but
 some are strapping pins on some chips — safe here because all are driven only
 after reset, and a reason to reassign per board.
 
-### RainMaker (4)
+### RainMaker (5)
 `rainmaker-fan-light` (light + fan, real-board verified), `rainmaker-smart-plug`
 (relay + button, bool actuator reference), `rainmaker-temp-sensor` (I2C temp +
 humidity, read-only telemetry reference), `rainmaker-color-bulb` (PWM RGB,
-multi-param actuator reference). All `frameworks: [rainmaker]`, 4mb partition
-table (fctry for self-claiming), status LED on GPIO 10 (15 is a flash pin on
-esp32c3).
+multi-param actuator reference). These four are `frameworks: [rainmaker]` on
+no particular board: 4mb partition table (fctry for self-claiming), status LED
+on GPIO 10 (15 is a flash pin on esp32c3). `night-light` is the phone-app
+pilot's product and differs: it carries `board.yaml` (an ESP32-C6-DevKitC-1,
+built on esp32c6 only), has no status LED, and is a colour light on the
+board's own RGB LED with its BOOT button, the last press reported to the app.
+All five get the identity every RainMaker product gets
+(`behaviors/zc_identity`). `night-light` was a Matter on/off light until the pilot took
+the id.
 
 47 of 53 device_type blocks carry `rainmaker_*` bindings (same-block
 multi-framework slots). The 6 controller-side / event-emitting types
@@ -506,7 +512,7 @@ brought up on a physical panel (that board's reset + backlight sit behind a
 TCA9554 expander, and its GT911 touch controller has no block yet).
 Product: `p4-mipi-panel`.
 
-### Board samples (6 — the only products carrying `board.yaml`)
+### Board samples (7 — the only products carrying `board.yaml`)
 The CI exercisers of the esp-board-manager path (CLAUDE.md → Boards):
 - `mosaico-bmgr-probe` — board path with NO external parts.
 - `c6-devkit-board-relay` — the AMEND path: one externally wired relay.
@@ -525,6 +531,10 @@ The CI exercisers of the esp-board-manager path (CLAUDE.md → Boards):
   CST9220 blocks on the board that already carries both; the blocks step
   aside, and the validator (sharing the generator's `boardTakesOver`
   predicate) does not count their pins as conflicts.
+- `s31-korvo-display-board` — the RGB PANEL sample: the display framework
+  alone on the ESP32-S31-Korvo-1, whose 800x480 panel is RGB, so CI compiles
+  the board-panel adapter's `lvgl_port_add_disp_rgb` branch (an RGB panel
+  bound with the plain call aborted at boot).
 
 ### BLE Mesh (2 — a KIT)
 `ble-mesh-light`, `ble-mesh-switch` — the first `frameworks: [ble_mesh]`
@@ -756,7 +766,7 @@ npm run build && node scripts/validate.mjs --strict
   `behaviors/emit_onoff_toggle`, `behaviors/emit_level_step`,
   `behaviors/emit_color_step`.
 - **Matter 1.5/1.6 device types** — cameras. NO LONGER BLOCKED: esp_matter is
-  1.6.0 (spec 1.6) since the ESP-IDF 6 move. This is now work someone can just
+  1.6.x (spec 1.6) since the ESP-IDF 6 move. This is now work someone can just
   do. (`device_types/soil_sensor` is done: SoilMeasurement wired from
   `drivers/soil_moisture_adc`, plus MQTT / webui / display / RainMaker; no
   Zigbee — esp-zigbee-lib 2.x has no Soil Moisture cluster.)

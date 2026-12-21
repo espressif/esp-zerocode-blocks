@@ -20,3 +20,16 @@ esp_err_t app_display_init(void)
     ESP_LOGI(TAG, "Display framework: stub (not active)");
     return ESP_OK;
 }
+
+/* No LVGL in the stub: the generated implementation makes the fonts. */
+const struct _lv_font_t *app_display_font(int px)
+{
+    (void)px;
+    return NULL;
+}
+
+const struct _lv_font_t *app_display_font_light(int px)
+{
+    (void)px;
+    return NULL;
+}

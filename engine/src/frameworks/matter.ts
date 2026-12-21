@@ -19,10 +19,13 @@ function matterStateCode(rendered: RenderedInstance[]): { statics: string; event
   const owned = new Set(rendered.filter(r => isFramework(r, 'matter')).flatMap(r => Object.keys(r.block.owned_params ?? {})))
   const commissioned = owned.has(MATTER_COMMISSIONED_PARAM)
   const pairing = owned.has(MATTER_PAIRING_OPEN_PARAM)
-  if (!commissioned && !pairing) return { statics: '', eventCases: '', afterStart: '' }
-  const fns: string[] = []
-  const boot: string[] = []
-  const cases: string[] = []
+  const fns: string[] = [`/* The studio's pairing card reads this line: fabrics > 0 means paired. */
+static void zc_matter_log_pairing_state(void)
+{
+    ESP_LOGI(TAG, "pairing state: fabrics=%u", (unsigned)chip::Server::GetInstance().GetFabricTable().FabricCount());
+}`]
+  const boot: string[] = ['    zc_matter_log_pairing_state();']
+  const onFabricChange: string[] = ['        zc_matter_log_pairing_state();']
   if (commissioned) {
     fns.push(`/* True while the device is on at least one fabric. Read from the fabric
  * table, never inferred from an event: a fabric removed while others remain
@@ -34,12 +37,13 @@ static void zc_matter_publish_commissioned(void)
     app_driver_set_param(${MATTER_COMMISSIONED_PARAM}, v, s_handle);
 }`)
     boot.push('    zc_matter_publish_commissioned();')
-    cases.push(`    case chip::DeviceLayer::DeviceEventType::kCommissioningComplete:
+    onFabricChange.push('        zc_matter_publish_commissioned();')
+  }
+  const cases: string[] = [`    case chip::DeviceLayer::DeviceEventType::kCommissioningComplete:
     case chip::DeviceLayer::DeviceEventType::kFabricCommitted:
     case chip::DeviceLayer::DeviceEventType::kFabricRemoved:
-        zc_matter_publish_commissioned();
-        break;`)
-  }
+${onFabricChange.join('\n')}
+        break;`]
   if (pairing) {
     fns.push(`/* True while the device advertises itself for pairing (BLE / DNS-SD): from
  * the window opening until a phone connects to pair, the window times out or
@@ -239,7 +243,12 @@ ${epCalls.join('\n')}
     ESP_ERROR_CHECK(set_openthread_platform_config(&ot_platform_config));
 #endif
 
-    ESP_ERROR_CHECK(esp_matter::start(app_matter_event_cb));
+    /* Not ESP_ERROR_CHECK: Matter builds disable assertions, which makes it a no-op. */
+    esp_err_t start_err = esp_matter::start(app_matter_event_cb);
+    if (start_err != ESP_OK) {
+        ESP_LOGE(TAG, "Matter start failed: 0x%x", start_err);
+        return start_err;
+    }
 ${state.afterStart}    ESP_LOGI(TAG, "Matter initialized");
     return ESP_OK;
 }
@@ -260,7 +269,33 @@ export const matterGlue: FrameworkGlue = {
     REQUIRES espressif__esp_matter
     PRIV_REQUIRES app_driver app_config app_utils
 )
+
+# esp_matter rejects a cluster that lacks a mandatory feature (a thermostat with
+# neither Heating nor Cooling) with assert(false) in ABORT_CLUSTER_CREATE. Matter
+# builds define NDEBUG, which removes that assert and leaves the endpoint without
+# the cluster, so compile that one file without NDEBUG.
+if(NOT CMAKE_BUILD_EARLY_EXPANSION)
+    idf_component_get_property(zc_matter_lib espressif__esp_matter COMPONENT_LIB)
+    idf_component_get_property(zc_matter_dir espressif__esp_matter COMPONENT_DIR)
+    set_source_files_properties(
+        "\${zc_matter_dir}/components/esp_matter/data_model/generated/esp_matter_data_model_utils.cpp"
+        TARGET_DIRECTORY \${zc_matter_lib}
+        PROPERTIES COMPILE_OPTIONS "-UNDEBUG")
+endif()
 ` })
     return out
   },
+  // Remove the helper headers no block includes.
+  unusedFiles({ rendered }) {
+    const has = (r: RenderedInstance, slot: string) => Boolean(r.slots[slot]?.trim())
+    const endpoints = rendered.filter(r => has(r, 'matter_endpoint_create'))
+    const allWired = endpoints.length > 0 && endpoints.every(r => r.block.matter_wiring !== 'endpoint_only' &&
+      (has(r, 'matter_driver_cb_cases') || has(r, 'matter_attr_cb_cases')))
+    // Keep them all if the product's own code wires an endpoint: it may include them.
+    if (!allWired) return []
+    const slotText = rendered.flatMap(r => Object.values(r.slots)).join('\n')
+    return MATTER_HELPERS.filter(h => !slotText.includes(h)).map(h => `components/app_matter/include/${h}`)
+  },
 }
+
+const MATTER_HELPERS = ['zc_matter_delegates.h', 'zc_matter_color.h', 'zc_matter_fan.h']

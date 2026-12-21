@@ -1,0 +1,82 @@
+id: c3-ili9341-touch-scene
+name: ILI9341 Touch Desk Companion (scene)
+description: >-
+  The scene-mode desk companion on a bare ESP32-C3 devkit with a 2.8" ILI9341
+  SPI panel and an FT5x06 touch controller wired to it: the panel block binds
+  the screen to ESP-GSP (its `present_node_init` slot) and the touch block
+  hands GSP the touch handle. The wired-panel proof of `ui: scene`.
+keywords: [esp32c3, display, scene, gsp, ili9341, ft5x06, touchscreen, clock, desk]
+
+# WHY THIS PRODUCT EXISTS. The scene-mode sample on a bare devkit with a panel
+# WIRED to it: the panel driver block fills the GSP present slot that the
+# board contributor fills on a board with its own screen. No board.yaml —
+# this is a chip-agnostic product like touch-room-panel.
+frameworks: [display]
+ui: scene
+ci_chips: [esp32c3]
+
+instances:
+  # ── Panel first, touch second: the touch slot skips itself with no panel.
+  - block: drivers/display_ili9341_spi
+    prefix: PANEL
+    cfg:
+      spi_host: 1
+      sclk_gpio: 6
+      mosi_gpio: 7
+      dc_gpio: 5
+      cs_gpio: 10
+      rst_gpio: 3
+      backlight_gpio: 1
+      hres: 240
+      vres: 320
+
+  - block: drivers/display_touch_ft5x06
+    prefix: TOUCH
+    cfg:
+      i2c_port: 0
+      sda_gpio: 8
+      scl_gpio: 9
+      x_max: 240
+      y_max: 320
+
+  # ── Network: the office Wi-Fi typed once at the console, and the wall clock.
+  - block: behaviors/wifi_station
+    prefix: WIFI
+    cfg:
+      max_backoff_s: 300
+
+  - block: behaviors/sntp_time
+    prefix: SNTP
+    cfg:
+      tz: "IST-5:30"
+      ntp_server: pool.ntp.org
+
+  # ── The standard diagnostics, over the same USB port.
+  - block: behaviors/console_uptime
+    prefix: CON_UPTIME
+    cfg: {}
+  - block: behaviors/console_chip_info
+    prefix: CON_CHIP
+    cfg: {}
+  - block: behaviors/console_version
+    prefix: CON_VER
+    cfg: {}
+  - block: behaviors/console_log_level
+    prefix: CON_LOG
+    cfg: {}
+  - block: behaviors/console_heap_stats
+    prefix: CON_HEAP
+    cfg: {}
+  - block: behaviors/uptime_log
+    prefix: EARLY_UPTIME
+    cfg: {}
+  - block: behaviors/boot_reason_logger
+    prefix: BOOT_REASON
+    cfg: {}
+  - block: behaviors/task_watchdog
+    prefix: WDT
+    cfg: {}
+
+product_metadata:
+  vendor_name: ZeroCode AI
+  product_name: Desk Companion

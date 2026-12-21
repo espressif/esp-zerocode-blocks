@@ -28,7 +28,7 @@ import {
   missingFrameworksMessage,
   unmetFrameworks,
 } from './types.js'
-import { loadBlock, loadBoardFile, type CatalogPaths } from './loader.js'
+import { loadBlock, loadBoardFile, loadProductScenes, type CatalogPaths } from './loader.js'
 import { boardProvidesBus, boardsRoot, deviceRequirementMisses, findBoardDir } from './validator.js'
 import { CHIP_MODULES, normalizeChipTarget } from './hardware.js'
 import { loadBaseDefaults, productKeyLookup, withDefaults } from './defaults.js'
@@ -49,6 +49,7 @@ import { genAppWebuiCpp } from './frameworks/webui.js'
 import { genAppMqttCpp } from './frameworks/mqtt.js'
 import { genAppAgentsCpp } from './frameworks/agents.js'
 import { genAppAudioCpp } from './frameworks/audio.js'
+import { ESP_GSP_VERSION } from './frameworks/display-scene.js'
 import { minTableFlashMb, neededPartitions, normalizePartitionTableName, partitionTableProblem, tableFlashMb, VOICE_BIG_TRANSPORTS, voiceTable16 } from './partitions.js'
 import { applyFrameworkRules } from './framework-rules.js'
 import { checkFrameRoutes, type ResolvedRoute, type RouteEnd } from './frame-routes.js'
@@ -93,6 +94,12 @@ export interface GeneratorPaths extends CatalogPaths {
 export interface GenerateInput {
   product: Product
   outDir: string
+  /** The ZeroCode product id the firmware advertises as its identity
+   *  (APP_PRODUCT_ID — behaviors/zc_identity; the contract is esp-zerocode-ai
+   *  docs/contracts/device-app-contract.md). The host passes its own id: the
+   *  composition's `id:` is the catalog product it was copied from, which is
+   *  not the product the phone knows. Omitted, the composition's id. */
+  productId?: string
   /** The hardware this INSTANCE runs on — a parsed board.yaml, or null for
    *  none. A separate input because the board is not a property of the catalog
    *  entry: the same product is a bare module for one person and a devkit for
@@ -210,6 +217,9 @@ export async function generate(paths: GeneratorPaths, input: GenerateInput): Pro
   // board file whose `bmgr.board` is null (no definition for that hardware
   // yet) generates the chip-agnostic tree, unchanged.
   const board = input.board === undefined ? await loadBoardFile(paths, product.id) : input.board
+  // A scene sample's own screens (scenes/*.json beside product.yml); a host
+  // product never has them (its scenes are written into the tree directly).
+  const productScenes = product.ui === 'scene' ? await loadProductScenes(paths, product.id) : []
   const bmgrBoard = bmgrBoardOf(board)
 
   // The tree is single-chip: only this chip's sdkconfig block is merged into
@@ -315,6 +325,15 @@ export async function generate(paths: GeneratorPaths, input: GenerateInput): Pro
       await copyTree(blockComponentsDir, path.join(outDir, 'components'))
     }
   }
+  // The display block's typefaces serve a scene. A cards product keeps only
+  // what its CMakeLists embeds (two Outfit weights, the two icon styles) and
+  // their licences; the rest would ride in every tree unread.
+  if (product.ui !== 'scene') {
+    const fontsDir = path.join(outDir, 'components/app_display/fonts')
+    for (const name of await fs.readdir(fontsDir).catch(() => [] as string[])) {
+      if (!CARDS_FONT_FILES.has(name)) await fs.rm(path.join(fontsDir, name), { recursive: true, force: true })
+    }
+  }
 
   for (const r of frameworkRendered) {
     const name = r.block.id.split('/').pop() as string
@@ -332,7 +351,7 @@ export async function generate(paths: GeneratorPaths, input: GenerateInput): Pro
   )
   await writeFileMk(
     path.join(outDir, 'components/app_config/include/app_config.h'),
-    genAppConfigH(product, rendered),
+    genAppConfigH(product, rendered, input.productId ?? product.id),
   )
   await writeFileMk(
     path.join(outDir, 'components/app_driver/app_driver.cpp'),
@@ -340,13 +359,14 @@ export async function generate(paths: GeneratorPaths, input: GenerateInput): Pro
   )
   const hasDeviceTypes = rendered.some(r => r.block.kind === 'device_type')
   const glueCtx: FrameworkContext = {
-    rendered, features, hasDeviceTypes, product,
+    rendered, features, hasDeviceTypes, product, chip,
     productParams: input.product.params ?? {},
-    boardExtras, bmgrBoard, boardFacts,
+    boardExtras, bmgrBoard, boardFacts, productScenes,
   }
   for (const fw of FRAMEWORK_GLUE) {
     if (!rendered.some(r => isFramework(r, fw.id))) continue
     for (const f of fw.files(glueCtx)) await writeFileMk(path.join(outDir, f.path), f.content)
+    for (const f of fw.unusedFiles?.(glueCtx) ?? []) await fs.rm(path.join(outDir, f), { force: true })
   }
   // The frame routes start last, from logic_start: after every block's and the
   // product's own init, so each source and sink is up when its pump begins.
@@ -640,13 +660,14 @@ export async function generate(paths: GeneratorPaths, input: GenerateInput): Pro
     path.join(paths.baseFirmwareDir, 'main/idf_component.yml'),
     [...rendered, ...boardExtras],
     chip === 'esp32p4' && !needsRadio ? P4_HOSTED_PACKAGES : [],
+    bmgrBoard ? boardPinnedComponents(chip, boardFacts, rendered) : {},
   )
   await fs.writeFile(path.join(outDir, 'main/idf_component.yml'), mergedYml)
 
   const warnings = rendered.filter(r => r.bmgrFallback).map(r => r.bmgrFallback!)
   const reactions = collectReactions(rendered, product.frameworks ?? [])
   return {
-    productId: product.id,
+    productId: input.productId ?? product.id,
     outDir,
     blocks: product.instances.map(i => i.block),
     deviceData: deviceData.rows,
@@ -875,13 +896,29 @@ async function renderFrameworkBlocks(paths: CatalogPaths, product: Product, chip
   const out: RenderedInstance[] = []
   // frameworks is required; [] is a valid framework-less product (no blocks).
   for (const name of product.frameworks) {
-    const block = await loadBlock(paths, `frameworks/${name}`)
+    let block = await loadBlock(paths, `frameworks/${name}`)
     if (!targetMatches(block, chip)) continue
+    // `ui: scene`: the display framework renders on ESP-GSP, not LVGL. The
+    // block's manifest and Kconfig are LVGL's; swap them for the GSP pin here
+    // so the block file stays the one source for cards mode.
+    if (name === 'display' && product.ui === 'scene') {
+      const idf = Object.fromEntries(Object.entries(block.idf_components ?? {}).filter(([pkg]) => !SCENE_DROPS_PACKAGES.has(pkg)))
+      idf['espressif/esp-gsp'] = ESP_GSP_VERSION
+      const sdkconfig = Object.fromEntries(Object.entries(block.sdkconfig ?? {}).filter(([k]) => !k.startsWith('CONFIG_LV_')))
+      Object.assign(sdkconfig, SCENE_SDKCONFIG)
+      block = { ...block, idf_components: idf, sdkconfig }
+    }
     const slots: Record<string, string> = { ...(block.slots ?? {}) }
     out.push({ block, prefix: '', cfg: {}, slots })
   }
   return out
 }
+
+/** The LVGL packages the display block pins, left out of a scene product. */
+const SCENE_DROPS_PACKAGES = new Set(['lvgl/lvgl', 'espressif/esp_lvgl_port'])
+/** Scene mode's own Kconfig: the digit rolls, fades and ripples of a designed
+ *  screen overlap (the reference desk companion needed 26 at once). */
+const SCENE_SDKCONFIG: Record<string, string> = { CONFIG_ESP_GSP_MAX_ANIMATIONS: '64' }
 
 /** Replace a marker that occupies a WHOLE LINE of a base_firmware template.
  *
@@ -956,7 +993,7 @@ typedef void (*app_driver_notify_cb_t)(
 `
 }
 
-function genAppConfigH(product: Product, rendered: RenderedInstance[]): string {
+function genAppConfigH(product: Product, rendered: RenderedInstance[], productId: string = product.id): string {
   const meta = product.product_metadata ?? {}
   return `#pragma once
 
@@ -964,7 +1001,23 @@ ${collectSlot(rendered, 'config_defines')}
 
 #define APP_PRODUCT_NAME        "${meta.product_name ?? product.name}"
 #define APP_VENDOR_NAME         "${meta.vendor_name ?? 'ZeroCode AI'}"
+/* The ZeroCode product id — what a device advertises as its identity
+ * (behaviors/zc_identity; the contract is esp-zerocode-ai
+ * docs/contracts/device-app-contract.md). */
+#define APP_PRODUCT_ID          ${cStringLiteral(productId)}
 `
+}
+
+/** `s` as a C string literal. The host's ids are plain, but the fallback is the
+ *  composition's `id:`, which a writer or the person can edit: a quote or a
+ *  backslash in it must not end the literal early or break the build. A
+ *  control character becomes a `\xNN` escape, closed off (`""`) so the next
+ *  character is never read as more hex digits. */
+export function cStringLiteral(s: string): string {
+  const body = s
+    .replace(/[\\"]/g, (c) => `\\${c}`)
+    .replace(/[\x00-\x1f\x7f]/g, (c) => `\\x${c.charCodeAt(0).toString(16).padStart(2, '0')}""`)
+  return `"${body}"`
 }
 
 function genAppDriverCpp(rendered: RenderedInstance[]): string {
@@ -1410,6 +1463,46 @@ interface IdfComponentYml {
  *  a field 0.7.5 lacks. `~` keeps the two on one minor. */
 const BOARD_MANAGER_VERSION = '~0.7.6'
 
+/** esp_video on an ESP32-P4 board whose definition declares a camera.
+ *
+ *  bmgr's dev_camera pulls esp_video "^2.3.0" and the registry answers with
+ *  the newest. From 2.4.0 esp_video switches its MIPI-CSI error-event code on
+ *  by IDF version NUMBER (esp_video_caps.h: >= 6.0.3; ISP DPC from >= 6.1.1).
+ *  The platform's IDF (master @ e9da155) says 6.2.0 but predates both APIs on
+ *  master — CSI error event 24a51e6b (2026-07-13), ISP DPC 30e3df1c
+ *  (2026-07-31) — so 2.4.x-2.6.x fail in esp_video_device_common.c
+ *  (esp_cam_ctlr_error_event_data_t unknown, no on_error) and every Tab5 / P4
+ *  Function EV product's first build failed there. 2.3.0 is the newest
+ *  release without that code and compiles on e9da155.
+ *
+ *  It is decided at MERGE time and wins over a block's own esp_video entry
+ *  (`mergeIdfComponents` otherwise keeps the first entry, and the board's come
+ *  last): on this IDF any esp_video a P4 camera board pulls must be 2.3.x,
+ *  whoever names it. Only a P4 tree gets it — the S31's ESP-Mosaico declares a
+ *  camera too, compiles today, and its vision block needs the esp_video it
+ *  names. Drop all of it once the platform's IDF is at or past 30e3df1c. */
+const P4_ESP_VIDEO_VERSION = '~2.3.0'
+
+/** Packages the board decides even when a block names them too. Only a
+ *  board product reaches here: the camera gate names a bmgr Kconfig option,
+ *  and in a tree without bmgr an unknown option fails the first configure. */
+function boardPinnedComponents(
+  chip: string,
+  facts: BoardFacts | null,
+  rendered: RenderedInstance[],
+): Record<string, Record<string, unknown>> {
+  if (chip !== 'esp32p4' || !boardDeviceOfType(facts, 'camera')) return {}
+  const target = { if: 'target in [esp32p4]' }
+  // A block that names esp_video needs it whatever the board's camera is set
+  // to, so its pin carries no camera gate; otherwise the gate is bmgr's own,
+  // and a product that gen_skips the camera gets nothing.
+  const blockNamesIt = rendered.some(r => r.block.idf_components?.['espressif/esp_video'] !== undefined)
+  const rules = blockNamesIt
+    ? [target]
+    : [target, { if: '$CONFIG{ESP_BOARD_DEV_CAMERA_SUPPORT} == True' }]
+  return { 'espressif/esp_video': { version: P4_ESP_VIDEO_VERSION, rules } }
+}
+
 /** The synthetic contributor a `board:` product gets: the dependency, main's
  *  include + init call, and main's PRIV_REQUIRES entry.
  *
@@ -1667,22 +1760,40 @@ function mib(bytes: number): string {
  *  what the user sees, loudly, rather than a tree that silently has no screen.
  */
 
-/** Panel controllers that only accept a draw window starting on an even
- *  column/row and ending on an odd one. Handed an odd edge, they snap the
- *  window to the 2-pixel grid while the host still streams LVGL's unsnapped
- *  width, so each row lands one pixel further over than the last: text comes
- *  out slanted, on whichever refresh happens to dirty an odd-edged area. An
- *  LVGL rounder keeps every flush on the grid. co5300: the ESP-Mosaico panel,
- *  slant reproduced and cured by the rounder on hardware (2026-10). sh8601:
- *  the waveshare/esp_lcd_sh8601 README asks for the same rounder. */
-const EVEN_AREA_PANELS = new Set(['co5300', 'sh8601'])
+/** What a cards tree keeps of the display block's fonts/: the weights its
+ *  CMakeLists embeds for app_display_font(), the icon fonts it embeds for
+ *  app_display_icon_font(), and their licences. */
+const CARDS_FONT_FILES = new Set([
+  'Outfit-Regular.ttf', 'Outfit-Light.ttf', 'OFL-Outfit.txt',
+  'MaterialSymbols-Outlined.ttf', 'MaterialSymbols-Filled.ttf', 'LICENSE-MaterialSymbols.txt',
+])
 
-const BOARD_LCD_ROUNDER = `static void board_lcd_round_to_even(lv_area_t *area)
+/** Panel controllers that only accept a draw window on a pixel grid: X start
+ *  and width on 4 pixels, Y on 2. Handed an unaligned edge, they snap the
+ *  window while the host still streams LVGL's unsnapped width, so each row
+ *  lands further over than the last: text comes out slanted, on whichever
+ *  refresh happens to dirty an unaligned area. An LVGL rounder keeps every
+ *  flush on the grid. co5300: the ESP-Mosaico panel — a 2-pixel rounder cured
+ *  the slant on hardware (2026-10); the Mosaico BSP and GSP's presenter
+ *  (display-scene.ts ALIGN4_PANELS) align X and width to 4, so the LVGL path
+ *  does the same (2026-12). sh8601: the waveshare/esp_lcd_sh8601 README asks
+ *  for an even window, which the 4-pixel one satisfies. */
+const ALIGNED_AREA_PANELS = new Set(['co5300', 'sh8601'])
+
+const BOARD_LCD_ROUNDER = `/* The panel's size, set before the display is added: the rounder must not run
+ * past the edge of a panel whose width is not a multiple of 4 (466 on the
+ * round smart-watch modules), where x2 |= 3 would reach 467. */
+static int32_t board_lcd_cols = 0;
+static int32_t board_lcd_rows = 0;
+
+static void board_lcd_round_window(lv_area_t *area)
 {
-    area->x1 &= ~1;
-    area->x2 |= 1;
+    area->x1 &= ~3;
+    area->x2 |= 3;
     area->y1 &= ~1;
     area->y2 |= 1;
+    if (board_lcd_cols > 0 && area->x2 >= board_lcd_cols) area->x2 = board_lcd_cols - 1;
+    if (board_lcd_rows > 0 && area->y2 >= board_lcd_rows) area->y2 = board_lcd_rows - 1;
 }`
 
 /** The LVGL binding for a board-provided panel, as `display_node_init` code.
@@ -1718,15 +1829,57 @@ function boardDisplayNodeInit(board: string, lcd: BoardDevice, touch: BoardDevic
         board_disp_cfg.double_buffer = true;
         board_disp_cfg.hres = board_lcd_cfg->lcd_width;
         board_disp_cfg.vres = board_lcd_cfg->lcd_height;
+        /* The LVGL port re-applies this orientation to the panel when it adds
+         * the display, so it has to be the board's: left at zero it undid the
+         * mirror/swap the board manager had just set. */
+        board_disp_cfg.rotation.swap_xy = board_lcd_cfg->swap_xy;
+        board_disp_cfg.rotation.mirror_x = board_lcd_cfg->mirror_x;
+        board_disp_cfg.rotation.mirror_y = board_lcd_cfg->mirror_y;
         board_disp_cfg.color_format =
             (board_lcd_cfg->frame_format == DEV_DISPLAY_LCD_FRAME_FORMAT_RGB888 ||
              board_lcd_cfg->frame_format == DEV_DISPLAY_LCD_FRAME_FORMAT_BGR888)
                 ? LV_COLOR_FORMAT_RGB888
                 : LV_COLOR_FORMAT_RGB565;
+        board_disp_cfg.flags.swap_bytes = board_lcd_serial ? 1 : 0;
+#if CONFIG_SPIRAM && SOC_PSRAM_DMA_CAPABLE
+        /* The two partial buffers (2 x 40 lines: 77 KB at 480 px wide) come
+         * out of PSRAM on a chip that can DMA from it. With Wi-Fi, BLE and
+         * Matter up, the internal DMA heap's largest free block on the
+         * ESP-Mosaico was 31 KB (2026-12-07): the allocation failed and the
+         * panel stayed dark. */
+        board_disp_cfg.flags.buff_spiram = board_lcd_serial ? 1 : 0;
+#else
         board_disp_cfg.flags.buff_dma = board_lcd_serial ? 1 : 0;
-        board_disp_cfg.flags.swap_bytes = board_lcd_serial ? 1 : 0;${evenAreas ? `
-        board_disp_cfg.rounder_cb = board_lcd_round_to_even;` : ''}
-        s_disp = lvgl_port_add_disp(&board_disp_cfg);
+#endif${evenAreas ? `
+        board_lcd_cols = board_lcd_cfg->lcd_width;
+        board_lcd_rows = board_lcd_cfg->lcd_height;
+        board_disp_cfg.rounder_cb = board_lcd_round_window;` : ''}
+        /* Each kind of panel has its own LVGL binding. The plain one asserts a
+         * panel IO handle and waits on that IO's "frame sent" callback: an RGB
+         * panel has no IO handle (the board manager leaves it NULL), so it
+         * aborted at boot, and a DSI panel's command IO never reports a frame,
+         * so its screen froze after the first one (lvglui-mx2k8rss on the
+         * ESP32-S31-Korvo-1). RGB and DSI panels are bound through their own
+         * calls, guarded as the board manager guards them. */
+#if CONFIG_ESP_BOARD_DEV_DISPLAY_LCD_SUB_RGB_SUPPORT || CONFIG_ESP_BOARD_DEV_DISPLAY_LCD_SUB_RGB_3WIRE_SPI_SUPPORT
+        if (strcmp(board_lcd_cfg->sub_type, ESP_BOARD_DEVICE_LCD_SUB_TYPE_RGB) == 0 ||
+            strcmp(board_lcd_cfg->sub_type, ESP_BOARD_DEVICE_LCD_SUB_TYPE_RGB_3WIRE_SPI) == 0) {
+            lvgl_port_display_rgb_cfg_t board_rgb_cfg = {};
+            board_rgb_cfg.flags.bb_mode = false;
+            board_rgb_cfg.flags.avoid_tearing = false;
+            s_disp = lvgl_port_add_disp_rgb(&board_disp_cfg, &board_rgb_cfg);
+        } else
+#endif
+#if CONFIG_ESP_BOARD_DEV_DISPLAY_LCD_SUB_DSI_SUPPORT
+        if (strcmp(board_lcd_cfg->sub_type, ESP_BOARD_DEVICE_LCD_SUB_TYPE_DSI) == 0) {
+            lvgl_port_display_dsi_cfg_t board_dsi_cfg = {};
+            board_dsi_cfg.flags.avoid_tearing = false;
+            s_disp = lvgl_port_add_disp_dsi(&board_disp_cfg, &board_dsi_cfg);
+        } else
+#endif
+        {
+            s_disp = lvgl_port_add_disp(&board_disp_cfg);
+        }
         ESP_LOGI(TAG, "Panel '${lcd.name}' from board '${board}': %s %dx%d",
                  board_lcd_cfg->chip, board_lcd_cfg->lcd_width, board_lcd_cfg->lcd_height);
     }
@@ -1944,6 +2097,67 @@ void app_frames_start(void)
   return { cmake, header, source }
 }
 
+/** The esp_display_present binding for a board-provided panel, as
+ *  `present_node_init` code for scene mode: fills `s_target` (and `s_touch`)
+ *  in app_display.cpp's display_setup_task. Serial panels (SPI/QSPI, i80,
+ *  parlio) are PANEL_IO targets with swapped RGB565 bytes; RGB and DSI panels
+ *  own their frame buffers and present through their own target kinds. */
+function boardPresentNodeInit(board: string, lcd: BoardDevice, touch: BoardDevice | null): string {
+  const panel = `{
+    /* The '${board}' board defines this panel ('${lcd.name}'): the board
+     * manager brought it up, so GSP only needs its handles. No pins here. */
+    void *board_lcd = NULL;
+    dev_display_lcd_config_t *board_lcd_cfg = NULL;
+    if (esp_board_manager_get_device_handle("${lcd.name}", &board_lcd) != ESP_OK ||
+        esp_board_manager_get_device_config("${lcd.name}", (void **)&board_lcd_cfg) != ESP_OK ||
+        board_lcd == NULL || board_lcd_cfg == NULL) {
+        ESP_LOGE(TAG, "board '${board}' declares '${lcd.name}' but it has no handle");
+    } else {
+        dev_display_lcd_handles_t *board_lcd_h = (dev_display_lcd_handles_t *)board_lcd;
+        const bool board_lcd_serial =
+            strcmp(board_lcd_cfg->sub_type, ESP_BOARD_DEVICE_LCD_SUB_TYPE_SPI) == 0 ||
+            strcmp(board_lcd_cfg->sub_type, ESP_BOARD_DEVICE_LCD_SUB_TYPE_I80) == 0 ||
+            strcmp(board_lcd_cfg->sub_type, ESP_BOARD_DEVICE_LCD_SUB_TYPE_PARLIO) == 0;
+        const bool board_lcd_dsi = strcmp(board_lcd_cfg->sub_type, ESP_BOARD_DEVICE_LCD_SUB_TYPE_DSI) == 0;
+        s_target.hw.panel = board_lcd_h->panel_handle;
+        s_target.hw.io = board_lcd_h->io_handle;
+        s_target.hw.panel_type = board_lcd_serial ? ESP_DISPLAY_PRESENT_PANEL_IO
+                               : board_lcd_dsi ? ESP_DISPLAY_PRESENT_PANEL_MIPI_DSI
+                               : ESP_DISPLAY_PRESENT_PANEL_RGB;
+        s_target.hw.input_pixel_format =
+            (board_lcd_cfg->frame_format == DEV_DISPLAY_LCD_FRAME_FORMAT_RGB888 ||
+             board_lcd_cfg->frame_format == DEV_DISPLAY_LCD_FRAME_FORMAT_BGR888)
+                ? ESP_DISPLAY_PRESENT_PIXEL_FORMAT_RGB888
+                : ESP_DISPLAY_PRESENT_PIXEL_FORMAT_RGB565;
+        s_target.hw.rotation = ESP_DISPLAY_PRESENT_ROTATE_0;
+        s_target.hw.swap_bytes = board_lcd_serial;
+        s_target.hw.te_enabled = false;
+        s_target.hw.te_sync = ESP_DISPLAY_PRESENT_TE_SYNC_DISABLED();
+        s_target.fb.mode = ESP_DISPLAY_PRESENT_MODE_AUTO;
+        s_have_panel = true;
+        ESP_LOGI(TAG, "Panel '${lcd.name}' from board '${board}': %s %dx%d (GSP)",
+                 board_lcd_cfg->chip, board_lcd_cfg->lcd_width, board_lcd_cfg->lcd_height);
+    }
+}`
+  if (!touch) return panel
+  return `${panel}
+
+{
+    /* Touch from the same board definition ('${touch.name}'), handed to GSP
+     * with the panel; a panel that failed to bind takes the touch with it. */
+    void *board_touch = NULL;
+    if (!s_have_panel) {
+        ESP_LOGW(TAG, "no display — skipping board touch '${touch.name}'");
+    } else if (esp_board_manager_get_device_handle("${touch.name}", &board_touch) != ESP_OK ||
+               board_touch == NULL) {
+        ESP_LOGE(TAG, "board '${board}' declares '${touch.name}' but it has no handle");
+    } else {
+        s_touch = ((dev_lcd_touch_handles_t *)board_touch)->touch_handle;
+        ESP_LOGI(TAG, "Touch '${touch.name}' from board '${board}' (GSP)");
+    }
+}`
+}
+
 function boardRendered(board: string, facts: BoardFacts | null): RenderedInstance {
   const lcd = boardDeviceOfType(facts, 'display_lcd')
   const touch = boardDeviceOfType(facts, 'lcd_touch')
@@ -1955,13 +2169,20 @@ function boardRendered(board: string, facts: BoardFacts | null): RenderedInstanc
   if (lcd) {
     slots.display_includes = [
       '#include <string.h>',
+      '#include <sdkconfig.h>',
+      '#include <soc/soc_caps.h>',
       '#include "esp_board_manager.h"',
       '#include "dev_display_lcd.h"',
       ...(touch ? ['#include "dev_lcd_touch.h"'] : []),
     ].join('\n')
-    const evenAreas = EVEN_AREA_PANELS.has((lcd.chip ?? '').toLowerCase())
+    const evenAreas = ALIGNED_AREA_PANELS.has((lcd.chip ?? '').toLowerCase())
     if (evenAreas) slots.display_statics = BOARD_LCD_ROUNDER
     slots.display_node_init = boardDisplayNodeInit(board, lcd, touch, evenAreas)
+    // The same panel for `ui: scene`: handed to esp_display_present (GSP's
+    // presenter) instead of to the LVGL port. Only the one the mode selects
+    // is rendered (display.ts), so both ride on one contributor.
+    slots.present_includes = slots.display_includes
+    slots.present_node_init = boardPresentNodeInit(board, lcd, touch)
     cmake.app_display = ['espressif__esp_board_manager']
   }
   return {
@@ -2262,6 +2483,7 @@ async function mergeIdfComponents(
   baseYmlPath: string,
   rendered: RenderedInstance[],
   dropFromBase: readonly string[] = [],
+  pinned: Record<string, Record<string, unknown>> = {},
 ): Promise<string> {
   const baseText = await fs.readFile(baseYmlPath, 'utf-8')
   const base = parseYaml(baseText) as IdfComponentYml
@@ -2272,6 +2494,8 @@ async function mergeIdfComponents(
       if (!merged.dependencies[pkg]) merged.dependencies[pkg] = ver
     }
   }
+  // Last, so it wins over whichever block named the package first.
+  for (const [pkg, dep] of Object.entries(pinned)) merged.dependencies[pkg] = dep
   return stringifyYaml(merged)
 }
 

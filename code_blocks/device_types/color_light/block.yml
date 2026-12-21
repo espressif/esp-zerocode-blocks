@@ -61,3 +61,15 @@ driver_params:
   brightness_param: { type: u8, default: APP_DRIVER_PARAM_BRIGHTNESS }
   hue_param: { type: u8, default: APP_DRIVER_PARAM_HUE }
   saturation_param: { type: u8, default: APP_DRIVER_PARAM_SATURATION }
+
+# What this device looks like to a phone (zc-interface/1; the platform derives
+# interface.json from it — esp-zerocode-ai docs/contracts/device-app-contract.md).
+# `param` is the RainMaker param id the rainmaker_device_create slot creates.
+interface:
+  rainmaker:
+    device: "{{cfg.label}}"
+    params:
+      - { id: power, label: Power, type: bool, access: rw, ui: toggle, param: Power, rmaker_type: esp.param.power, section: Light }
+      - { id: brightness, label: Brightness, type: int, min: 0, max: 100, access: rw, ui: slider, param: Brightness, rmaker_type: esp.param.brightness, section: Light }
+      - { id: hue, label: Hue, type: int, min: 0, max: 360, access: rw, ui: hue, param: Hue, rmaker_type: esp.param.hue, section: Light }
+      - { id: saturation, label: Saturation, type: int, min: 0, max: 100, access: rw, ui: slider, param: Saturation, rmaker_type: esp.param.saturation, section: Light }
