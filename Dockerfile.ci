@@ -1,7 +1,7 @@
 # ESP-IDF worker image for this repo's firmware-build matrix.
 #
-# IDF_REF and BMGR_REF come from pins.env (the GitLab image job passes them as
-# build args; the defaults below mirror the file) — the same commits the
+# IDF_REF, BMGR_REF and KVS_SDK_REF come from pins.env (the GitLab image job
+# passes them as build args; the defaults below mirror the file) — the same commits the
 # ZeroCode AI platform builds with, so a drift never shows up as "works in CI,
 # fails in the cloud" (or worse, the reverse).
 #
@@ -12,12 +12,14 @@ FROM ubuntu:24.04
 
 ARG IDF_REF=e9da155a72624fce88b8ef2cf3cde9aee2e6067f
 ARG BMGR_REF=c09d8cbe5233395658c5cbe6cd6b6bc6238f81e2
+ARG KVS_SDK_REF=9c81e8672486ea09f08e58f24fe5533242a2194e
 # CI passes the contents of chips.txt; the default mirrors it.
 ARG CHIPS="esp32,esp32c3,esp32c5,esp32c6,esp32h2,esp32p4,esp32s3,esp32s31"
 ARG GSPC_VERSION=0.12.0
 
 ENV DEBIAN_FRONTEND=noninteractive
-ENV IDF_PATH=/opt/esp/idf IDF_TOOLS_PATH=/opt/esp/tools BMGR_PATH=/opt/esp/esp-board-manager
+ENV IDF_PATH=/opt/esp/idf IDF_TOOLS_PATH=/opt/esp/tools BMGR_PATH=/opt/esp/esp-board-manager \
+    KVS_SDK_PATH=/opt/esp/esp-port-for-amazon-kvs-sdk
 # `-o Acquire::Retries=3`: Debian mirrors time out often enough that a bare apt
 # failure red-flags a pipeline with no code cause (same fix as the monorepo CI).
 RUN apt-get update -o Acquire::Retries=3 && apt-get install -y -o Acquire::Retries=3 --no-install-recommends \
@@ -51,6 +53,11 @@ RUN bash -c '. $IDF_PATH/export.sh \
 RUN git clone -q https://github.com/espressif/esp-board-manager.git $BMGR_PATH \
     && git -C $BMGR_PATH checkout -q $BMGR_REF \
     && rm -rf $BMGR_PATH/.git
+
+# The KVS WebRTC SDK, patches applied. .git is KEPT, unlike the board manager's:
+# kvs_webrtc re-checks its webrtc-c patches with `git am` at configure time.
+COPY scripts/ci-kvs-sdk.sh /opt/esp/ci-kvs-sdk.sh
+RUN KVS_SDK_REF=$KVS_SDK_REF /opt/esp/ci-kvs-sdk.sh
 
 ENV IDF_CCACHE_ENABLE=1 CCACHE_DIR=/opt/esp/ccache CCACHE_MAXSIZE=5G
 ENV CCACHE_SLOPPINESS=include_file_mtime,include_file_ctime,locale,pch_defines,time_macros,system_headers,clang_index_store

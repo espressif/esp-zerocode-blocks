@@ -114,9 +114,11 @@ dedup prevent update loops):
 - `thermostat-touch-panel` — [matter, display]: a Matter climate device
   that is also a touchscreen; Home-app writes move the on-screen slider and
   screen drags update the Matter attribute.
-- `camera-motion-ha` — [vision, mqtt]: on-device motion detection published
   to Home Assistant as an occupancy binary_sensor; the image never leaves
   the device.
+- `camera-motion-ha` — [vision, mqtt]: on-device motion detection (a raw sink
+  on the one camera) published to Home Assistant as an occupancy
+  binary_sensor; the image never leaves the device. esp32s3.
 - `mosaico-room-panel` — [matter, display]: first esp32s31 product, all
   onboard ESP-Mosaico hardware (CO5300 480×480 QSPI panel + CST9220 touch +
   status LED as the light card). Mosaico-specific by construction; not yet
@@ -149,9 +151,6 @@ dedup prevent update loops):
   between a Matter controller, a local broker and its own web page. Sensors are
   bound to honest device types — the IMU's "being moved" is occupancy, a
   magnetometer's "magnet near" is a contact sensor.
-- `camera-motion-v4l2` — [vision]: camera-motion-sensor's twin on the esp_video
-  (V4L2) stack, for chips espressif/esp32-camera does not build for. Same
-  detector, different capture path.
 
 Compatibility is now a TRUE-conflict matrix in the monorepo's
 FRAMEWORK_PROFILES (radio/stack ownership, Wi-Fi ownership, flash budget) —
@@ -314,15 +313,15 @@ persist, re-advertises on disconnect. EMULATOR-verified: NimBLE up and
 LE_Set_Advertising_Enable = 1 on a virtual esp32c3.
 
 ### Vision (1)
-`camera-motion-sensor` — first `frameworks: [vision]` product: frame-diff
-motion detection on the AI-Thinker ESP32-CAM, on-board red LED as the
-indicator, occupancy on the param bus. Privacy by construction: grayscale
-QQVGA frames are diffed in DRAM and discarded — no storage, no transmission,
-no network stack in the product. Detectors live in DRIVER blocks
-(camera_motion_dvp) reporting through the generated zc_vision_emit(event,
-value) hook; the framework is just the event spine, so esp-who person/face
-detection later = a sibling detector block with its own chip/partition
-story, zero generator change. Chips: esp32 + esp32s3 (DVP interface).
+`camera-motion-sensor` — the minimal `frameworks: [vision]` product: the one
+camera (`device_types/camera`) plus a frame-diff detector that is a raw sink
+on it (`behaviors/motion_frame_diff`, 160x120 RGB565 at 5 fps), occupancy on
+the param bus. Privacy by construction: frames are diffed in DRAM and
+discarded — no storage, no transmission, no network stack in the product.
+Detectors are frame-sink BEHAVIOR blocks reporting on the param bus
+(`motion_param`), so esp-who person/face detection later = a sibling detector
+block on its own route, zero generator change. Chips:
+esp32s3 and esp32p4.
 
 ## Model catalogue (`models/`)
 
@@ -778,8 +777,10 @@ npm run build && node scripts/validate.mjs --strict
   Zigbee — esp-zigbee-lib 2.x has no Soil Moisture cluster.)
 - **ESP-Mosaico, remaining** — every peripheral in the user guide's pin table is
   wired except the 1 Gbit SPI NAND (no block exposes flash storage yet) and the
-  camera on the 2×10P module headers (`drivers/camera_motion_v4l2` builds; the
   pins depend on which module is attached).
+  camera on the 2×10P module headers (needs the vision camera on esp32s31,
+  i.e. media_stream support for it; the pins depend on which module is
+  attached).
 - **BMI270 gyro** — the accelerometer path needs no firmware blob and covers
   tilt + motion. Gyro rates would need Bosch's licensed 8 KB config blob, i.e.
   pulling in their driver as a managed component.

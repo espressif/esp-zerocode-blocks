@@ -1,0 +1,39 @@
+id: p4-eye-camera-motion
+name: ESP32-P4-EYE Camera Motion Sensor
+description: >-
+  Bench fixture: a camera motion sensor on the ESP32-P4-EYE, its MIPI-CSI
+  camera brought up from what the board definition states (OV2710, reset and
+  XCLK from the board, powered through the board's power-control GPIO) with no
+  BSP.
+keywords: [camera, motion, fixture]
+internal: true
+
+frameworks: [vision]
+ci_chips: [esp32p4]
+
+frame_routes:
+  - { from: CAM, to: MOTION }
+
+instances:
+  - block: device_types/camera
+    prefix: CAM
+    cfg:
+      width: 640
+      height: 480
+      fps: 15
+      bitrate_kbps: 500
+
+  - block: behaviors/motion_frame_diff
+    prefix: MOTION
+    cfg:
+      motion_param: APP_DRIVER_PARAM_OCCUPANCY
+      width: 160
+      height: 120
+
+  - block: device_types/occupancy_sensor
+    prefix: OCC
+    cfg:
+      label: Motion
+      occupied_param: APP_DRIVER_PARAM_OCCUPANCY
+
+  - include: console-diagnostics

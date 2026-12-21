@@ -25,6 +25,7 @@ import { minTableFlashMb, neededPartitions, normalizePartitionTableName, partiti
 import { productKeyLookup, unknownExcludes, withDefaults } from './defaults.js'
 import { checkDeviceDataDecl, collectDeviceData } from './device-data.js'
 import { networkLenders } from './network.js'
+import { checkFrameRoutes } from './frame-routes.js'
 import { applyFrameworkRules } from './framework-rules.js'
 import {
   type Block,
@@ -569,6 +570,25 @@ export function missingFrameworks(
   return out
 }
 
+/** A param whose allowed values depend on another (BlockParam.enum_by), set
+ *  to one the other's value does not offer: one message each. An unset or
+ *  empty value is the block's own default and always stands. */
+export function enumByMisses(block: Block, cfg: Record<string, unknown>): string[] {
+  const out: string[] = []
+  for (const [name, schema] of Object.entries(block.params ?? {})) {
+    const by = schema.enum_by
+    const v = cfg[name]
+    if (!by || v === undefined || v === '') continue
+    const key = String(cfg[by.param] ?? block.params?.[by.param]?.default ?? '')
+    const allowed = by.values[key] ?? []
+    if (!allowed.includes(String(v))) {
+      out.push(`cfg.${name}='${String(v)}' is not one of ${by.param} ${key}'s: ` +
+        (allowed.length ? `[${allowed.join(', ')}]` : 'it offers none'))
+    }
+  }
+  return out
+}
+
 /** Two instances that each define the same C-linkage function (two RFID
  *  readers both defining rfid_on_card): the product fails to link with a
  *  duplicate symbol. Read from the slots, so any block's public function is
@@ -644,7 +664,7 @@ export function redundantNetwork(
 /** The keys a product.yml may carry (the Product interface). Anything else
  *  is ignored by the generator — silently, until now: a product asked for
  *  PSRAM under `sdkconfig:` and built without it. */
-export const PRODUCT_KEYS = ['id', 'name', 'description', 'keywords', 'internal', 'frameworks', 'instances', 'exclude', 'ci_chips', 'partition_table', 'ui', 'sdkconfig_fragments', 'extra_sdkconfig', 'product_metadata', 'params'] as const
+export const PRODUCT_KEYS = ['id', 'name', 'description', 'keywords', 'internal', 'frameworks', 'instances', 'exclude', 'ci_chips', 'partition_table', 'ui', 'sdkconfig_fragments', 'extra_sdkconfig', 'product_metadata', 'params', 'frame_routes'] as const
 
 /** The known key an unknown one most likely meant: a known key that contains
  *  it or that it contains (`sdkconfig` → `extra_sdkconfig`, `sdkconfig_fragment`
@@ -737,6 +757,19 @@ export function validateProduct(
   ]
   for (const message of collectDeviceData(deviceDataBlocks).errors) {
     errors.push({ level: 'error', ...ctx, message })
+  }
+
+  // FRAME ROUTES — a source's frames into a sink, both named by prefix. Over
+  // the instances after defaults, so vision's default camera (CAMERA) is a
+  // source a product can route without listing it. Same resolver as the
+  // generator (frame-routes.ts).
+  {
+    const ends = product.instances
+      .filter(i => i.block && blocks.get(i.block))
+      .map(i => ({ prefix: i.prefix, block: blocks.get(i.block)! }))
+    const routes = checkFrameRoutes((given as { frame_routes?: unknown }).frame_routes, ends, productKeyLookup(product, blocks))
+    for (const message of routes.errors) errors.push({ level: 'error', ...ctx, message })
+    for (const message of routes.warnings) warnings.push({ level: 'warning', ...ctx, message })
   }
 
   // FLASH-BUDGET GATES (audio) — same rules the generator enforces, surfaced
@@ -934,10 +967,14 @@ export function validateProduct(
     }
     const block = blocks.get(inst.block)
     if (!block) {
+      // A block that took over a removed one says so (`replaces:`), so a
+      // product still naming the old id is told what to compose instead.
+      const successor = [...blocks.values()].find((b) => b.replaces?.includes(inst.block))
       errors.push({
         level: 'error',
         ...ctx,
-        message: `instance references unknown block '${inst.block}'`,
+        message: `instance references unknown block '${inst.block}'` +
+          (successor ? ` — it was replaced by ${successor.id}: ${String(successor.replaces_note ?? successor.description ?? '').trim()}` : ''),
       })
       continue
     }
@@ -987,6 +1024,9 @@ export function validateProduct(
           message: `${inst.block}: cfg.${paramName}='${cfg[paramName]}' not in enum [${schema.enum.join(',')}]`,
         })
       }
+    }
+    for (const miss of enumByMisses(block, cfg)) {
+      errors.push({ level: 'error', ...ctx, message: `${inst.block} (prefix=${inst.prefix}): ${miss}` })
     }
 
     for (const cfgKey of Object.keys(cfg)) {
@@ -1276,6 +1316,69 @@ export function validateProduct(
             message: `board '${bmgrBoard}' pin conflict: ${conflicts.join('; ')} — pick a free pin, or drop the block and use the board's own device`,
           })
         }
+      }
+    }
+  }
+
+  // ── A framework that configures itself from the board ──────────────
+  // A framework with board_device_sdkconfig (vision: the camera's pins and bus)
+  // reads that device from the board definition at generation, and a board
+  // that declares none of it — a plain module board — fails there. Said here,
+  // where a written board.yaml or template.yaml is checked, instead.
+  // A product may WIRE that device itself (a camera on a custom board): an
+  // instance block whose bmgr.devices declares one, which the generator reads
+  // as if the board did (wiredBoardDevices).
+  const driven = new Set(frameworks.flatMap(f => blocks.get(`frameworks/${f}`)?.drives_board_devices ?? []))
+  const wiresType = (b: Block | undefined, type: string) =>
+    (b?.bmgr?.devices ?? []).some(d => (d as { type?: unknown })?.type === type)
+  // A block scoped to another chip (`target:`) is dropped at generation, so it
+  // wires nothing there: say so instead of counting it.
+  const forChip = (b: Block | undefined) => !b?.target || !boardFile?.chip || b.target === boardFile.chip
+  const wired = (product.instances ?? []).flatMap(inst => {
+    const b = blocks.get(inst.block)
+    const types = [...driven].filter(t => wiresType(b, t))
+    if (types.length && !forChip(b)) {
+      errors.push({ level: 'error', ...ctx,
+        message: `${inst.block} (prefix=${inst.prefix}) wires a ${types[0]} on ${b!.target}, and this product is ${boardFile!.chip} — use the camera block for ${boardFile!.chip}` })
+      return []
+    }
+    return types.map(type => ({ type, where: `${inst.block} (prefix=${inst.prefix})` }))
+  })
+  for (const w of wired) {
+    if (!bmgrBoard) {
+      errors.push({ level: 'error', ...ctx,
+        message: `${w.where} wires a ${w.type} to the board, and the product names no board — give it one (the chip's <chip>_module board for a custom board)` })
+    }
+  }
+  for (const type of driven) {
+    const of = wired.filter(w => w.type === type)
+    if (of.length > 1) {
+      errors.push({ level: 'error', ...ctx, message: `${of.map(w => w.where).join(' and ')} both wire a ${type}; a product has one` })
+    }
+  }
+  if (bmgrBoard && boardDir) {
+    const declared = boardDeclaredDevices(boardDir)
+    const declaredTypes = new Set(declared.map(d => d.type))
+    for (const w of wired) {
+      const onBoard = declared.find(d => d.type === w.type)
+      if (!onBoard) continue
+      errors.push({ level: 'error', ...ctx,
+        message: `${w.where} wires a ${w.type}, and board '${bmgrBoard}' already has one ('${onBoard.name}') — drop it; the board's own ${w.type} is used` })
+    }
+    const wiringBlocks = (type: string) => [...blocks.entries()].filter(([, b]) => wiresType(b, type) && forChip(b)).map(([id]) => id).sort()
+    for (const name of frameworks) {
+      const fw = blocks.get(`frameworks/${name}`)
+      // A profile for this board says it all; generate() derives only without one.
+      if (fw?.board_profiles?.includes(bmgrBoard)) continue
+      for (const type of Object.keys(fw?.board_device_sdkconfig ?? {})) {
+        if (declaredTypes.has(type) || wired.some(w => w.type === type)) continue
+        const how = wiringBlocks(type)
+        errors.push({
+          level: 'error',
+          ...ctx,
+          message: `frameworks/${name} needs the board's ${type}, and board '${bmgrBoard}' declares none — choose a board with a ${type}` +
+            (how.length ? `, or wire one with ${how.join(' / ')}` : ''),
+        })
       }
     }
   }

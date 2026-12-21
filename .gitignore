@@ -5,3 +5,4 @@ preview.html
 _logs/
 _generated/
 __pycache__/
+.kvs-sdk/

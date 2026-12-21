@@ -17,6 +17,10 @@ export interface BlockParam {
   required?: boolean
   default?: unknown
   enum?: string[]
+  /** The values allowed depend on another param's value: `{ param: sensor,
+   *  values: { OV2710: [...], SC2336: [...] } }` — which capture modes exist
+   *  depends on which sensor it is. Checked when this param is set. */
+  enum_by?: { param: string; values: Record<string, string[]> }
   description?: string
 }
 
@@ -268,6 +272,35 @@ export interface Block {
   /** PARTITION-TABLE blocks only: the partitions its partitions.csv carries
    *  (check.py holds the two together). */
   provides_partitions?: string[]
+  /** FRAMEWORK blocks only: board device TYPES (board_devices.yaml `type:`)
+   *  this framework drives itself, through its own BSP — vision's `camera`,
+   *  webrtc's `audio_codec`. On a board product the board manager skips them and
+   *  what shares their buses (see boardDeviceSkips). */
+  drives_board_devices?: string[]
+  /** FRAMEWORK blocks only: board device types the framework uses as the board
+   *  manager brings them up (display's `display_lcd`). A board product whose
+   *  every device of such a type is skipped for another framework's BSP is
+   *  refused — it would build with the hardware dead. */
+  needs_board_devices?: string[]
+  /** Kconfig choices this block's keys belong to that a board may also decide,
+   *  spelled per component (`CONFIG_CAMERA_*_DEFAULT_FMT_`: one choice per
+   *  sensor and interface, `*` standing for the varying part). A board key in
+   *  the same choice decides it, and a product key in it wins over this
+   *  block's over_board. */
+  board_choice_prefixes?: string[]
+  /** FRAMEWORK blocks only: Kconfig keys DERIVED from a board device, for a
+   *  board this framework has no `sdkconfig.defaults.board.<bmgr board>` for.
+   *  Keyed by device type, then `sub_type` (`*` = any). A value is a literal or
+   *  a `{{path}}` / `{{path ?? fallback}}` into the device: `config.*`,
+   *  `sub_type`, and `peripheral.<type>.*` — the board peripheral the device
+   *  references (its `config`, plus the reference's own fields such as
+   *  `frequency`). So any board whose definition states the device builds
+   *  without a hand-written profile. See boardDerivedSdkconfig. */
+  board_device_sdkconfig?: Record<string, Record<string, Record<string, string | number | boolean>>>
+  /** FRAMEWORK blocks only, set by the loader (never authored): the bmgr
+   *  boards this framework has a `sdkconfig.defaults.board.<board>` profile
+   *  for. */
+  board_profiles?: string[]
   /** FRAMEWORK blocks only: what this framework needs set when it BORROWS
    *  another framework's network (network.ts decides who owns it) — a layer
    *  under the product's own keys (Product.derived_sdkconfig). */
@@ -277,8 +310,8 @@ export interface Block {
    *  See applyFrameworkRules. */
   with_frameworks?: FrameworkRule[]
   /** This block brings a camera into the image, and an image has exactly one:
-   *  a block whose slots run esp_camera_init() / esp_video_init() itself
-   *  (drivers/camera_motion_dvp). The validator refuses two owners; check.py
+   *  device_types/camera (vision's default camera), or a block whose slots
+   *  run esp_camera_init() / esp_video_init() itself. The validator refuses two owners; check.py
    *  refuses an esp_camera_init() caller that does not declare it. */
   owns_camera?: boolean
   /** What this block's firmware creates, as a PHONE sees it — the input of
@@ -305,6 +338,12 @@ export interface Block {
   /** At most one instance per product (it owns fixed C symbols or one
    *  radio). */
   singleton?: boolean
+  /** Block ids this block took over when they were removed: the validator
+   *  names this block when a product still lists one of them. */
+  replaces?: string[]
+  /** What a product still listing a `replaces` id is told to do instead —
+   *  a migration note, said in place of this block's description. */
+  replaces_note?: string
   /** Frameworks this block cannot work without — every one listed. A block
    *  whose code is all in one framework's slots (behaviors/mqtt_republish:
    *  [mqtt]) would otherwise generate nothing. Checked by unmetFrameworks().
@@ -321,6 +360,12 @@ export interface Block {
    *  refusal. Either side may give it; check.py refuses a key that is not in
    *  this block's incompatible_frameworks. */
   incompatible_reasons?: Record<string, string>
+  /** This block PRODUCES frames: it exports an app_frame_source_t (see
+   *  base_firmware/components/app_config/include/app_frame.h). A product routes
+   *  its frames to any sink with `frame_routes:`. Strings are slot templates. */
+  frame_source?: FrameSourceDecl
+  /** This block CONSUMES frames: it exports `esp_err_t <show>(const app_frame_t *)`. */
+  frame_sink?: FrameSinkDecl
   slots?: Record<string, string>
 }
 
@@ -428,6 +473,66 @@ export interface DeviceDataDecl {
   keys: DeviceDataKey[]
 }
 
+/** The frame formats of app_frame.h, as block.yml and template.yaml spell them. */
+export const FRAME_FORMATS = ['rgb565', 'rgb565_be', 'rgb888', 'gray8', 'h264', 'h265', 'mjpeg'] as const
+export type FrameFormat = typeof FRAME_FORMATS[number]
+
+export interface FrameSourceDecl {
+  /** The exported `const app_frame_source_t` (its address is taken). */
+  symbol: string
+  /** The header declaring it. */
+  header: string
+  /** The IDF component that defines it — the generated pump links it. */
+  component: string
+  /** What it can deliver. Absent = whatever a sink asks for. */
+  formats?: FrameFormat[]
+  /** How many RAW routes (any format but h264/h265/mjpeg) it can feed at once,
+   *  when that is limited: the product's value of `sdkconfig` (else `default`)
+   *  minus `minus`. `minus` is a number, or a Kconfig value of its own plus a
+   *  constant (`{ sdkconfig, default, plus }`), so a reserve the firmware reads
+   *  from Kconfig is counted the same way here. Absent = no limit. See
+   *  checkFrameRoutes. */
+  max_raw?: { sdkconfig?: string; default: number; minus?: number | RawRouteMinus }
+}
+
+/** The part of a source's frame buffers kept from raw routes, read from Kconfig. */
+export interface RawRouteMinus {
+  sdkconfig: string
+  default: number
+  plus?: number
+}
+
+export interface FrameSinkDecl {
+  /** `esp_err_t <show>(const app_frame_t *)`. */
+  show: string
+  header: string
+  component: string
+  /** What it accepts, preferred first. Absent = anything. */
+  formats?: FrameFormat[]
+  /** C expressions (templates rendered with the instance) — what the pump asks
+   *  the source for. Absent = no preference. */
+  width?: number | string
+  height?: number | string
+  /** The rate it wants when the route does not say. */
+  fps?: number | string
+  /** `bool <active>(void)`: false while it wants no frames — the pump stops
+   *  pulling and tells the source (a camera stream then gives the camera back). */
+  active?: string
+  /** It has no other input: a product composing it without a route is refused. */
+  needs_route?: boolean
+}
+
+/** One `frame_routes:` entry: a source instance's frames into a sink instance,
+ *  both named by prefix. */
+export interface FrameRoute {
+  from: string
+  to: string
+  fps?: number
+  /** What flows, when both sides offer several. Absent = the sink's first
+   *  preference the source delivers. */
+  format?: FrameFormat
+}
+
 export interface Instance {
   block: string
   prefix: string
@@ -496,6 +601,8 @@ export interface Product {
    *  derive (framework-rules.ts), applied below sdkconfig_fragments and
    *  extra_sdkconfig, so a key the product sets wins wherever it sits. */
   derived_sdkconfig?: Record<string, string>
+  /** Frame sources connected to frame sinks — see FrameRoute. */
+  frame_routes?: FrameRoute[]
   product_metadata?: { vendor_name?: string; product_name?: string }
   /** The product's own params, name → value type (`APP_DRIVER_PARAM_SETPOINT_F: i16`):
    *  state the product's code keeps on the bus with no block declaring it. They

@@ -1,0 +1,22 @@
+description: "Build for ESP32-P4 silicon older than revision 3.0 (v0.x / v1.x — early ESP32-P4-EYE, Function EV and module units). ESP-IDF builds for v3.0+ by default, and such an image panics in the second-stage bootloader on older silicon ('Illegal instruction', or 'chip revision check failed'). The two families are mutually exclusive: an image built with this fragment is refused by v3.0+ silicon. The chip's revision is printed at every boot ('chip revision: v1.3') and by esptool."
+
+# Applied by adding to product.yml / template.yaml:
+#   sdkconfig_fragments: [p4_silicon_pre_v3]
+#
+# Which silicon a unit carries is a fact about the physical board, not the
+# board's model: the same ESP32-P4-EYE or Function EV ships with either. So the
+# product chooses, the way an owner reads it off their own board's boot log. A
+# board whose every unit is pre-v3 says so in its own definition instead (the
+# M5Stack Tab5's sdkconfig.defaults.board), and then the board's keys win.
+#
+# REV_MIN 0 rather than 1: the minimum is a hard boot gate, and it costs nothing
+# to accept the whole pre-v3 family. Selecting pre-v3 also caps the maximum at
+# v1.99, which the bootloader enforces for the application.
+#
+# Nothing else has to follow it: media_stream (vision) already holds
+# esp_audio_codec below 2.6 when REV_MIN_FULL < 300 (2.6 refuses pre-v3 at
+# build time), and the vision sidecar's own `REV_LESS_V3=n` is a framework
+# line, which a product key beats. Ignored on every chip but the P4.
+sdkconfig:
+  CONFIG_ESP32P4_SELECTS_REV_LESS_V3: 'y'
+  CONFIG_ESP32P4_REV_MIN_0: 'y'

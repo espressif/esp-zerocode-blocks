@@ -29,9 +29,9 @@ import {
   unmetFrameworks,
 } from './types.js'
 import { loadBlock, loadBoardFile, loadProductScenes, type CatalogPaths } from './loader.js'
-import { boardProvidesBus, boardsRoot, deviceRequirementMisses, findBoardDir } from './validator.js'
+import { boardProvidesBus, boardsRoot, deviceRequirementMisses, enumByMisses, findBoardDir } from './validator.js'
 import { CHIP_MODULES, normalizeChipTarget } from './hardware.js'
-import { loadBaseDefaults, withDefaults } from './defaults.js'
+import { loadBaseDefaults, productKeyLookup, withDefaults } from './defaults.js'
 import { DEVICE_DATA_FILE, type DeviceDataRow, collectDeviceData, deviceDataCsv } from './device-data.js'
 import {
   collectParamIds,
@@ -52,6 +52,7 @@ import { genAppAudioCpp } from './frameworks/audio.js'
 import { ESP_GSP_VERSION } from './frameworks/display-scene.js'
 import { minTableFlashMb, neededPartitions, normalizePartitionTableName, partitionTableProblem, tableFlashMb, VOICE_BIG_TRANSPORTS, voiceTable16 } from './partitions.js'
 import { applyFrameworkRules } from './framework-rules.js'
+import { checkFrameRoutes, type ResolvedRoute, type RouteEnd } from './frame-routes.js'
 
 // Kept on this module's public surface: the platform and the tests import them from here.
 export { normalizePartitionTableName } from './partitions.js'
@@ -290,8 +291,82 @@ export async function generate(paths: GeneratorPaths, input: GenerateInput): Pro
   // reach main's slots, main's PRIV_REQUIRES, the merged idf_component.yml and
   // — when the board carries a panel — app_display.cpp, and nothing else, so
   // that a product with no board definition and one with it differ only there.
-  const boardExtras: RenderedInstance[] = bmgrBoard ? [boardRendered(bmgrBoard, boardFacts)] : []
-
+  // A framework that derives its board settings from the board definition
+  // (board_device_sdkconfig — no profile of its own for this board) reaches the
+  // board's buses through the board manager: its components need the board
+  // manager, and the devices it drives are skipped without their buses.
+  const derivedExtras: RenderedInstance[] = []
+  const sharing = new Set<string>()
+  if (bmgrBoard && boardFacts) {
+    for (const r of frameworkRendered) {
+      if (!r.block.board_device_sdkconfig) continue
+      const profile = path.join(paths.templatesDir, 'code_blocks', r.block.id, `sdkconfig.defaults.board.${bmgrBoard}`)
+      if (await fileExists(profile)) continue
+      sharing.add(r.block.id)
+      let components: string[] = []
+      try { components = await fs.readdir(path.join(paths.templatesDir, 'code_blocks', r.block.id, 'components')) } catch { /* none */ }
+      if (components.length === 0) continue
+      derivedExtras.push({
+        block: { id: `_board_derived/${r.block.id}`, kind: 'framework', description: `${r.block.id} on ${bmgrBoard}`,
+                 cmake_priv_requires: Object.fromEntries(components.map(c => [c, ['espressif__esp_board_manager']])) },
+        prefix: 'BOARD', cfg: {}, slots: {},
+      })
+    }
+  }
+  // What the board manager leaves to the frameworks (boardDeviceSkips), decided
+  // ONCE: the amend skips it, and everything generated from the board's devices
+  // sees only what is left — a display init must never fetch a touch panel the
+  // board manager was told not to bring up.
+  const boardSkips = boardDeviceSkips(frameworkRendered, instanceRendered, boardFacts, sharing)
+  const skipConflicts = boardSkipConflicts(product, instanceRendered, boardFacts, boardSkips.devices, sharing,
+    frameworkRendered)
+  if (skipConflicts.length) {
+    throw new Error(`product '${product.id}' on board '${bmgrBoard}':\n  ${skipConflicts.join('\n  ')}`)
+  }
+  const liveFacts: BoardFacts | null = boardFacts && boardSkips.devices.length
+    ? { ...boardFacts, devices: boardFacts.devices.filter(d => !boardSkips.devices.includes(d.name)) }
+    : boardFacts
+  // A param set to a value its sibling does not offer (enum_by — a capture mode
+  // the sensor has not got) renders a Kconfig key nothing reads: the camera
+  // comes up in another mode with no word. Refused, as the validator does.
+  const enumMisses = instanceRendered.flatMap(r =>
+    enumByMisses(r.block, r.cfg).map(m => `${r.block.id} (prefix=${r.prefix}): ${m}`))
+  if (enumMisses.length) throw new Error(`product '${product.id}':\n  ${enumMisses.join('\n  ')}`)
+  // Hardware the product wires for a framework (a camera on a custom board):
+  // the frameworks configure themselves from it as from the board's own.
+  const wired = wiredBoardDevices(instanceRendered, frameworkRendered)
+  const wiredConflicts = wiredDeviceConflicts(wired, bmgrBoard, boardFacts?.devices ?? null)
+  if (wiredConflicts.length) {
+    throw new Error(`product '${product.id}':\n  ${wiredConflicts.join('\n  ')}`)
+  }
+  const deviceFacts: BoardFacts | null = boardFacts && wired.devices.length
+    ? {
+        ...boardFacts,
+        devices: [...boardFacts.devices, ...wired.devices],
+        peripherals: [...(boardFacts.peripherals ?? []), ...wired.peripherals],
+      }
+    : boardFacts
+  const boardExtras: RenderedInstance[] = bmgrBoard ? [boardRendered(bmgrBoard, liveFacts), ...derivedExtras] : []
+  // Frame routes: the validator's resolver again, because a host may generate
+  // without validating — and an unresolved route builds and boots to a black
+  // screen. Like the board, the pump is a synthetic contributor that reaches
+  // only main (its init) and its own component.
+  // A route's size limit can name a Kconfig key the product sets in a fragment.
+  const fragmentBlocks = new Map<string, Block>()
+  for (const frag of product.sdkconfig_fragments ?? []) {
+    try { fragmentBlocks.set(`sdkconfig-fragments/${frag}`, await loadBlock(paths, `sdkconfig-fragments/${frag}`)) } catch { /* reported with the sdkconfig */ }
+  }
+  const frameCheck = checkFrameRoutes(
+    product.frame_routes,
+    rendered.filter(r => r.prefix).map(r => ({ prefix: r.prefix, block: r.block, cfg: r.cfg })),
+    productKeyLookup(product, fragmentBlocks),
+  )
+  if (frameCheck.errors.length) {
+    throw new Error(`product '${product.id}': ${frameCheck.errors.join('\n')}`)
+  }
+  const framesStart: RenderedInstance[] = frameCheck.routes.length ? [framesRendered(frameCheck.routes)] : []
+  // Per-component Kconfig choice families the composed blocks declare.
+  const families = choiceFamilies(rendered.map(r => r.block))
   const deviceData = collectDeviceData(rendered.map(r => ({ id: r.block.id, block: r.block })), input.deviceData)
   if (deviceData.errors.length > 0) {
     throw new Error(`product '${product.id}' has invalid device data declarations:\n  - ${deviceData.errors.join('\n  - ')}`)
@@ -299,7 +374,7 @@ export async function generate(paths: GeneratorPaths, input: GenerateInput): Pro
 
   await fs.rm(outDir, { recursive: true, force: true })
   await copyTree(paths.baseFirmwareDir, outDir)
-  const features = await detectCatalogFeatures(paths.baseFirmwareDir)
+  const features = await detectCatalogFeatures(paths.baseFirmwareDir, paths.templatesDir)
 
   for (const r of frameworkRendered) {
     const blockComponentsDir = path.join(paths.templatesDir, 'code_blocks', r.block.id, 'components')
@@ -350,7 +425,9 @@ export async function generate(paths: GeneratorPaths, input: GenerateInput): Pro
     for (const f of fw.files(glueCtx)) await writeFileMk(path.join(outDir, f.path), f.content)
     for (const f of fw.unusedFiles?.(glueCtx) ?? []) await fs.rm(path.join(outDir, f), { force: true })
   }
-  const appLogic = genAppLogic(rendered)
+  // The frame routes start last, from logic_start: after every block's and the
+  // product's own init, so each source and sink is up when its pump begins.
+  const appLogic = genAppLogic([...rendered, ...framesStart])
   await writeFileMk(
     path.join(outDir, 'components/app_logic/app_logic.cpp'),
     appLogic.orchestrator,
@@ -401,7 +478,14 @@ export async function generate(paths: GeneratorPaths, input: GenerateInput): Pro
   )
   await fs.writeFile(mainPath, appMain)
 
-  await applyCmakePrivRequires(outDir, [...rendered, ...boardExtras])
+  if (framesStart.length) {
+    const app = genAppFrames(frameCheck.routes)
+    await writeFileMk(path.join(outDir, 'components/app_frames/CMakeLists.txt'), app.cmake)
+    await writeFileMk(path.join(outDir, 'components/app_frames/include/app_frames.h'), app.header)
+    await writeFileMk(path.join(outDir, 'components/app_frames/app_frames.cpp'), app.source)
+  }
+
+  await applyCmakePrivRequires(outDir, [...rendered, ...boardExtras, ...framesStart])
 
   // Record the resolved bmgr board where the BUILD step can read it without
   // re-parsing anything. The build runs against the generated tree alone (the
@@ -419,12 +503,48 @@ export async function generate(paths: GeneratorPaths, input: GenerateInput): Pro
   // Written only when some instance actually declares a mapping; the build
   // step keys `-a` off the manifest's existence, so a board product with no
   // external parts runs the exact `idf.py bmgr` command it ran before.
-  const amend = buildBoardAmend(product, rendered, bmgrBoard, boardFacts?.dir ?? null)
+  // A framework's `sdkconfig.over_board.<chip>` beside its block.yml: keys that
+  // must beat the board definition's own sdkconfig.defaults.board on that chip
+  // (a camera sensor mode a framework's encoder needs). The board's file is
+  // bmgr's board_manager.defaults, which loads AFTER the tree's
+  // sdkconfig.defaults, so these ride the amend instead: bmgr appends an amend's
+  // sdkconfig.defaults.board after the board's. Board products only.
+  // A key the product sets itself (extra_sdkconfig, a fragment, a derived
+  // pairing key) is the product's: its over_board line is dropped, as a
+  // sidecar's is, and so is one that picks another member of the same Kconfig
+  // choice, so a product key always wins, a choice included.
+  const productOwn = new Set([
+    ...Object.keys(product.derived_sdkconfig ?? {}),
+    ...Object.keys(product.extra_sdkconfig ?? {}),
+    ...[...fragmentBlocks.values()].filter(b => targetMatches(b, chip)).flatMap(b => Object.keys(b.sdkconfig ?? {})),
+  ])
+  const overBoard: string[] = []
+  if (bmgrBoard) {
+    for (const r of frameworkRendered) {
+      let body: string
+      try {
+        body = await fs.readFile(path.join(paths.templatesDir, 'code_blocks', r.block.id, `${OVER_BOARD}.${chip}`), 'utf-8')
+      } catch {
+        continue
+      }
+      const kept = body.replace(/\n*$/, '').split('\n').filter((line) => {
+        const key = sdkconfigLineKey(line)
+        return key === null || ![...productOwn].some(p => sameChoice(key, p, families))
+      })
+      overBoard.push(`# ${r.block.id} (${OVER_BOARD}.${chip})`, ...kept)
+    }
+  }
+  const amend = buildBoardAmend(
+    product, rendered, bmgrBoard, boardFacts?.dir ?? null,
+    boardSkips, overBoard,
+    new Set(frameworkRendered.flatMap(r => r.block.drives_board_devices ?? [])),
+  )
   if (amend) {
     const dir = path.join(outDir, AMEND_DIR)
     await fs.mkdir(dir, { recursive: true })
     await fs.writeFile(path.join(dir, AMEND_MANIFEST), amend.manifest)
-    await fs.writeFile(path.join(dir, AMEND_FRAGMENT), amend.fragment)
+    if (amend.fragment) await fs.writeFile(path.join(dir, AMEND_FRAGMENT), amend.fragment)
+    if (amend.sdkconfig) await fs.writeFile(path.join(dir, AMEND_SDKCONFIG), amend.sdkconfig)
   }
 
   // FLASH-BUDGET GATES (audio). The framework matrix can't see board flash
@@ -529,21 +649,24 @@ export async function generate(paths: GeneratorPaths, input: GenerateInput): Pro
   }
 
   // ── sdkconfig.defaults ──────────────────────────────────────────────────
-  // One merged file for the SELECTED chip (the tree is single-chip). IDF takes
-  // the last assignment, so file order is precedence, low → high:
+  // One merged file for the SELECTED chip (the tree is single-chip, and no
+  // per-chip sdkconfig.defaults.<chip> file is emitted). IDF takes the last
+  // assignment, so file order is precedence, low → high:
   //   1. the common base (base_firmware/sdkconfig.defaults, already copied) — a
   //      floor for keys nothing else sets;
   //   2. the chip block's keys (code_blocks/sdkconfig-fragments/<chip>) — beat
   //      the common base;
-  //   3. framework, partition, instance-block, fragment and extra_sdkconfig
-  //      contributions — appended last so they win Kconfig *choice* symbols
-  //      (spelled as different key names, invisible to a key filter).
-  // A contribution yields to a key the chip block itself sets (the chip base
-  // stays authoritative for its own keys) UNLESS it is a product-level key (a
-  // fragment or extra_sdkconfig the product asked for on purpose), which always
-  // wins. Board-owned keys are stripped from contributions so the board's own
-  // sdkconfig.defaults.board decides them; the chip base is left untouched so a
-  // board's larger flash still overrides the chip's 4MB default.
+  //   3. framework, partition and instance-block key maps;
+  //   4. framework per-target sidecars for this chip (see below);
+  //   5. the product's own keys — fragments, then extra_sdkconfig — LAST, so
+  //      what a product asked for on purpose beats every block it composes.
+  // Being later in the file is also how 3-5 win Kconfig *choice* symbols
+  // (spelled as different key names, invisible to a key filter). A block key
+  // yields to a key the chip block itself sets (the chip base stays
+  // authoritative for its own keys); a product key never does. Board-owned keys
+  // are stripped from 3-5 so the board's own sdkconfig.defaults.board decides
+  // them; the chip base is left untouched so a board's larger flash still
+  // overrides the chip's 4MB default.
   const sdkconfigPath = path.join(outDir, 'sdkconfig.defaults')
 
   // Framework blocks own their sdkconfig; the partition-table block owns the
@@ -557,8 +680,15 @@ export async function generate(paths: GeneratorPaths, input: GenerateInput): Pro
   Object.assign(protoDefaults, partitionSdkconfig)
 
   const blockSdkconfig: Record<string, string> = {}
+  // An instance block's keys and values may name its own cfg (`{{cfg.sensor}}`):
+  // which part it is decides which Kconfig symbol turns its driver on.
   for (const r of instanceRendered) {
-    for (const [k, v] of Object.entries(r.block.sdkconfig ?? {})) blockSdkconfig[k] = String(v)
+    const ctx = { cfg: r.cfg, prefix: r.prefix, prefix_lc: r.prefix.toLowerCase() }
+    for (const [k, v] of Object.entries(r.block.sdkconfig ?? {})) {
+      // A key under {{#if cfg.x}} that renders empty is not set at all.
+      const key = substitute(k, ctx).trim()
+      if (key) blockSdkconfig[key] = substitute(String(v), ctx)
+    }
   }
 
   // The selected chip's per-chip base, from its catalog block. A chip block is
@@ -603,19 +733,100 @@ export async function generate(paths: GeneratorPaths, input: GenerateInput): Pro
   }
   for (const [k, v] of Object.entries(product.extra_sdkconfig ?? {})) putProduct(k, v)
 
-  // framework/partition → instance blocks → product; product wins by insertion
-  // order. Board-owned keys stripped. A key the chip base already sets is
-  // dropped unless it is a product key (which the product stated on purpose).
-  const contribs = { ...protoDefaults, ...blockSdkconfig, ...productContrib }
-  dropBoardOwned(contribs, boardFacts)
+  dropBoardOwned(productContrib, boardFacts, families)
   const productKeys = new Set(Object.keys(productContrib))
+
+  // 3. framework/partition → instance blocks, instance winning by insertion
+  // order. A key the product sets is left to the product layer; a key the chip
+  // base already sets is dropped.
+  const contribs = { ...protoDefaults, ...blockSdkconfig }
+  dropBoardOwned(contribs, boardFacts, families)
   const contribLines = Object.entries(contribs)
-    .filter(([k]) => productKeys.has(k) || !chipKeys.has(k))
+    .filter(([k]) => !productKeys.has(k) && !chipKeys.has(k))
     .map(([k, v]) => `${k}=${v}`)
   if (contribLines.length > 0) {
     await fs.appendFile(
       sdkconfigPath,
-      `\n# Block, framework and product contributions\n${contribLines.join('\n')}\n`,
+      `\n# Block and framework contributions\n${contribLines.join('\n')}\n`,
+    )
+  }
+
+  // 4. Framework per-target sidecars — `sdkconfig.defaults.<chip>` beside a
+  // framework's block.yml — for config that is chip-specific (PSRAM mode,
+  // camera sensor, console channel) and for what a flat key map cannot
+  // express: `# CONFIG_X is not set` lines, hex and string values the
+  // assembler's int() parse rejects. Only the selected chip's, in product
+  // `frameworks:` order, verbatim except for lines naming a board-owned key or
+  // a product key. Above the key maps, so a sidecar beats them; below the
+  // product, so it never beats a product's own setting — as a separate
+  // sdkconfig.defaults.<chip> file, which IDF reads after this one, it did.
+  //
+  // `sdkconfig.defaults.boardless.<chip>` follows, only for a product with NO
+  // board: the reference board a boardless product of that chip is built for
+  // (which sensor, which BSP, which console). A board product never sees it —
+  // its board definition and the per-board sidecars below say those things.
+  //
+  // One exception to "a sidecar beats the key maps": a framework's DEFAULT for a
+  // choice a block makes on purpose. A chip sidecar starting each camera sensor
+  // in some mode yields to the wired camera block that names a mode (a key of a
+  // declared choice family, board_choice_prefixes, or the very same key).
+  const instanceKeys = Object.keys(blockSdkconfig).filter(k => !productKeys.has(k))
+  const familyOf = (k: string) => families.map(f => f.exec(k)?.[1]).find(Boolean)
+  const blockDecides = (key: string) => instanceKeys.some(b => b === key || (!!familyOf(key) && familyOf(key) === familyOf(b)))
+  for (const r of frameworkRendered) {
+    const names = [`sdkconfig.defaults.${chip}`, ...(bmgrBoard ? [] : [`sdkconfig.defaults.boardless.${chip}`])]
+    for (const name of names) {
+      let body: string
+      try {
+        body = await fs.readFile(path.join(paths.templatesDir, 'code_blocks', r.block.id, name), 'utf-8')
+      } catch {
+        continue
+      }
+      const kept = body.replace(/\n*$/, '').split('\n').filter((line) => {
+        const key = sdkconfigLineKey(line)
+        return key === null || !(productKeys.has(key) || boardOwnsKey(key, boardFacts, families) || blockDecides(key))
+      })
+      await fs.appendFile(sdkconfigPath, `\n# Framework: ${r.block.id} (${name})\n${kept.join('\n')}\n`)
+    }
+  }
+  // 4b. Framework per-BOARD sidecars — `sdkconfig.defaults.board.<bmgr board>`
+  // beside a framework's block.yml, for what differs between boards of one chip
+  // (which sensor is on the connector, which BSP, which companion pins). After
+  // every chip sidecar, so the board's word beats the chip's; filtered the same
+  // way, so the board definition's own keys and the product's still win.
+  // A framework with no profile for this board derives what it can from the
+  // board definition itself (board_device_sdkconfig), so a board that states
+  // its camera builds without anyone writing a profile for it.
+  if (bmgrBoard) {
+    for (const r of frameworkRendered) {
+      const sidecar = path.join(paths.templatesDir, 'code_blocks', r.block.id, `sdkconfig.defaults.board.${bmgrBoard}`)
+      let body: string
+      try {
+        body = await fs.readFile(sidecar, 'utf-8')
+      } catch {
+        const derived = boardDerivedSdkconfig(r.block, bmgrBoard, deviceFacts)
+        if (derived.length === 0) continue
+        const kept = derived.filter(([k]) => !(productKeys.has(k) || boardOwnsKey(k, boardFacts, families)))
+        await fs.appendFile(sdkconfigPath,
+          `\n# Framework: ${r.block.id} (derived from board ${bmgrBoard})\n${kept.map(([k, v]) => `${k}=${v}`).join('\n')}\n`)
+        continue
+      }
+      const kept = body.replace(/\n*$/, '').split('\n').filter((line) => {
+        const key = sdkconfigLineKey(line)
+        return key === null || !(productKeys.has(key) || boardOwnsKey(key, boardFacts, families))
+      })
+      await fs.appendFile(sdkconfigPath, `\n# Framework: ${r.block.id} (sdkconfig.defaults.board.${bmgrBoard})\n${kept.join('\n')}\n`)
+    }
+  }
+
+  // 5. The product's own keys, last. derived_sdkconfig is among them on purpose:
+  // a pairing rule (with_frameworks, a network borrow) is about THIS product's
+  // composition, so it beats every framework's chip or board sidecar.
+  const productLines = Object.entries(productContrib).map(([k, v]) => `${k}=${v}`)
+  if (productLines.length > 0) {
+    await fs.appendFile(
+      sdkconfigPath,
+      `\n# Product: sdkconfig_fragments, then extra_sdkconfig\n${productLines.join('\n')}\n`,
     )
   }
 
@@ -1499,6 +1710,9 @@ const BOARD_SDKCONFIG = 'sdkconfig.defaults.board'
 /** The board pack file that lists a board's on-board devices. */
 const BOARD_DEVICES = 'board_devices.yaml'
 
+/** The board pack file that lists the buses and rails those devices use. */
+const BOARD_PERIPHERALS = 'board_peripherals.yaml'
+
 /** One entry of a board's `board_devices.yaml`.
  *
  *  `name` is what `esp_board_manager_get_device_handle()` is called with, and
@@ -1512,6 +1726,24 @@ export interface BoardDevice {
   /** the part on it (`co5300`, `cst9217`, …), as the board declares it */
   chip?: string
   /** the device's `config:` mapping, as the board declares it */
+  config?: Record<string, unknown>
+  /** the board peripherals it uses (each `peripherals:` entry's `*_name`) */
+  peripherals?: string[]
+  /** `sub_type:` — the bus a device sits on, where its type has several (a
+   *  camera's `dvp` or `csi`) */
+  subType?: string
+  /** each `peripherals:` entry as written — the name plus its own fields
+   *  (an I2C reference's `frequency`) */
+  peripheralRefs?: Record<string, unknown>[]
+  /** `depends_on:` — devices this one cannot come up without */
+  dependsOn?: string[]
+}
+
+/** One entry of a board's `board_peripherals.yaml`. */
+export interface BoardPeripheral {
+  name: string
+  type: string
+  role?: string
   config?: Record<string, unknown>
 }
 
@@ -1527,6 +1759,8 @@ export interface BoardFacts {
   keys: Set<string>
   /** The devices the board definition declares, in file order. */
   devices: BoardDevice[]
+  /** The peripherals (buses, rails) the board definition declares. */
+  peripherals?: BoardPeripheral[]
 }
 
 /** The board's first device of `type`, or null. First rather than "the one":
@@ -1548,6 +1782,15 @@ const BOARD_CHOICE_PREFIXES = [
   'CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_',
   'CONFIG_SPIRAM_MODE_',
   'CONFIG_SPIRAM_SPEED_',
+]
+
+/** Kconfig choices a board decides whose members share no prefix with the
+ *  symbols beside them: the console's (esp_stdio). A prefix would also take
+ *  CONFIG_ESP_CONSOLE_UART_BAUDRATE and the other settings of the same family. */
+const BOARD_CHOICE_SETS: readonly (readonly string[])[] = [
+  ['CONFIG_ESP_CONSOLE_UART_DEFAULT', 'CONFIG_ESP_CONSOLE_USB_CDC', 'CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG',
+    'CONFIG_ESP_CONSOLE_UART_CUSTOM', 'CONFIG_ESP_CONSOLE_NONE'],
+  ['CONFIG_ESP_CONSOLE_SECONDARY_NONE', 'CONFIG_ESP_CONSOLE_SECONDARY_USB_SERIAL_JTAG'],
 ]
 
 /** Read a board's memory facts out of its pack.
@@ -1588,39 +1831,201 @@ export async function loadBoardFacts(paths: GeneratorPaths, board: string): Prom
     const doc = parseYaml(await fs.readFile(path.join(dir, BOARD_DEVICES), 'utf-8')) as
       { devices?: unknown } | null
     for (const d of Array.isArray(doc?.devices) ? doc.devices : []) {
-      const e = d as Record<string, unknown>
-      // A device may state its type via `type:` (display_lcd, lcd_touch) or,
-      // for the simple ones, only via `chip:`/`sub_type:`. Only `type:` is
-      // matched: it is the field bmgr itself dispatches on.
-      if (typeof e?.name === 'string' && typeof e?.type === 'string') {
-        const config = e.config && typeof e.config === 'object' ? e.config as Record<string, unknown> : undefined
-        devices.push({
-          name: e.name,
-          type: e.type,
-          ...(typeof e.chip === 'string' ? { chip: e.chip } : {}),
-          ...(config ? { config } : {}),
-        })
-      }
+      const dev = toBoardDevice(d)
+      if (dev) devices.push(dev)
     }
   } catch { /* a board may declare no devices at all */ }
-  return { dir, flashBytes, flashSymbol, keys, devices }
+  const boardPeripherals: BoardPeripheral[] = []
+  try {
+    const doc = parseYaml(await fs.readFile(path.join(dir, BOARD_PERIPHERALS), 'utf-8')) as
+      { peripherals?: unknown } | null
+    for (const p of Array.isArray(doc?.peripherals) ? doc.peripherals : []) {
+      const e = p as Record<string, unknown>
+      if (typeof e?.name !== 'string' || typeof e?.type !== 'string') continue
+      boardPeripherals.push({
+        name: e.name, type: e.type,
+        ...(typeof e.role === 'string' ? { role: e.role } : {}),
+        ...(e.config && typeof e.config === 'object' ? { config: e.config as Record<string, unknown> } : {}),
+      })
+    }
+  } catch { /* a board may declare no peripherals */ }
+  return { dir, flashBytes, flashSymbol, keys, devices, peripherals: boardPeripherals }
+}
+
+/** One `board_devices.yaml` entry as the engine reads it, or null when it
+ *  names no `name:` and `type:`. A device may state its type via `type:`
+ *  (display_lcd, lcd_touch) or, for the simple ones, only via
+ *  `chip:`/`sub_type:`. Only `type:` is matched: it is the field bmgr itself
+ *  dispatches on. */
+export function toBoardDevice(d: unknown): BoardDevice | null {
+  const e = d as Record<string, unknown>
+  if (typeof e?.name !== 'string' || typeof e?.type !== 'string') return null
+  const config = e.config && typeof e.config === 'object' ? e.config as Record<string, unknown> : undefined
+  const peripherals: string[] = []
+  for (const ref of Array.isArray(e.peripherals) ? e.peripherals : []) {
+    for (const [k, v] of Object.entries((ref ?? {}) as Record<string, unknown>)) {
+      if (k.endsWith('_name') && typeof v === 'string') peripherals.push(v)
+    }
+  }
+  const refs = (Array.isArray(e.peripherals) ? e.peripherals : [])
+    .filter((r): r is Record<string, unknown> => !!r && typeof r === 'object')
+  return {
+    name: e.name,
+    type: e.type,
+    ...(typeof e.chip === 'string' ? { chip: e.chip } : {}),
+    ...(config ? { config } : {}),
+    ...(peripherals.length ? { peripherals } : {}),
+    ...(typeof e.sub_type === 'string' ? { subType: e.sub_type } : {}),
+    ...(refs.length ? { peripheralRefs: refs } : {}),
+    ...(e.depends_on !== undefined
+      ? { dependsOn: (Array.isArray(e.depends_on) ? e.depends_on : [e.depends_on]).filter((x): x is string => typeof x === 'string') }
+      : {}),
+  }
+}
+
+/** Kconfig keys a framework derives from the board definition, for a board it
+ *  has no `sdkconfig.defaults.board.<bmgr board>` for. Per device type the
+ *  framework maps (board_device_sdkconfig), the board's first device of that
+ *  type picks the entry for its `sub_type` (else `*`); each value is a literal
+ *  or `{{path}}` / `{{path ?? fallback}}` resolved against the device. A key
+ *  whose path the board does not state, with no fallback, refuses generation
+ *  (below), naming the path and the board.
+ *
+ *  A framework that maps a device type the board does not have refuses: it
+ *  would otherwise build against whatever its chip defaults guess, which is
+ *  how a camera product came up with another board's pins. */
+export function boardDerivedSdkconfig(
+  block: Block, bmgrBoard: string, facts: BoardFacts | null,
+): Array<[string, string]> {
+  const map = block.board_device_sdkconfig
+  if (!map || !facts) return []
+  const out: Array<[string, string]> = []
+  for (const [type, bySub] of Object.entries(map)) {
+    const dev = boardDeviceOfType(facts, type)
+    if (!dev) {
+      throw new Error(
+        `${block.id}: board '${bmgrBoard}' declares no ${type} device in its board_devices.yaml, and ` +
+        `${block.id} has no sdkconfig.defaults.board.${bmgrBoard} — add the ${type} to the board definition ` +
+        `or a profile for the board`)
+    }
+    const entry = bySub[dev.subType ?? ''] ?? bySub['*']
+    if (!entry) {
+      throw new Error(
+        `${block.id}: board '${bmgrBoard}' has a ${type} on '${dev.subType ?? '(no sub_type)'}', which ` +
+        `${block.id} cannot derive (it maps ${Object.keys(bySub).join(', ')})`)
+    }
+    for (const [key, raw] of Object.entries(entry)) {
+      // A YAML boolean literal is a Kconfig bool, as a device-sourced one is.
+      const text = typeof raw === 'boolean' ? (raw ? 'y' : 'n') : String(raw)
+      const v = renderDeviceValue(text, dev, facts)
+      if (typeof v !== 'string') {
+        throw new Error(
+          `${block.id}: board '${bmgrBoard}''s ${type} '${dev.name}' states no ${v.missing} (for ${key}) — ` +
+          `add it to the board definition, or give the key a fallback ({{${v.missing} ?? …}}) in ` +
+          `${block.id}'s board_device_sdkconfig`)
+      }
+      out.push([key, v])
+    }
+  }
+  return out
+}
+
+/** One board_device_sdkconfig value: a literal with any number of
+ *  `{{path}}` / `{{path ?? fallback}}` in it (a string Kconfig value keeps its
+ *  quotes around one). `{ missing }` names the first path the board does not
+ *  state that has no fallback. */
+function renderDeviceValue(raw: string, dev: BoardDevice, facts: BoardFacts): string | { missing: string } {
+  let missing: string | null = null
+  const out = raw.replace(/\{\{\s*([\w.]+)\s*(?:\?\?\s*(.*?))?\s*\}\}/g, (_m, expr: string, fallback?: string) => {
+    const v = deviceValue(dev, facts, expr)
+    if (v === undefined || v === null || typeof v === 'object') {
+      if (fallback === undefined && missing === null) missing = expr
+      return fallback ?? ''
+    }
+    if (typeof v === 'boolean') return v ? 'y' : 'n'
+    return String(v)
+  })
+  return missing === null ? out : { missing }
+}
+
+/** A dotted path into a board device: `config.*`, `sub_type`, `name`, or
+ *  `peripheral.<type>.*` — the peripheral of that type the device references,
+ *  its own definition (`config`, `role`) merged with the reference's fields
+ *  (`frequency`). */
+function deviceValue(dev: BoardDevice, facts: BoardFacts, pathExpr: string): unknown {
+  const [head, ...rest] = pathExpr.split('.')
+  let cur: unknown
+  if (head === 'config') cur = dev.config
+  else if (head === 'sub_type') return dev.subType
+  else if (head === 'name') return dev.name
+  else if (head === 'peripheral') {
+    const type = rest.shift()
+    for (const ref of dev.peripheralRefs ?? []) {
+      const name = Object.entries(ref).find(([k, v]) => k.endsWith('_name') && typeof v === 'string')?.[1] as string | undefined
+      const per = name ? facts.peripherals?.find(p => p.name === name) : undefined
+      if (per && per.type === type) { cur = { ...per, ...ref }; break }
+    }
+  } else return undefined
+  for (const part of rest) {
+    if (!cur || typeof cur !== 'object') return undefined
+    cur = (cur as Record<string, unknown>)[part]
+  }
+  return cur
 }
 
 /** Remove, in place, the keys a board already decides. No board (or no
  *  reachable pack) means no change at all — which is what keeps every
  *  boardless product's tree byte-identical. */
-function dropBoardOwned(map: Record<string, string>, facts: BoardFacts | null): void {
+function dropBoardOwned(map: Record<string, string>, facts: BoardFacts | null, families: RegExp[] = []): void {
   for (const k of Object.keys(map)) {
-    if (boardOwnsKey(k, facts)) delete map[k]
+    if (boardOwnsKey(k, facts, families)) delete map[k]
   }
 }
 
 /** Does the board decide this key — set it itself, or set a member of the
- *  same choice? */
-function boardOwnsKey(key: string, facts: BoardFacts | null): boolean {
+ *  same choice? The one predicate behind dropBoardOwned and the sidecar filter. */
+function boardOwnsKey(key: string, facts: BoardFacts | null, families: RegExp[] = []): boolean {
   if (!facts) return false
   if (facts.keys.has(key)) return true
+  const family = choiceFamily(key, families)
+  if (family && [...facts.keys].some(k => k.startsWith(family))) return true
+  if (BOARD_CHOICE_SETS.some(set => set.includes(key) && set.some(k => facts.keys.has(k)))) return true
   return BOARD_CHOICE_PREFIXES.some(p => key.startsWith(p) && [...facts.keys].some(k => k.startsWith(p)))
+}
+
+/** Choice families spelled per component rather than fixed, declared by the
+ *  blocks whose keys belong to them (`board_choice_prefixes:`): a camera
+ *  sensor's default mode, `CONFIG_CAMERA_*_DEFAULT_FMT_`, is one choice per
+ *  sensor and interface, so the board's pick and a framework's are the same
+ *  setting under different keys. `*` stands for one identifier run. */
+export function choiceFamilies(blocks: Block[]): RegExp[] {
+  const pats = new Set(blocks.flatMap(b => b.board_choice_prefixes ?? []))
+  return [...pats].map(p => new RegExp(`^(${p.split('*').map(x => x.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('\\w+?')})`))
+}
+
+/** Do two keys set the same Kconfig setting: the same key, or members of one
+ *  choice (a fixed set, a fixed prefix, or a declared family)? */
+function sameChoice(a: string, b: string, families: RegExp[]): boolean {
+  if (a === b) return true
+  const fa = choiceFamily(a, families)
+  if (fa && fa === choiceFamily(b, families)) return true
+  if (BOARD_CHOICE_SETS.some(set => set.includes(a) && set.includes(b))) return true
+  return BOARD_CHOICE_PREFIXES.some(p => a.startsWith(p) && b.startsWith(p))
+}
+
+function choiceFamily(key: string, families: RegExp[]): string | null {
+  for (const re of families) {
+    const m = re.exec(key)
+    if (m) return m[1]
+  }
+  return null
+}
+
+/** The key an sdkconfig line assigns — `CONFIG_X=…` or `# CONFIG_X is not set`
+ *  — or null for a comment or blank line. */
+function sdkconfigLineKey(line: string): string | null {
+  const m = /^\s*(CONFIG_\w+)=/.exec(line) ?? /^\s*#\s*(CONFIG_\w+) is not set\s*$/.exec(line)
+  return m ? m[1] : null
 }
 
 function asStringMap(o: Record<string, unknown>): Record<string, string> {
@@ -1884,6 +2289,192 @@ function boardDisplayNodeInit(board: string, lcd: BoardDevice, touch: BoardDevic
 }`
 }
 
+/** The frame-route pump's start, as a logic_start contribution: it runs from
+ *  zc_behaviors_start(), after zc_behaviors_init() and app_logic_init(), so
+ *  every source and sink — framework or block — is set up before a pump asks
+ *  it for a frame. app_main is untouched by routing. */
+function framesRendered(routes: ResolvedRoute[]): RenderedInstance {
+  return {
+    block: {
+      id: 'frame_routes',
+      kind: 'behavior',
+      description: `${routes.length} frame route(s)`,
+      cmake_priv_requires: { app_logic: ['app_frames'] },
+    },
+    prefix: '',
+    cfg: {},
+    slots: {
+      logic_includes: '#include "app_frames.h"',
+      logic_start: '/* template.yaml frame_routes: one pump task per route. */\napp_frames_start();',
+    },
+  }
+}
+
+/** A frame_sink size or rate: a C expression (a number, or a template
+ *  rendered with the sink's cfg — `{{cfg.width}}`, `{{prefix}}_FPS`). Empty =
+ *  0, no preference. */
+function sinkExpr(value: unknown, end: RouteEnd): string {
+  if (value === undefined || value === null || value === '') return '0'
+  return substitute(String(value), { cfg: end.cfg ?? {}, prefix: end.prefix, prefix_lc: end.prefix.toLowerCase() }).trim() || '0'
+}
+
+/**
+ * components/app_frames — one pump task per route. It opens the source asking
+ * for the negotiated format at the sink's size and rate, then hands each frame
+ * to the sink's show function and gives it back. A sink with an `active`
+ * function is asked before every pull; while it answers false the pump pulls
+ * nothing and tells the source (set_active), so a camera stream nobody records
+ * gives the camera back.
+ */
+function genAppFrames(routes: ResolvedRoute[]): { cmake: string; header: string; source: string } {
+  const render = (text: string, end: RouteEnd) =>
+    substitute(text, { cfg: end.cfg ?? {}, prefix: end.prefix, prefix_lc: end.prefix.toLowerCase() })
+  const headers = new Set<string>()
+  const components = new Set<string>(['app_config'])
+  const rows: string[] = []
+  for (const { route, from, to, format } of routes) {
+    const src = from.block.frame_source!
+    const sink = to.block.frame_sink!
+    headers.add(render(src.header, from))
+    headers.add(render(sink.header, to))
+    components.add(render(src.component, from))
+    components.add(render(sink.component, to))
+    const fps = route.fps !== undefined ? String(route.fps) : sinkExpr(sink.fps, to)
+    const active = sink.active ? render(sink.active, to) : 'NULL'
+    rows.push(
+      `    { "${route.from} -> ${route.to}", &${render(src.symbol, from)}, ${render(sink.show, to)}, ${active},\n` +
+      `      { APP_FRAME_${format.toUpperCase()}, (uint16_t)(${sinkExpr(sink.width, to)}), ` +
+      `(uint16_t)(${sinkExpr(sink.height, to)}), (uint8_t)(${fps}), "${route.from} -> ${route.to}" } },`)
+  }
+  const cmake = `# GENERATED from the product's frame_routes: — see app_frames.cpp.
+idf_component_register(
+    SRCS "app_frames.cpp"
+    INCLUDE_DIRS "include"
+    PRIV_REQUIRES ${[...components].join(' ')}
+)
+`
+  const header = `#pragma once
+
+#include "esp_err.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/** Start one pump task per frame route. Never blocks; a route whose source
+ *  is not ready yet keeps retrying it, and says so once. */
+void app_frames_start(void);
+
+#ifdef __cplusplus
+}
+#endif
+`
+  const source = `/*
+ * GENERATED from the product's frame_routes: — do not edit; change the routes.
+ *
+ * Each route pulls frames from a source (an app_frame_source_t) and hands them
+ * to a sink's show function (app_frame.h has the contract). The source is
+ * asked for the format, size and rate the sink wants, so a source that
+ * converts in hardware does the work once, before the frame reaches the sink.
+ */
+#include "app_frames.h"
+#include "app_frame.h"
+#include "app_config.h"
+${[...headers].filter(h => h !== 'app_config.h').map(h => `#include "${h}"`).join('\n')}
+
+#include <freertos/FreeRTOS.h>
+#include <freertos/task.h>
+#include <esp_log.h>
+
+static const char *TAG = "app_frames";
+
+typedef struct {
+    const char               *name;
+    const app_frame_source_t *source;
+    app_frame_show_fn         show;
+    app_frame_active_fn       active;   /* NULL = always wants frames */
+    app_frame_want_t          want;
+} zc_frame_route_t;
+
+static const zc_frame_route_t s_routes[] = {
+${rows.join('\n')}
+};
+
+static void zc_frame_route_task(void *arg)
+{
+    const zc_frame_route_t *r = (const zc_frame_route_t *)arg;
+    void *h = NULL;
+    /* A source may come up after the route starts (a camera still probing its
+     * sensor): opening is retried every second, and the refusal logged once. */
+    esp_err_t err;
+    bool open_refused = false;
+    while ((err = r->source->open(&r->want, &h)) != ESP_OK) {
+        if (!open_refused) {
+            ESP_LOGW(TAG, "%s: the source refused to open (%s) — retrying",
+                     r->name, esp_err_to_name(err));
+            open_refused = true;
+        }
+        vTaskDelay(pdMS_TO_TICKS(1000));
+    }
+    ESP_LOGI(TAG, "%s: format %d, %ux%u, %u fps", r->name, (int)r->want.format,
+             r->want.width, r->want.height, r->want.fps);
+    /* on: what the source was last told and accepted. A refused change (the
+     * camera failed to start) is retried, and logged once until it succeeds. */
+    bool on = false;
+    bool first = true;
+    bool refused = false;
+    for (;;) {
+        const bool want = r->active ? r->active() : true;
+        if (first || want != on) {
+            esp_err_t set_err = r->source->set_active ? r->source->set_active(h, want) : ESP_OK;
+            if (set_err != ESP_OK) {
+                if (!refused) {
+                    ESP_LOGW(TAG, "%s: the source refused to %s (%s) — retrying", r->name,
+                             want ? "start" : "stop", esp_err_to_name(set_err));
+                }
+                refused = true;
+                vTaskDelay(pdMS_TO_TICKS(1000));
+                continue;
+            }
+            refused = false;
+            first = false;
+            on = want;
+        }
+        if (!on) {
+            vTaskDelay(pdMS_TO_TICKS(100));
+            continue;
+        }
+        app_frame_t frame = {};
+        err = r->source->acquire(h, &frame, 500);
+        if (err == ESP_ERR_TIMEOUT) {
+            continue;
+        }
+        if (err != ESP_OK) {
+            vTaskDelay(pdMS_TO_TICKS(200));
+            continue;
+        }
+        /* A sink that is not ready yet (its screen still coming up) refuses
+         * the frame; the next one is tried. */
+        (void)r->show(&frame);
+        r->source->release(h, &frame);
+    }
+}
+
+/* 8 KB: the first set_active or acquire can start the camera on this task —
+ * sensor probe, ISP and encoder setup — the path webrtc's boot task also
+ * gives 8 KB. */
+void app_frames_start(void)
+{
+    for (size_t i = 0; i < sizeof(s_routes) / sizeof(s_routes[0]); i++) {
+        if (xTaskCreate(zc_frame_route_task, "zc_route", 8192, (void *)&s_routes[i], 4, NULL) != pdPASS) {
+            ESP_LOGE(TAG, "%s: no memory for its task", s_routes[i].name);
+        }
+    }
+}
+`
+  return { cmake, header, source }
+}
+
 /** The esp_display_present binding for a board-provided panel, as
  *  `present_node_init` code for scene mode: fills `s_target` (and `s_touch`)
  *  in app_display.cpp's display_setup_task. Serial panels (SPI/QSPI, i80,
@@ -2015,6 +2606,13 @@ const AMEND_MANIFEST = 'board_amend.yaml'
  *  a duplicate name is a generation error below instead. */
 const AMEND_FRAGMENT = 'zerocode_parts.yaml'
 
+/** The amend's own sdkconfig defaults — bmgr appends a file of exactly this
+ *  name after the board's sdkconfig.defaults.board. */
+const AMEND_SDKCONFIG = 'sdkconfig.defaults.board'
+
+/** A framework's per-chip keys that beat the board definition's — see generate(). */
+const OVER_BOARD = 'sdkconfig.over_board'
+
 /** Reserved key marking a bmgr fragment as a SHARED resource — see the
  *  shared-key note on BmgrMapping.peripherals. Stripped before emission: bmgr
  *  never sees it, and a board YAML carrying it would be a schema error. */
@@ -2041,8 +2639,11 @@ function yamlDiff(a: unknown, b: unknown, at = ''): string[] {
 export interface BoardAmend {
   /** board_amend.yaml — the manifest bmgr reads. */
   manifest: string
-  /** The fragment it applies. */
-  fragment: string
+  /** The parts fragment it applies, when the product wires any. */
+  fragment: string | null
+  /** The sdkconfig.defaults.board it applies, when a framework's keys must beat
+   *  the board's own. */
+  sdkconfig: string | null
 }
 
 /** Substitute `{{…}}` through an arbitrary YAML value, PRESERVING TYPE.
@@ -2071,6 +2672,202 @@ function substituteValue(node: unknown, ctx: Record<string, unknown>): unknown {
     return out
   }
   return node
+}
+
+/** What the board manager must NOT bring up, because a framework drives that
+ *  hardware itself (`drives_board_devices:` — vision's camera, webrtc's
+ *  microphone, both through the board's BSP).
+ *
+ *  esp_board_manager_init() initialises every peripheral and every device the
+ *  board declares. A framework that brings the same camera up through its own
+ *  BSP then finds the sensor's I2C bus taken (the second i2c_new_master_bus on
+ *  those pins fails) or esp_video already registered, and the camera never
+ *  starts — a product that builds, flashes and streams nothing. So the board's
+ *  devices of a driven type are skipped (`gen_skip`), and with them every
+ *  device that shares a bus with one (a touch panel on the camera's I2C)
+ *  unless the product binds that device itself; then every
+ *  peripheral no remaining device uses. Empty when no framework drives a
+ *  board device, which keeps every other board product's amend unchanged. */
+export function boardDeviceSkips(
+  frameworks: RenderedInstance[],
+  instances: RenderedInstance[],
+  facts: BoardFacts | null,
+  /** Frameworks that SHARE the board's buses for what they drive (their
+   *  settings derived from the board definition, the bus handed over by the
+   *  board manager): their devices are skipped alone. */
+  sharing: Set<string> = new Set(),
+): { devices: string[]; peripherals: string[] } {
+  const driven = new Set(frameworks.flatMap(r => r.block.drives_board_devices ?? []))
+  if (!facts || driven.size === 0) return { devices: [], peripherals: [] }
+  const shared = new Set(frameworks.filter(r => sharing.has(r.block.id)).flatMap(r => r.block.drives_board_devices ?? []))
+  // Devices the product binds by name (a block's `device_param`) stay.
+  const bound = new Set<string>()
+  for (const r of instances) {
+    const param = r.block.bmgr?.device_param
+    if (param && r.cfg[param] !== undefined) bound.add(String(r.cfg[param]))
+  }
+  const skip = new Set(facts.devices.filter(d => driven.has(d.type) && !bound.has(d.name)).map(d => d.name))
+  // A framework driving a device through its own BSP brings up everything that
+  // device uses — its bus AND its power rail (a BSP may enable the camera's
+  // LDO itself) — so every device sharing one of those goes with it. A
+  // framework sharing through the board manager takes only the device.
+  const busesOfSkipped = new Set(facts.devices
+    .filter(d => skip.has(d.name) && !shared.has(d.type))
+    .flatMap(d => d.peripherals ?? []))
+  for (const d of facts.devices) {
+    if (!skip.has(d.name) && !bound.has(d.name) && (d.peripherals ?? []).some(p => busesOfSkipped.has(p))) {
+      skip.add(d.name)
+    }
+  }
+  // A device that depends on a skipped one cannot come up either; the board
+  // manager refuses a dangling depends_on at generation.
+  for (let grew = true; grew;) {
+    grew = false
+    for (const d of facts.devices) {
+      if (!skip.has(d.name) && (d.dependsOn ?? []).some(n => skip.has(n))) { skip.add(d.name); grew = true }
+    }
+  }
+  const stillUsed = new Set(facts.devices.filter(d => !skip.has(d.name)).flatMap(d => d.peripherals ?? []))
+  // A device a framework shares the board manager's buses for keeps them up
+  // even when nothing else uses them: the framework is handed that bus (or
+  // relies on that power rail) at run time.
+  const freed = new Set(facts.devices.filter(d => skip.has(d.name) && !shared.has(d.type)).flatMap(d => d.peripherals ?? []))
+  const peripherals = [...freed].filter(p => !stillUsed.has(p))
+  return { devices: [...skip], peripherals }
+}
+
+/** Hardware the PRODUCT wires for a framework to drive: an instance block whose
+ *  `bmgr.devices` declares a device of a type a selected framework drives
+ *  (`drives_board_devices` — vision's camera on a custom or module board). Each
+ *  such device, with the peripherals the same instance adds, is read exactly as
+ *  a board definition's would be, so the framework configures itself from it
+ *  (board_device_sdkconfig) as from an on-board one. The device itself never
+ *  reaches the amend: the framework brings it up, as it does a board's own. */
+export function wiredBoardDevices(
+  instances: RenderedInstance[],
+  frameworks: RenderedInstance[],
+): { devices: BoardDevice[]; peripherals: BoardPeripheral[]; from: string[] } {
+  const driven = new Set(frameworks.flatMap(r => r.block.drives_board_devices ?? []))
+  const devices: BoardDevice[] = []
+  const peripherals: BoardPeripheral[] = []
+  /** The instance each device came from, by index. */
+  const from: string[] = []
+  if (driven.size === 0) return { devices, peripherals, from }
+  for (const r of instances) {
+    const map = r.block.bmgr
+    if (!map || r.bmgrFallback) continue
+    const ctx = { cfg: r.cfg, prefix: r.prefix, prefix_lc: r.prefix.toLowerCase() }
+    const own = (map.devices ?? [])
+      .map(e => toBoardDevice(substituteValue(e, ctx)))
+      .filter((d): d is BoardDevice => !!d && driven.has(d.type))
+    if (own.length === 0) continue
+    for (const d of own) {
+      devices.push(d)
+      from.push(`${r.block.id}${r.prefix ? ` (prefix=${r.prefix})` : ''}`)
+    }
+    for (const e of map.peripherals ?? []) {
+      const p = substituteValue(e, ctx) as Record<string, unknown>
+      if (typeof p?.name !== 'string' || typeof p?.type !== 'string') continue
+      peripherals.push({
+        name: p.name, type: p.type,
+        ...(typeof p.role === 'string' ? { role: p.role } : {}),
+        ...(p.config && typeof p.config === 'object' ? { config: p.config as Record<string, unknown> } : {}),
+      })
+    }
+  }
+  return { devices, peripherals, from }
+}
+
+/** Why the devices a product wires (wiredBoardDevices) cannot stand: none on a
+ *  product with no board (nothing would bring the bus up), one per type, and
+ *  none of a type the board already carries. */
+export function wiredDeviceConflicts(
+  wired: { devices: BoardDevice[]; from: string[] },
+  bmgrBoard: string | null,
+  boardDevices: BoardDevice[] | null,
+): string[] {
+  const out: string[] = []
+  const seen = new Map<string, string>()
+  wired.devices.forEach((d, i) => {
+    const where = wired.from[i]
+    if (!bmgrBoard) {
+      out.push(`${where} wires a ${d.type} to the board, and the product names no board — ` +
+        `give it one (the chip's <chip>_module board for a custom board)`)
+      return
+    }
+    const onBoard = boardDevices?.find(b => b.type === d.type)
+    if (onBoard) {
+      out.push(`${where} wires a ${d.type}, and board '${bmgrBoard}' already has one ('${onBoard.name}') — ` +
+        `drop it; the board's own ${d.type} is used`)
+    }
+    const prior = seen.get(d.type)
+    if (prior) out.push(`${prior} and ${where} both wire a ${d.type}; a product has one`)
+    else seen.set(d.type, where)
+  })
+  return out
+}
+
+/** What a product needs from the board that a framework's skips took away —
+ *  each builds and boots with the hardware silently dead, so generation refuses
+ *  it, naming who has the device and why:
+ *   - a framework needs a board device type (needs_board_devices), and every
+ *     device of that type went with another framework's BSP;
+ *   - an instance steps aside for a board device of its type (bmgr.provided_by)
+ *     that was skipped, so nothing would drive it;
+ *   - an instance binds (device_param) a device that shares a peripheral with
+ *     one a framework's BSP drives: two owners of one bus. */
+export function boardSkipConflicts(
+  product: Product,
+  instances: RenderedInstance[],
+  facts: BoardFacts | null,
+  skipped: string[],
+  sharing: Set<string>,
+  frameworks: RenderedInstance[],
+): string[] {
+  if (!facts || skipped.length === 0) return []
+  const out: string[] = []
+  const owner = (type: string) =>
+    frameworks.find(r => (r.block.drives_board_devices ?? []).includes(type))?.block.id
+  const bspDriven = facts.devices.filter(d => skipped.includes(d.name) && owner(d.type) && !sharing.has(owner(d.type)!))
+  const why = (d: BoardDevice) => {
+    const direct = owner(d.type)
+    if (direct) return `${direct} drives it itself`
+    const via = bspDriven.find(o => (o.peripherals ?? []).some(p => (d.peripherals ?? []).includes(p)))
+    const shared = via && (via.peripherals ?? []).find(p => (d.peripherals ?? []).includes(p))
+    return via ? `it shares ${shared} with the ${via.name}, which ${owner(via.type)} brings up through its BSP`
+      : 'it depends on a device that was left out'
+  }
+  const left = facts.devices.filter(d => skipped.includes(d.name))
+  for (const r of frameworks) {
+    for (const type of r.block.needs_board_devices ?? []) {
+      const dev = left.find(d => d.type === type)
+      if (dev && !facts.devices.some(d => d.type === type && !skipped.includes(d.name))) {
+        out.push(`${r.block.id} needs the board's ${type} '${dev.name}', which the board manager ` +
+          `cannot bring up: ${why(dev)}`)
+      }
+    }
+  }
+  for (const r of instances) {
+    const type = r.block.bmgr?.provided_by
+    if (!type || r.block.bmgr?.init !== 'board_manager' || r.block.bmgr?.device_param) continue
+    const ofType = facts.devices.filter(d => d.type === type)
+    if (ofType.length && ofType.every(d => skipped.includes(d.name))) {
+      out.push(`${r.block.id} (prefix=${r.prefix}) leaves its ${type} to the board, and the board's ` +
+        `'${ofType[0].name}' is not brought up: ${why(ofType[0])}`)
+    }
+  }
+  for (const r of instances) {
+    const param = r.block.bmgr?.device_param
+    if (!param || r.cfg[param] === undefined) continue
+    const dev = facts.devices.find(d => d.name === String(r.cfg[param]))
+    const clash = dev && bspDriven.find(o => (o.peripherals ?? []).some(p => (dev.peripherals ?? []).includes(p)))
+    if (dev && clash && dev.name !== clash.name) {
+      const p = (clash.peripherals ?? []).find(x => (dev.peripherals ?? []).includes(x))
+      out.push(`${r.block.id} (prefix=${r.prefix}) drives the board's '${dev.name}' on ${p}, which ` +
+        `${owner(clash.type)} also opens for its ${clash.name} through its BSP — one of them fails at boot`)
+    }
+  }
+  return out
 }
 
 /** Build the amend for a `board:` product from its instances' `bmgr:` maps.
@@ -2122,6 +2919,15 @@ export function buildBoardAmend(
    *  skips the guard, the same stance as every other board-pack check; the
    *  validator's mirror of this rule still runs wherever packs exist. */
   boardDir: string | null = null,
+  /** Board devices and peripherals to leave alone — see boardDeviceSkips. */
+  skips: { devices: string[]; peripherals: string[] } = { devices: [], peripherals: [] },
+  /** sdkconfig lines that must beat the board's own (frameworks'
+   *  sdkconfig.over_board.<chip>). */
+  overBoard: string[] = [],
+  /** Device types a selected framework drives itself: a device of one of these
+   *  an instance wires is the framework's to bring up (wiredBoardDevices), so
+   *  only its peripherals go to the board manager. */
+  drivenTypes: Set<string> = new Set(),
 ): BoardAmend | null {
   if (!bmgrBoard) return null
 
@@ -2161,6 +2967,7 @@ export function buildBoardAmend(
     ] as Array<['peripheral' | 'device', unknown[], unknown[]]>) {
       for (const entry of list) {
         const resolved = substituteValue(entry, ctx) as Record<string, unknown>
+        if (kind === 'device' && typeof resolved?.type === 'string' && drivenTypes.has(resolved.type)) continue
         const name = typeof resolved?.name === 'string' ? resolved.name : ''
         if (!name) {
           throw new Error(`block ${r.block.id}: bmgr ${kind} entry has no 'name' — bmgr merges fragments by name`)
@@ -2238,7 +3045,13 @@ export function buildBoardAmend(
     contributors.push(where)
   }
 
-  if (peripherals.length === 0 && devices.length === 0) return null
+  for (const name of skips.peripherals) peripherals.push({ name, gen_skip: true })
+  for (const name of skips.devices) devices.push({ name, gen_skip: true })
+  if (skips.devices.length > 0) {
+    contributors.push(`board devices a framework drives itself (gen_skip): ${skips.devices.join(', ')}`)
+  }
+
+  if (peripherals.length === 0 && devices.length === 0 && overBoard.length === 0) return null
 
   const header =
     `# GENERATED by the ZeroCode block engine — do not edit.\n` +
@@ -2254,13 +3067,22 @@ export function buildBoardAmend(
   if (peripherals.length > 0) body.peripherals = peripherals
   if (devices.length > 0) body.devices = devices
 
+  const parts = peripherals.length > 0 || devices.length > 0
   const manifest = stringifyYaml({
     version: '1.0',
     description: `ZeroCode: external wiring for product '${product.id}'`,
-    apply: [AMEND_FRAGMENT],
+    // The sdkconfig last: bmgr appends it after the board's own defaults.
+    apply: [...(parts ? [AMEND_FRAGMENT] : []), ...(overBoard.length ? [AMEND_SDKCONFIG] : [])],
   })
 
-  return { manifest: `# GENERATED by the ZeroCode block engine — do not edit.\n${manifest}`, fragment: header + stringifyYaml(body) }
+  return {
+    manifest: `# GENERATED by the ZeroCode block engine — do not edit.\n${manifest}`,
+    fragment: parts ? header + stringifyYaml(body) : null,
+    sdkconfig: overBoard.length
+      ? `# GENERATED by the ZeroCode block engine — do not edit. Framework keys that\n` +
+        `# beat board '${bmgrBoard}'s own sdkconfig.defaults.board.\n${overBoard.join('\n')}\n`
+      : null,
+  }
 }
 
 /** The companion-radio stack the base manifest pins for the ESP32-P4. */

@@ -53,20 +53,29 @@ export interface CatalogFeatures {
   takeRefusal: boolean
   /** app_utils.h declares app_utils_factory_reset (hook + whole-NVS erase). */
   utilsFactoryReset: boolean
+  /** frameworks/vision's app_vision.h declares zc_camera_start_if_consumers:
+   *  the one camera, every consumer a sink. An older vision's detectors own
+   *  their camera and report through zc_vision_emit(). */
+  visionCamera: boolean
 }
 
-export const CURRENT_CATALOG: CatalogFeatures = { takeRefusal: true, utilsFactoryReset: true }
+export const CURRENT_CATALOG: CatalogFeatures = { takeRefusal: true, utilsFactoryReset: true, visionCamera: true }
 
-export async function detectCatalogFeatures(baseFirmwareDir: string): Promise<CatalogFeatures> {
-  const read = async (rel: string) => {
-    try { return await fs.readFile(path.join(baseFirmwareDir, rel), 'utf8') } catch { return null }
+export async function detectCatalogFeatures(baseFirmwareDir: string, templatesDir?: string): Promise<CatalogFeatures> {
+  const readIn = async (dir: string, rel: string) => {
+    try { return await fs.readFile(path.join(dir, rel), 'utf8') } catch { return null }
   }
+  const read = (rel: string) => readIn(baseFirmwareDir, rel)
   const driverH = await read('components/app_driver/include/app_driver.h')
   const utilsH = await read('components/app_utils/include/app_utils.h')
+  const visionH = templatesDir
+    ? await readIn(templatesDir, 'code_blocks/frameworks/vision/components/app_vision/include/app_vision.h')
+    : null
   return {
     // A base without the header (a minimal fixture) is taken as current.
     takeRefusal: driverH === null || /\bapp_driver_take_refusal\s*\(/.test(driverH),
     utilsFactoryReset: utilsH === null || /\bapp_utils_factory_reset\s*\(/.test(utilsH),
+    visionCamera: visionH === null || /\bzc_camera_start_if_consumers\s*\(/.test(visionH),
   }
 }
 
