@@ -68,6 +68,9 @@ test('a quote in a widget\'s text, or a text_fn that is not a C name, is refused
   assert.deepEqual(errs({ param: 'APP_DRIVER_PARAM_X', text: 'REC' }), [])
   assert.match(errs({ param: 'APP_DRIVER_PARAM_X', text: 'RE"C' })[0], /cfg\.text='RE"C' does not match/)
   assert.match(errs({ kind: 'qr', text_fn: 'f(); abort' })[0], /cfg\.text_fn='f\(\); abort' does not match/)
+  // A line break inside a C string literal does not compile: refused here, not by the compiler.
+  assert.match(errs({ param: 'APP_DRIVER_PARAM_X', text: 'TWO\nLINES' })[0], /cfg\.text='TWO\nLINES' does not match/)
+  assert.match(errs({ kind: 'value', value_type: 'u8', param: 'APP_DRIVER_PARAM_X', unit: 'C\r' })[0], /cfg\.unit='C\r' does not match/)
 })
 
 test('a param of another type than value_type fails validation', () => {

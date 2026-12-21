@@ -112,7 +112,7 @@ params:
   text:
     type: string
     default: ""
-    pattern: '^[^"\\]*$'
+    pattern: '^[^"\\\r\n]*$'
     description: "dot / flag: the label (ON, HEAT, OPEN). value / bar / text: a prefix (Temp, IP). qr: a line under the code."
   color:
     type: string
@@ -130,7 +130,7 @@ params:
   unit:
     type: string
     default: ""
-    pattern: '^[^"\\]*$'
+    pattern: '^[^"\\\r\n]*$'
     description: "value: text after the number (C, %, dBm). ASCII — the default font has no degree sign."
   min:
     type: int
