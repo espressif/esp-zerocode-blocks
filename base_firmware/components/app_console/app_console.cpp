@@ -40,6 +40,17 @@
 
 static const char *TAG = "app_console";
 
+/* The longest command line the console takes. 256 unless a block needs more
+ * (behaviors/zc_params_console carries a JSON document on one line) and says
+ * so in app_config.h. The REPL keeps its last lines for the arrow keys; with
+ * longer lines it keeps fewer, so the most that history can hold stays near
+ * the 32 x 256 bytes it was. */
+#ifndef APP_CONSOLE_LINE_MAX
+#define APP_CONSOLE_LINE_MAX 256
+#endif
+#define APP_CONSOLE_HISTORY_LINES \
+    ((8192 / APP_CONSOLE_LINE_MAX) > 32 ? 32 : (8192 / APP_CONSOLE_LINE_MAX) < 4 ? 4 : (8192 / APP_CONSOLE_LINE_MAX))
+
 /* ── Built-in command handlers ───────────────────────────────────────── */
 
 static int cmd_reboot(int argc, char **argv)
@@ -101,7 +112,7 @@ static esp_err_t register_builtin_cmds(void)
  * install), and vfs_tinyusb reads never block and have no select(), which
  * linenoise needs. So the REPL is this task, reading through
  * app_console_read_line() — no line editing or history. */
-#define STDIO_REPL_LINE_MAX 256
+#define STDIO_REPL_LINE_MAX APP_CONSOLE_LINE_MAX
 
 static void stdio_repl_task(void *arg)
 {
@@ -174,6 +185,8 @@ esp_err_t app_console_init(void)
 {
     esp_console_repl_config_t repl_config = ESP_CONSOLE_REPL_CONFIG_DEFAULT();
     repl_config.prompt = APP_PRODUCT_NAME "> ";
+    repl_config.max_cmdline_length = APP_CONSOLE_LINE_MAX;
+    repl_config.max_history_len = APP_CONSOLE_HISTORY_LINES;
 
     /* Register commands into the global registry before the transport starts. */
     esp_err_t err = register_builtin_cmds();
