@@ -29,3 +29,16 @@ struct _lv_obj_t *app_display_region(int position, int align)
     (void)align;
     return NULL;
 }
+
+/* No LVGL in the stub: the generated implementation makes the fonts. */
+const struct _lv_font_t *app_display_font(int px)
+{
+    (void)px;
+    return NULL;
+}
+
+const struct _lv_font_t *app_display_font_light(int px)
+{
+    (void)px;
+    return NULL;
+}

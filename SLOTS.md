@@ -74,12 +74,16 @@ board manager replaces. See CLAUDE.md → Boards (`board.yaml` + `bmgr:`).
 | `mqtt_includes` | components/app_mqtt (only with mqtt) | 1× device_types |
 | `mqtt_node_init` | components/app_mqtt (only with mqtt) | 1× behaviors |
 | `mqtt_statics` | components/app_mqtt (only with mqtt) | 47× device_types · 1× behaviors |
-| `rainmaker_device_create` | components/app_rainmaker (only with rainmaker) | 50× device_types · 1× behaviors |
-| `rainmaker_driver_cb_cases` | components/app_rainmaker (only with rainmaker) | 48× device_types · 1× behaviors |
-| `rainmaker_event_cases` | components/app_rainmaker (only with rainmaker) | 2× behaviors |
-| `rainmaker_includes` | components/app_rainmaker (only with rainmaker) | 2× behaviors |
+| `present_includes` | components/app_display (only with display and `ui: scene`) | 6× drivers |
+| `present_node_init` | components/app_display (only with display and `ui: scene`) | 6× drivers |
+| `rainmaker_device_create` | components/app_rainmaker (only with rainmaker) | 50× device_types · 2× behaviors |
+| `rainmaker_driver_cb_cases` | components/app_rainmaker (only with rainmaker) | 48× device_types · 2× behaviors |
+| `rainmaker_event_cases` | components/app_rainmaker (only with rainmaker) | 3× behaviors |
+| `rainmaker_includes` | components/app_rainmaker (only with rainmaker) | 4× behaviors |
+| `rainmaker_node_attributes` | components/app_rainmaker (only with rainmaker) | 1× behaviors |
 | `rainmaker_node_init` | components/app_rainmaker (only with rainmaker) | 1× behaviors |
-| `rainmaker_statics` | components/app_rainmaker (only with rainmaker) | 50× device_types · 1× behaviors |
+| `rainmaker_prov_pop` | components/app_rainmaker (only with rainmaker) | 1× behaviors |
+| `rainmaker_statics` | components/app_rainmaker (only with rainmaker) | 50× device_types · 3× behaviors |
 | `rainmaker_write_cb_cases` | components/app_rainmaker (only with rainmaker) | 29× device_types · 1× behaviors |
 | `sound_event_cases` | components/app_sound (only with sound) | 2× device_types |
 | `vision_event_cases` | components/app_vision (only with vision) | 1× device_types |

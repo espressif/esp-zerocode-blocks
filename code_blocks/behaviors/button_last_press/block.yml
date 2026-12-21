@@ -1,0 +1,38 @@
+description: >-
+  Reports when a button was last pressed as a read-only timestamp param
+  ("Last press", esp.param.timestamp) on one of the product's RainMaker
+  devices, so the phone app can show the press and react to it: it watches a
+  boolean driver param a button toggles (a board button's target_param) and
+  reports the time of every change. RainMaker only.
+
+requires_frameworks: [rainmaker]
+
+params:
+  device:
+    type: string
+    required: true
+    description: >-
+      The PREFIX of the device-type instance to put the param on, in
+      lowercase (the instance `prefix: LIGHT` is `light`). That instance must
+      come before this one in the product.
+  label:
+    type: string
+    default: Last press
+    description: The param's name in the app
+
+driver_params:
+  trigger_param:
+    type: bool
+    required: true
+    description: The boolean driver param the button toggles (its target_param)
+
+interface:
+  rainmaker:
+    device_of: "{{cfg.device}}"
+    params:
+      - { id: last_press, label: Last button press, type: int, unit: unix_s, access: r, ui: timestamp, param: "{{cfg.label}}", rmaker_type: esp.param.timestamp, section: Device }
+    events:
+      - { id: button_pressed, label: Button pressed, on_param: last_press }
+
+facts:
+  last_press: "The app shows when the button was last pressed and can react to a press; it learns of it through the cloud, so a press shows a moment later."

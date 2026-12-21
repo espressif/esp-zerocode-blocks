@@ -5,6 +5,15 @@
     if (!ep) { ESP_LOGE(TAG, "Failed to create {{prefix_lc}} endpoint"); return ESP_FAIL; }
     s_{{prefix_lc}}_endpoint_id = esp_matter::endpoint::get_id(ep);
     ESP_LOGI(TAG, "{{prefix_lc}}: air_quality_sensor endpoint id=%d", s_{{prefix_lc}}_endpoint_id);
+    /* Without these features the cluster rejects Fair, Moderate, VeryPoor and ExtremelyPoor. */
+    {
+        esp_matter::cluster_t *aq = esp_matter::cluster::get(ep, chip::app::Clusters::AirQuality::Id);
+        if (!aq) { ESP_LOGE(TAG, "{{prefix_lc}}: AirQuality cluster missing"); return ESP_FAIL; }
+        esp_matter::cluster::air_quality::feature::fair::add(aq);
+        esp_matter::cluster::air_quality::feature::moderate::add(aq);
+        esp_matter::cluster::air_quality::feature::very_poor::add(aq);
+        esp_matter::cluster::air_quality::feature::extremely_poor::add(aq);
+    }
     /* Concentration clusters — enable NumericMeasurement BEFORE create or it
      * aborts at boot ("at least one of NumericMeasurement, LevelIndication").
      * Each cluster has its OWN config_t and feature namespace (there is no

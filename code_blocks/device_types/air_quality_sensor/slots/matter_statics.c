@@ -67,6 +67,15 @@ __attribute__((unused)) static void zc_aq_tvoc_shutdown(uint16_t ep, chip::app::
     zc_aq_conc_shutdown(ep, chip::app::Clusters::TotalVolatileOrganicCompoundsConcentrationMeasurement::Id, type);
 }
 
+/* esp_matter has no getter for the AirQuality cluster, so look it up.
+ * NULL until Matter has started. */
+__attribute__((unused)) static chip::app::Clusters::AirQualityCluster *zc_aq_cluster(uint16_t ep)
+{
+    return static_cast<chip::app::Clusters::AirQualityCluster *>(
+        esp_matter::data_model::provider::get_instance().registry().Get(
+            chip::app::ConcreteClusterPath(ep, chip::app::Clusters::AirQuality::Id)));
+}
+
 /* Push one reading. The cluster's setters assert the CHIP stack lock; the
  * scoped lock is a no-op when the caller already holds it. Before the server
  * has registered (early boot) the reading is dropped; the next one lands. */
