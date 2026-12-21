@@ -14,6 +14,7 @@
 #pragma once
 
 #include <esp_err.h>
+#include "app_display_icons.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -29,6 +30,34 @@ esp_err_t app_display_init(void);
  * The default does nothing.
  */
 void app_display_on_touch(void);
+
+/**
+ * Text at ANY pixel size, from the bundled Outfit typeface: an LVGL font for
+ * lv_obj_set_style_text_font(). Regular for ordinary text; light for a large
+ * readout (a 120-pixel clock is a font at 120, never a scaled label, an
+ * lv_scale or a transform). Each size is made once (TinyTTF, some KB of RAM
+ * a size) and kept, up to 12 sizes a weight; call on the LVGL task or under
+ * lvgl_port_lock, like any lv_* call. Falls back to LVGL's default font if
+ * the size cannot be made. lv_font_t without <lvgl.h>: the struct is
+ * forward-declared so app_main.cpp can include this header.
+ */
+struct _lv_font_t;
+const struct _lv_font_t *app_display_font(int px);
+const struct _lv_font_t *app_display_font_light(int px);
+
+/**
+ * Icons at ANY pixel size, from Google's Material Symbols (Apache-2.0): an
+ * LVGL font whose characters are the icons app_display_icons.h names
+ * (APP_ICON_WIFI, APP_ICON_THERMOSTAT, APP_ICON_CHESS_KNIGHT, ...; included
+ * below). An icon goes in a label of its own — lv_label_set_text(l,
+ * APP_ICON_WIFI) with this font; the font has no letters. Outlined and filled
+ * are the same shape, so a filled icon under an outlined one in another colour
+ * makes a two-colour icon. Made and kept like app_display_font(), up to 8
+ * sizes a style, same threading rule; falls back to LVGL's default font if a
+ * size cannot be made. A style is linked into the image only if it is called.
+ */
+const struct _lv_font_t *app_display_icon_font(int px);
+const struct _lv_font_t *app_display_icon_font_filled(int px);
 
 #ifdef __cplusplus
 }

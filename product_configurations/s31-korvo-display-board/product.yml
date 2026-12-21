@@ -1,0 +1,23 @@
+id: s31-korvo-display-board
+name: ESP32-S31-Korvo-1 screen (board)
+description: >-
+  The smallest display product on the ESP32-S31-Korvo-1: its RGB screen comes from the
+  board definition, and the display framework binds it to LVGL. It exists so
+  CI builds one product per board panel kind — an RGB or DSI panel bound with
+  the SPI-style LVGL call aborts at boot or freezes after the first frame.
+keywords: [esp32s31, display, board-manager, bmgr, rgb]
+
+# A board-panel product: no panel block and no GPIO numbers. The board.yaml
+# beside this file names the hardware, and the generator binds the board's
+# own panel by its sub-type (engine boardDisplayNodeInit).
+frameworks: [display]
+
+# CI's chip list: the sample board.yaml beside this file is an esp32s31 board.
+ci_chips: [esp32s31]
+
+instances:
+  # Neutral: the point of this product is the screen, which needs no block.
+  - block: behaviors/uptime_log
+    prefix: UP
+    cfg:
+      interval_seconds: 300

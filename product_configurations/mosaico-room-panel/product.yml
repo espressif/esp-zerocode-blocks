@@ -41,6 +41,11 @@ instances:
       d3_gpio: 9
       cs_gpio: 50
       rst_gpio: 44
+      # The AMOLED's supply switch (board_peripherals.yaml gpio_lcd_en):
+      # LOW = on. The board path drives it through bmgr; here the product
+      # must, or the glass stays dark (bench, 2026-12-07).
+      power_gpio: 60
+      power_active_level: 0
       hres: 480
       vres: 480
 
