@@ -45,7 +45,9 @@ static const char *esp_err_to_name(esp_err_t) { return "e"; }
 static void vTaskDelay(int) {}
 #define pdMS_TO_TICKS(x) (x)
 static void esp_rom_delay_us(int) {}
-static int64_t esp_timer_get_time(void) { static int64_t t = 0; return t += 100000; }
+/* The clock moves 100 ms per poll, as at the block's default period. */
+static int64_t g_now_us = 0;
+static int64_t esp_timer_get_time(void) { return g_now_us; }
 typedef void *i2c_master_bus_handle_t;
 typedef void *i2c_master_dev_handle_t;
 typedef int i2c_port_num_t;
@@ -59,6 +61,8 @@ static uint8_t g_reg[256];
 static void reset_regs() { for (int i = 0; i < 256; i++) g_reg[i] = 0; g_reg[0x41] = 0x02; /* reset: +/-8 g */ }
 static void power_cycle(bool on) { g_powered = on; reset_regs(); }
 static bool g_range_stuck = false;
+/* A part that answers its CHIP_ID but never reports init-ok after an upload. */
+static bool g_init_broken = false;
 static size_t g_uploaded = 0;
 static int g_uploads = 0;
 /* Total acceleration the simulated part feels, along z, in mg. */
@@ -69,7 +73,7 @@ static esp_err_t i2c_master_transmit(i2c_master_dev_handle_t, const uint8_t *b, 
     if (b[0] == 0x5E) { g_uploaded += n - 1; return ESP_OK; }
     if (n != 2) return ESP_OK;
     if (b[0] == 0x7E && b[1] == 0xB6) { reset_regs(); g_uploaded = 0; g_uploads++; return ESP_OK; }
-    if (b[0] == 0x59 && b[1] == 0x01) { g_reg[0x21] = g_uploaded >= 8192 ? 0x01 : 0x02; return ESP_OK; }
+    if (b[0] == 0x59 && b[1] == 0x01) { g_reg[0x21] = g_uploaded >= 8192 && !g_init_broken ? 0x01 : 0x02; return ESP_OK; }
     if (!(g_range_stuck && b[0] == 0x41)) g_reg[b[0]] = b[1];
     return ESP_OK;
 }
@@ -123,7 +127,7 @@ static esp_err_t app_driver_poll_every(app_driver_poll_fn_t fn, void *, uint32_t
 ${defines}
 ${statics}
 static std::string out;
-static void polls(int n) { for (int i = 0; i < n; i++) g_cb(nullptr); out += std::to_string(s_imu_present) + (g_reg[0x41] == 0x00 ? "c" : "-") + " "; }
+static void polls(int n) { for (int i = 0; i < n; i++) { g_now_us += 100000; g_cb(nullptr); } out += std::to_string(s_imu_present) + (g_reg[0x41] == 0x00 ? "c" : "-") + " "; }
 ${board}
 int main()
 {
@@ -183,11 +187,16 @@ test('imu_bmi270: a part the board configured is not uploaded to; a later reset 
   const body = String.raw`
     polls(2);
     out += "b" + std::to_string(g_bd_calls) + " u" + std::to_string(g_uploads) + " ";
-    g_reg[0x7D] = 0x00;                      /* re-initialised by the board: accelerometer off */
+    g_reg[0x7D] = 0x00;                      /* accelerometer switched off, configuration kept */
+    polls(3); polls(1);
+    out += "u" + std::to_string(g_uploads) + " ";
+    g_reg[0x21] = 0x00; g_reg[0x7D] = 0x00;  /* reset by the board: configuration gone */
     polls(3); polls(1);
     out += "u" + std::to_string(g_uploads) + " m" + std::to_string(g_moves);
 `
-  assert.equal(run(boardCfg, body, boardManager('ESP_OK')), '1c b1 u0 0c 1c u1 m0')
+  /* An initialised part is never soft-reset from here (u0 after the first
+     recovery): only its registers are written again. */
+  assert.equal(run(boardCfg, body, boardManager('ESP_OK')), '1c b1 u0 0c 1c u0 0c 1c u1 m0')
 })
 
 test('imu_bmi270: board_device falls back to its own upload when the board fails or is absent', { skip: !haveCxx && 'no host C++ compiler' }, () => {
@@ -213,4 +222,31 @@ test('imu_bmi270: one knock event per impact, none at boot or from all-zero read
     out += g_knocks + "m" + std::to_string(g_moves);
 `
   assert.equal(run({ ...base, motion_param: '', knock_param: 'P_KNOCK' }, body), '1c 1c 1c 1c 1c 1c 1c 0c k999 k701 m0')
+})
+
+test('imu_bmi270: a part that never finishes initialising is uploaded to less and less often, then picked up', { skip: !haveCxx && 'no host C++ compiler' }, () => {
+  const body = String.raw`
+    power_cycle(true); g_init_broken = true;
+    polls(40);                               /* 4 s */
+    out += "u" + std::to_string(g_uploads) + " ";
+    polls(80);                               /* 8 s more, at the 4 s ceiling */
+    out += "u" + std::to_string(g_uploads) + " ";
+    g_init_broken = false; polls(41);        /* the fault clears: picked up within one pause */
+    out += "u" + std::to_string(g_uploads) + " ";
+    /* Backoff starts over after a success: a later failure is retried at 250 ms. */
+    g_init_broken = true; power_cycle(false); power_cycle(true); polls(3); polls(4);
+    out += "u" + std::to_string(g_uploads);
+`
+  assert.equal(run(base, body), '0- u5 0- u7 1c u8 0- 0- u10')
+})
+
+test('imu_bmi270: a configured part that really reads 0 g is not reset', { skip: !haveCxx && 'no host C++ compiler' }, () => {
+  const body = String.raw`
+    power_cycle(true); polls(2);
+    g_z_mg = 0; polls(30);                   /* a simulated part set to x = y = z = 0 */
+    out += "u" + std::to_string(g_uploads) + " w" + std::to_string(g_warns) + " ";
+    g_z_mg = 1000; polls(2);
+    out += "m" + std::to_string(g_moves);
+`
+  assert.equal(run({ ...base, knock_param: 'P_KNOCK' }, body), '1c 0c u1 w1 1c m0')
 })
