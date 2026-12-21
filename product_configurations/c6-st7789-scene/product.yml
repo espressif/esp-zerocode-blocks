@@ -1,0 +1,73 @@
+id: c6-st7789-scene
+name: ST7789 Desk Companion (scene)
+description: >-
+  The scene-mode desk companion on a bare ESP32-C6 devkit with a 1.3" 240x240
+  ST7789 SPI module wired to it, no touch: the panel block binds the screen to
+  ESP-GSP through its `present_node_init` slot. The smallest wired-panel proof
+  of `ui: scene`.
+keywords: [esp32c6, display, scene, gsp, st7789, clock, desk]
+
+# WHY THIS PRODUCT EXISTS. The scene-mode sample on a bare devkit with a panel
+# WIRED to it: the panel driver block fills the GSP present slot that the
+# board contributor fills on a board with its own screen. No board.yaml —
+# this is a chip-agnostic product like touch-room-panel.
+frameworks: [display]
+ui: scene
+ci_chips: [esp32c6]
+
+instances:
+  # ── The wired panel. A 240x240 module: no gaps, inversion on (most modules).
+  - block: drivers/display_st7789_spi
+    prefix: PANEL
+    cfg:
+      spi_host: 1
+      sclk_gpio: 6
+      mosi_gpio: 7
+      dc_gpio: 5
+      cs_gpio: 4
+      rst_gpio: 3
+      backlight_gpio: 2
+      hres: 240
+      vres: 240
+
+  # ── Network: the office Wi-Fi typed once at the console, and the wall clock.
+  - block: behaviors/wifi_station
+    prefix: WIFI
+    cfg:
+      max_backoff_s: 300
+
+  - block: behaviors/sntp_time
+    prefix: SNTP
+    cfg:
+      tz: "IST-5:30"
+      ntp_server: pool.ntp.org
+
+  # ── The standard diagnostics, over the same USB port.
+  - block: behaviors/console_uptime
+    prefix: CON_UPTIME
+    cfg: {}
+  - block: behaviors/console_chip_info
+    prefix: CON_CHIP
+    cfg: {}
+  - block: behaviors/console_version
+    prefix: CON_VER
+    cfg: {}
+  - block: behaviors/console_log_level
+    prefix: CON_LOG
+    cfg: {}
+  - block: behaviors/console_heap_stats
+    prefix: CON_HEAP
+    cfg: {}
+  - block: behaviors/uptime_log
+    prefix: EARLY_UPTIME
+    cfg: {}
+  - block: behaviors/boot_reason_logger
+    prefix: BOOT_REASON
+    cfg: {}
+  - block: behaviors/task_watchdog
+    prefix: WDT
+    cfg: {}
+
+product_metadata:
+  vendor_name: ZeroCode AI
+  product_name: Desk Companion

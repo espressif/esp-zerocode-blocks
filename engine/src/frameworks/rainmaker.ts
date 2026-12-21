@@ -133,6 +133,9 @@ esp_err_t app_rainmaker_init(void)
 
 ${devCalls.join('\n')}
 
+    /* The standard service every product gets: the time zone the phone sets. */
+    esp_rmaker_timezone_service_enable();
+${nodeAttributes(rendered)}
     /* Node-level features contributed by behavior blocks (OTA, services, …) */
 ${collectSlot(rendered, 'rainmaker_node_init', 4)}
 
@@ -144,7 +147,7 @@ ${collectSlot(rendered, 'rainmaker_node_init', 4)}
 
     /* Starts BLE/SoftAP provisioning via the ESP RainMaker phone app when
      * unprovisioned; connects directly on subsequent boots. */
-    esp_err_t err = app_network_start(POP_TYPE_RANDOM);
+${provisioningStart(rendered)}
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "Failed to start network: %s", esp_err_to_name(err));
         return err;
@@ -153,6 +156,27 @@ ${collectSlot(rendered, 'rainmaker_node_init', 4)}
     return ESP_OK;
 }
 `
+}
+
+/**
+ * Node attributes a behavior block adds (rainmaker_node_attributes), after the
+ * devices and before the node-level features. Nothing at all when no block
+ * fills the slot, so such a product's glue is what it always was.
+ */
+function nodeAttributes(rendered: RenderedInstance[]): string {
+  const attrs = collectSlot(rendered, 'rainmaker_node_attributes', 4)
+  return attrs ? `\n    /* Node attributes contributed by behavior blocks (the product's identity, …) */\n${attrs}\n` : ''
+}
+
+/**
+ * The provisioning start. A behavior may set the proof of possession
+ * (rainmaker_prov_pop, which sets zc_pop_type); without one it is random at
+ * every boot, written exactly as before.
+ */
+function provisioningStart(rendered: RenderedInstance[]): string {
+  const pop = collectSlot(rendered, 'rainmaker_prov_pop', 4)
+  if (!pop) return '    esp_err_t err = app_network_start(POP_TYPE_RANDOM);'
+  return `    auto zc_pop_type = POP_TYPE_RANDOM;\n${pop}\n    esp_err_t err = app_network_start(zc_pop_type);`
 }
 
 export const rainmakerGlue: FrameworkGlue = {
@@ -165,7 +189,7 @@ export const rainmakerGlue: FrameworkGlue = {
       out.push({ path: 'components/app_rainmaker/CMakeLists.txt', content: `idf_component_register(
     SRCS "app_rainmaker.cpp"
     INCLUDE_DIRS "include"
-    PRIV_REQUIRES espressif__esp_rainmaker espressif__rmaker_app_network espressif__network_provisioning esp_event app_driver app_config
+    PRIV_REQUIRES espressif__esp_rainmaker espressif__rmaker_app_network espressif__network_provisioning esp_event nvs_flash esp_app_format app_driver app_config
 )
 ` })
     }

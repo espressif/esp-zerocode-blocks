@@ -257,14 +257,51 @@ test('a board naming its panel something else is still found, and called by that
   assert.ok(!cpp.includes('lvgl_port_add_touch'), 'a touch the board does not declare is not invented')
 })
 
-/* ── panels that need 2-pixel-aligned draw windows ───────────────────── */
+/* ── each kind of panel gets its own LVGL binding ───────────────────── */
 
-test('a co5300 panel gets the even-area rounder, or its text renders slanted', async (t) => {
+test('RGB and DSI panels are bound through their own calls, not the IO-driven one', async (t) => {
+  // The plain lvgl_port_add_disp asserts a panel IO handle and waits on its
+  // "frame sent" callback: an RGB panel has none (abort at boot — lvglui on
+  // the S31-Korvo-1), a DSI panel's command IO never reports a frame.
   const { paths, outDir } = scaffold(t, { boardDevices: PANEL_AND_TOUCH })
   await generate(paths, { product: product(), board: boardFile('demo_board'), chip: 'esp32s3', outDir })
   const cpp = appDisplay(outDir)
-  assert.match(cpp, /static void board_lcd_round_to_even\(lv_area_t \*area\)/)
-  assert.match(cpp, /board_disp_cfg\.rounder_cb = board_lcd_round_to_even;/)
+  assert.match(cpp, /#if CONFIG_ESP_BOARD_DEV_DISPLAY_LCD_SUB_RGB_SUPPORT \|\| CONFIG_ESP_BOARD_DEV_DISPLAY_LCD_SUB_RGB_3WIRE_SPI_SUPPORT/)
+  assert.match(cpp, /ESP_BOARD_DEVICE_LCD_SUB_TYPE_RGB\) == 0 \|\|\s+strcmp\(board_lcd_cfg->sub_type, ESP_BOARD_DEVICE_LCD_SUB_TYPE_RGB_3WIRE_SPI\) == 0\) \{/)
+  assert.match(cpp, /s_disp = lvgl_port_add_disp_rgb\(&board_disp_cfg, &board_rgb_cfg\)/)
+  assert.match(cpp, /#if CONFIG_ESP_BOARD_DEV_DISPLAY_LCD_SUB_DSI_SUPPORT/)
+  assert.match(cpp, /s_disp = lvgl_port_add_disp_dsi\(&board_disp_cfg, &board_dsi_cfg\)/)
+  // Serial panels keep the plain call, after both, as the fallback.
+  assert.ok(cpp.indexOf('lvgl_port_add_disp_dsi') < cpp.lastIndexOf('s_disp = lvgl_port_add_disp(&board_disp_cfg)'))
+  // Every branch takes the config with the rounder and the buffer already set.
+  assert.ok(cpp.indexOf('board_disp_cfg.flags.swap_bytes') < cpp.indexOf('lvgl_port_add_disp_rgb'))
+})
+
+test('the board\'s own mirror and swap are handed to LVGL, which re-applies them to the panel', async (t) => {
+  // lvgl_port_add_disp* calls esp_lcd_panel_swap_xy / _mirror with the config's
+  // rotation: left at zero, a board that mirrors its panel (ESP32-S3-BOX-3)
+  // came up flipped.
+  const { paths, outDir } = scaffold(t, { boardDevices: PANEL_AND_TOUCH })
+  await generate(paths, { product: product(), board: boardFile('demo_board'), chip: 'esp32s3', outDir })
+  const cpp = appDisplay(outDir)
+  assert.match(cpp, /board_disp_cfg\.rotation\.swap_xy = board_lcd_cfg->swap_xy;/)
+  assert.match(cpp, /board_disp_cfg\.rotation\.mirror_x = board_lcd_cfg->mirror_x;/)
+  assert.match(cpp, /board_disp_cfg\.rotation\.mirror_y = board_lcd_cfg->mirror_y;/)
+  assert.ok(cpp.indexOf('rotation.mirror_y') < cpp.indexOf('lvgl_port_add_disp'), 'set before any binding copies the config')
+})
+
+/* ── panels that need grid-aligned draw windows  ───────────────────── */
+
+test('a co5300 panel gets the aligned-window rounder (4 px in X, 2 in Y), or its text renders slanted', async (t) => {
+  const { paths, outDir } = scaffold(t, { boardDevices: PANEL_AND_TOUCH })
+  await generate(paths, { product: product(), board: boardFile('demo_board'), chip: 'esp32s3', outDir })
+  const cpp = appDisplay(outDir)
+  assert.match(cpp, /static void board_lcd_round_window\(lv_area_t \*area\)/)
+  assert.match(cpp, /area->x1 &= ~3;\n    area->x2 \|= 3;\n    area->y1 &= ~1;\n    area->y2 \|= 1;/)
+  // Clamped to the panel: x2 |= 3 on a 466-wide module would reach 467.
+  assert.match(cpp, /if \(board_lcd_cols > 0 && area->x2 >= board_lcd_cols\) area->x2 = board_lcd_cols - 1;/)
+  assert.match(cpp, /board_lcd_cols = board_lcd_cfg->lcd_width;\n\s+board_lcd_rows = board_lcd_cfg->lcd_height;\n\s+board_disp_cfg\.rounder_cb = board_lcd_round_window;/)
+  assert.match(cpp, /board_disp_cfg\.rounder_cb = board_lcd_round_window;/)
   // Wired before the display is added: lvgl_port_add_disp copies the config.
   assert.ok(cpp.indexOf('rounder_cb') < cpp.indexOf('lvgl_port_add_disp'))
 })
@@ -274,7 +311,7 @@ test('the panel name is matched without regard to case', async (t) => {
     boardDevices: ['devices:', '  - name: display_lcd', '    type: display_lcd', '    chip: CO5300', ''].join('\n'),
   })
   await generate(paths, { product: product(), board: boardFile('demo_board'), chip: 'esp32s3', outDir })
-  assert.match(appDisplay(outDir), /board_disp_cfg\.rounder_cb = board_lcd_round_to_even;/)
+  assert.match(appDisplay(outDir), /board_disp_cfg\.rounder_cb = board_lcd_round_window;/)
 })
 
 test('a panel that takes any window gets no rounder', async (t) => {
@@ -290,7 +327,7 @@ test('a panel that takes any window gets no rounder', async (t) => {
   await generate(paths, { product: product(), board: boardFile('demo_board'), chip: 'esp32s3', outDir })
   const cpp = appDisplay(outDir)
   assert.match(cpp, /lvgl_port_add_disp\(&board_disp_cfg\)/)
-  assert.ok(!cpp.includes('round_to_even'), 'no rounder for a panel that does not need one')
+  assert.ok(!cpp.includes('round_window'), 'no rounder for a panel that does not need one')
 })
 
 /* ── nothing provides a panel ────────────────────────────────────────── */
@@ -342,4 +379,12 @@ test('device cards: they go in one full-screen column, as before', async (t) => 
   assert.match(cpp, /lv_obj_t \*col = lv_obj_create\(lv_display_get_screen_active\(s_disp\)\)/)
   assert.match(cpp, /lv_obj_add_flag\(col, LV_OBJ_FLAG_EVENT_BUBBLE\)/)
   assert.match(cpp, /zc_card_display_card_init\(col\)|_display_card_init\(col\)/)
+})
+
+test('a board panel on a serial bus takes its draw buffers from PSRAM where the chip can DMA from it', async (t) => {
+  const { paths, outDir } = scaffold(t, { boardDevices: PANEL_AND_TOUCH })
+  await generate(paths, { product: product(), board: boardFile('demo_board'), chip: 'esp32s3', outDir })
+  const cpp = appDisplay(outDir)
+  assert.match(cpp, /#if CONFIG_SPIRAM && SOC_PSRAM_DMA_CAPABLE\n[\s\S]*?board_disp_cfg\.flags\.buff_spiram = board_lcd_serial \? 1 : 0;\n\s*#else\n\s+board_disp_cfg\.flags\.buff_dma = board_lcd_serial \? 1 : 0;\n\s*#endif/)
+  assert.match(cpp, /#include <soc\/soc_caps\.h>/)
 })

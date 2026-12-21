@@ -295,7 +295,8 @@ Beyond slots, a block can also contribute:
 | `bmgr` | esp-board-manager mapping, read only when a board file is supplied — see **Boards** |
 | `onboarding` | A framework, or a behavior that brings up the network (`behaviors/wifi_station`): what the firmware ALREADY ships for first-run onboarding — today `console: { setup?, commands, api?, note? }`. A consumer of the catalog can show it beside a product's description, so a spec names the flow the framework already has instead of asking for a new one (a setup wizard the framework already ships). `check.py` fails a listed command that neither the block's sources nor the engine registers. It is data in the catalog, so a framework's onboarding changes here, with no engine release. |
 | `facts` | Any block: what it gives the owner and cannot do, as `key: "one sentence"` (snake_case keys, 400 characters at most — `check.py`). A framework's are copied into every product's seed; any block's ride its `get_template` answer, so a spec states them instead of guessing (a sleeping sensor's battery life, a framework's offline behaviour). |
-| `device_data` | Any block: the per-device values its firmware reads from the `fctry` NVS partition — `{ namespace, keys: [{ key, type: data\|file, encoding, default?, label?, required? }] }` (`engine/src/device-data.ts`). A declaration, never a value: `default` is only a non-secret pre-fill and a `file` key has none. The generator merges every block's keys, then the product's own (`generate()`'s `deviceData` input — the platform passes the keys its spec declares, under the namespace `zc_app`, which no block may use), into `device_data.csv` at the tree root: an `nvs_partition_gen` CSV with blank values, written only when there are keys. The platform builds its flash form from it and writes the entered values to `fctry` in the browser. Two blocks may share a key only by declaring it identically — anything else fails validation. |
+| `device_data` | Any block: the per-device values its firmware reads from the `fctry` NVS partition — `{ namespace, keys: [{ key, type: data\|file, encoding, default?, label?, required?, source?, generate? }] }` (`engine/src/device-data.ts`). A key with `source: generated` is the flash form's to MINT rather than ask for (`generate: hex4 | hex8 | hex16 | hex32`; data/string, required, no default): the pairing code `behaviors/zc_identity` declares. The CSV carries `source,generate` columns for it. A declaration, never a value: `default` is only a non-secret pre-fill and a `file` key has none. The generator merges every block's keys, then the product's own (`generate()`'s `deviceData` input — the platform passes the keys its spec declares, under the namespace `zc_app`, which no block may use), into `device_data.csv` at the tree root: an `nvs_partition_gen` CSV with blank values, written only when there are keys. The platform builds its flash form from it and writes the entered values to `fctry` in the browser. Two blocks may share a key only by declaring it identically — anything else fails validation. |
+| `interface` | Any block whose firmware creates something a PHONE drives: what it looks like to the phone, declared (never parsed from the slots) — `rainmaker: { device: "{{cfg.label}}" \| "*" (or `device_of: "{{cfg.device}}"`, the prefix of the earlier instance whose device the params go on), params: [{ id, label, type, access, ui?, min?, max?, unit?, suggest?, param (the RainMaker param id the slot creates), rmaker_type?, section? }], events: [{ id, label, on_param }] }`, and on a framework block `services: [{ name, params }]`. The platform derives every build's `artifacts/interface.json` (zc-interface/1) from these; the contract is esp-zerocode-ai `docs/contracts/device-app-contract.md`. `check.py` checks the shape and that an event names a param the same block declares. |
 | `needs_internet` / `provides_internet` | A block that talks to an internet service and brings no network (`behaviors/telegram_notify`) says `needs_internet: true`; a block or framework that brings up a station says `provides_internet: true` (`behaviors/wifi_station`, matter, rainmaker, mqtt, agents, aws_iot). The validator refuses a product with a needer and no provider, and warns on a provider behavior beside a framework that brings up its station in its own init (matter, rainmaker, mqtt, agents: it stands aside at run time). It refuses a provider behavior beside aws_iot alone (aws_iot defers to a station already up, so its own network setup would configure nothing), beside espnow, and beside webui alone (its own access point). `generate()` refuses a needer on a chip with Thread and no Wi-Fi (esp32h2). |
 | `singleton` | At most one instance per product (the block owns fixed C symbols or the radio). Checked by the validator. |
 | `replaces` / `replaces_note` | Block ids this block took over when they were removed. A product still listing one is refused with this block named instead of a bare "unknown block", and told `replaces_note` (a migration note) or else this block's description; `check.py` fails a name that is still a block. |
@@ -815,6 +816,21 @@ that display the same way. The code renders into the ordinary
 `{{board_init}}`, so ordering is already right: board init runs before
 `app_driver_init()`, and `app_display_init()` after both.
 
+**Scene mode (`ui: scene`) draws with ESP-GSP instead of LVGL.** A product
+with `ui: scene` beside `frameworks: [display]` gets a JSON scene under
+`scenes/` (a seed at the panel's size, and a README on how to write one) and
+an `app_display` that starts the GSP runtime on the panel
+(`engine/src/frameworks/display-scene.ts`). The panel is bound through the
+`present_includes` / `present_node_init` slots, the scene twin of the
+`display_*` pair: the board contributor fills them for a board's own screen,
+and a panel or touch driver block carries them beside its LVGL slots. The
+engine swaps the display block's LVGL packages and Kconfig for the esp-gsp
+pin, and copies the block's `fonts/` only into a scene tree. It refuses, at
+generation and in the validator: an unknown `ui:` value, scene mode without
+the display framework, a device type that draws a card, a panel block with no
+`present_node_init`, a board screen whose size its definition does not state,
+and esp32h2. Tested by `engine/tests/display-scene.test.mjs`.
+
 Three things this rests on:
 
 - **A handle, not a re-init.** `esp_board_manager_init()` has already made the
@@ -1158,16 +1174,16 @@ Watch out for these common authoring pitfalls:
    `cmake_priv_requires.<component>` or you'll get
    `fatal error: foo.h: No such file or directory` at compile time
    even though the dependency was downloaded.
-3. **Matter attribute writes off the CHIP thread.** Prefer
-   `esp_matter::attribute::update(...)` for attribute reporting — it takes
-   the CHIP stack lock internally, so it is safe to call from a driver
-   callback, a sensor poll timer, or a console command. Do NOT reach for a
-   raw `*Server::Set*` cluster setter or a direct CHIP data-model call from
-   those contexts: they do not lock, so off the Matter event-loop thread they
-   trip `AssertChipStackLockedByCurrentThread` and abort at runtime (compiles
-   fine, so only functional_testing catches it). If you genuinely need a raw
-   setter, wrap it in `esp_matter::lock::chip_stack_lock()` /
-   `chip_stack_unlock()` or dispatch it via `PlatformMgr().ScheduleWork(...)`.
+3. **Matter attribute writes off the CHIP thread.**
+   `esp_matter::attribute::update(...)` takes the CHIP stack lock itself, so
+   it is safe from a driver callback, a sensor poll timer or a console
+   command, but only for an attribute esp-matter stores (rule 5). A cluster
+   setter or any other direct CHIP data-model call does not lock: off the
+   Matter event-loop thread it trips `AssertChipStackLockedByCurrentThread`
+   and aborts at runtime (compiles fine, so only functional_testing catches
+   it). Hold `esp_matter::lock::ScopedChipStackLock lk(portMAX_DELAY);`
+   around it, as the sensor device_types do; it does nothing on the Matter
+   thread, which already holds the lock.
 4. **Zigbee ZCL writes off the Zigbee task need the stack lock.** Any
    `ezb_zcl_*` call from a driver callback, timer, or console command
    must be wrapped in `esp_zigbee_lock_acquire(portMAX_DELAY)` /
@@ -1175,11 +1191,18 @@ Watch out for these common authoring pitfalls:
    state at runtime (same class as the Matter chip-stack-lock rule above).
    The generated `zigbee_driver_cb` scaffolding does this; keep the
    discipline in any hand-written additions.
-5. **`MANAGED_INTERNALLY` attributes are served by the cluster's server, not
-   esp-matter storage.** `attribute::update()` refuses them with
-   `ESP_ERR_NOT_SUPPORTED` — check that return, or the failure is silent in
-   practice. (On the generated data model this covers every attribute a delegate
-   cluster serves, not only the measurement values.) How to change one depends
+5. **Some attributes are served by a CHIP cluster object, not esp-matter
+   storage.** That is every cluster esp_matter has an integration for under
+   `components/esp_matter/data_model_provider/clusters/` (the measurement
+   clusters, BooleanState, OccupancySensing, AirQuality, ClosureControl,
+   FanControl, SmokeCoAlarm, …) and every attribute flagged
+   `MANAGED_INTERNALLY`. `attribute::update()` refuses such an attribute with
+   `ESP_ERR_NOT_SUPPORTED` unless it is writable, and the controller never sees
+   the value — check that return, or the failure is silent in practice. Most
+   integrations export the cluster object (`FindClusterOnEndpoint`,
+   `GetClusterInstance`) and the measurement ones a `SetMeasuredValue`; for one
+   that exports nothing, look the cluster up in the provider registry, as
+   `device_types/air_quality_sensor` does for AirQuality. How to change one depends
    on how the server's `Read()` sources that attribute — look it up per
    attribute, not per cluster; the same cluster mixes both:
    - **The server keeps it itself** and exposes a setter (`OperationalState` via
