@@ -89,6 +89,9 @@ Other product.yml fields:
 - `frame_routes: [{ from: CAMERA, to: VIEW }]` — frames from a source instance
   into a sink instance (see **Frames and frame routes**)
 
+**Before writing a product component, look for a block.** Most "glue" is
+composition now: a button toggling a mode is `board_button.target_param`.
+
 **A product.yml NEVER names a board.** The catalog says what a product DOES;
 what hardware it runs on is a property of a user's product, and lives in a
 separate `board.yaml` — see **Boards** below.
@@ -261,7 +264,10 @@ The simulator in the same test models the click window, repeats and
 Each block contributes code via named `slots` in `block.yml`. The
 generator substitutes `{{cfg.X}}`, `{{prefix}}`, `{{prefix_lc}}` and
 inserts the result into the appropriate shell file at the appropriate
-indent.
+indent. `{{#if cfg.X}} … {{/if}}` keeps its text only when the param is set
+(not `""`, `0` or false); `{{#if cfg.X == word}}` / `!= word` tests an enum,
+so one param can pick a whole slot (`behaviors/display_widget`: a card or
+not). Conditionals do not nest — inside one, use the C preprocessor.
 
 | Slot | Goes into | Purpose |
 |---|---|---|
@@ -289,10 +295,10 @@ Beyond slots, a block can also contribute:
 | `cmake_priv_requires` | Per-component PRIV_REQUIRES additions, e.g. `app_logic: [console]` or `main: [app_matter]` |
 | `sdkconfig` | Adds key/value pairs to the product's `sdkconfig.defaults`. An instance block's keys and values may name its own cfg (`CONFIG_CAMERA_{{cfg.sensor}}: y`), rendered per instance; a key under `{{#if cfg.x}}…{{/if}}` that renders empty is not set. `check.py` refuses a placeholder that is not one of its params, or one with no default that is not required. Such a key beats a framework's chip sidecar line for the same key, or for the same declared choice family (`board_choice_prefixes`) — a wired camera's mode over vision's default |
 | `param_refs` | Declares the value type of a `cfg` key that holds a driver param ID |
-| `params` | Schema for `cfg` (with `type`, `required`, `default`, `enum`, `description`). `enum_by: { param, values: { <its value>: [...] } }` makes the allowed values depend on another param (a camera's modes on its sensor); the validator and the generator refuse a value that one does not offer |
+| `params` | Schema for `cfg` (with `type`, `required`, `default`, `enum`, `pattern` — a regex a string value must match, for values pasted into C — and `description`). `enum_by: { param, values: { <its value>: [...] } }` makes the allowed values depend on another param (a camera's modes on its sensor); the validator and the generator refuse a value that one does not offer |
 | `owned_params` | Params the block itself writes under a fixed name, no cfg behind them: `APP_DRIVER_PARAM_<NAME>: <type>`. Every product composing the block gets them in its param enum. `frameworks/matter` publishes `APP_DRIVER_PARAM_MATTER_COMMISSIONED` (on any fabric, from the fabric table at boot and on each fabric event) and `APP_DRIVER_PARAM_MATTER_PAIRING_OPEN` (advertising for pairing); the generator emits each write only for a name the block declares. |
 | `provides_bus` / `requires_bus` | Which shared bus this block configures, or only talks on — see **Shared buses** |
-| `bmgr` | esp-board-manager mapping, read only when a board file is supplied — see **Boards** |
+| `bmgr` | esp-board-manager mapping, read only when a board file is supplied — see **Boards**. A board-device adapter (`device_param`) may add `device_facts: { <param>: <config key> }` (dotted for nested keys): the bound device's `config:` value is copied into that param at generation unless the product set it — `drivers/board_sdcard` gets the card's `mount_point` and `vfs_config.max_files` this way, as constants instead of a boot-time lookup |
 | `onboarding` | A framework, or a behavior that brings up the network (`behaviors/wifi_station`): what the firmware ALREADY ships for first-run onboarding — today `console: { setup?, commands, api?, note? }`. A consumer of the catalog can show it beside a product's description, so a spec names the flow the framework already has instead of asking for a new one (a setup wizard the framework already ships). `check.py` fails a listed command that neither the block's sources nor the engine registers. It is data in the catalog, so a framework's onboarding changes here, with no engine release. |
 | `facts` | Any block: what it gives the owner and cannot do, as `key: "one sentence"` (snake_case keys, 400 characters at most — `check.py`). A framework's are copied into every product's seed; any block's ride its `get_template` answer, so a spec states them instead of guessing (a sleeping sensor's battery life, a framework's offline behaviour). |
 | `device_data` | Any block: the per-device values its firmware reads from the `fctry` NVS partition — `{ namespace, keys: [{ key, type: data\|file, encoding, default?, label?, required?, source?, generate? }] }` (`engine/src/device-data.ts`). A key with `source: generated` is the flash form's to MINT rather than ask for (`generate: hex4 | hex8 | hex16 | hex32`; data/string, required, no default): the pairing code `behaviors/zc_identity` declares. The CSV carries `source,generate` columns for it. A declaration, never a value: `default` is only a non-secret pre-fill and a `file` key has none. The generator merges every block's keys, then the product's own (`generate()`'s `deviceData` input — the platform passes the keys its spec declares, under the namespace `zc_app`, which no block may use), into `device_data.csv` at the tree root: an `nvs_partition_gen` CSV with blank values, written only when there are keys. The platform builds its flash form from it and writes the entered values to `fctry` in the browser. Two blocks may share a key only by declaring it identically — anything else fails validation. |

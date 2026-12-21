@@ -21,6 +21,31 @@ esp_err_t app_display_init(void)
     return ESP_OK;
 }
 
+/* The stub's: a display product's app_display.cpp is generated
+ * (engine/src/frameworks/display.ts) and builds the regions there. */
+struct _lv_obj_t *app_display_region(int position, int align)
+{
+    (void)position;
+    (void)align;
+    return NULL;
+}
+
+esp_err_t app_display_wait_ready(uint32_t timeout_ms)
+{
+    (void)timeout_ms;
+    return ESP_ERR_NOT_SUPPORTED;
+}
+
+bool app_display_lock(uint32_t timeout_ms)
+{
+    (void)timeout_ms;
+    return false;
+}
+
+void app_display_unlock(void)
+{
+}
+
 /* No LVGL in the stub: the generated implementation makes the fonts. */
 const struct _lv_font_t *app_display_font(int px)
 {

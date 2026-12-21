@@ -58,7 +58,12 @@ test('every RainMaker product answers zc params, registered before RainMaker sta
 
 test('a product that excludes it carries none of it', async (t) => {
   const gen = setup(t)
-  const read = await gen({ ...LIGHT, exclude: ['behaviors/zc_params_console'] })
+  // console_rainmaker is the framework's other console default, and asks for
+  // the same component: leave both out to see what this block alone adds.
+  const read = await gen({
+    ...LIGHT,
+    exclude: ['behaviors/zc_params_console', 'behaviors/console_rainmaker'],
+  })
   const cpp = read('components/app_rainmaker/app_rainmaker.cpp')
   assert.ok(!cpp.includes('zc_params_console'))
   assert.doesNotMatch(read('components/app_rainmaker/CMakeLists.txt'), /\bconsole\b/)

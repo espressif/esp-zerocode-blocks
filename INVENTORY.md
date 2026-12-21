@@ -512,6 +512,19 @@ brought up on a physical panel (that board's reset + backlight sit behind a
 TCA9554 expander, and its GT911 touch controller has no block yet).
 Product: `p4-mipi-panel`.
 
+### Display widgets (1)
+`behaviors/display_widget` — the display's counterpart of `webui_row` and
+`rainmaker_param`: one small thing on the screen per instance, composed
+instead of drawn. Kinds: dot / flag / value / bar / icon show a driver param;
+text / qr show the string a `bool fn(char *, size_t)` gives (an address, a
+provisioning payload). Places: `anchored` over everything in one of the
+framework's top-layer regions (`app_display_region`: four edges x three
+alignments, plus the centre), `card` among the device cards, `overlay` full
+screen while shown. A product with anchored widgets only gets no card column.
+Mismatched kind and source, value type or QR size are `#error`s.
+`display-widget-sample` (internal, esp32s3) composes the param-driven kinds,
+anchored and as a card, so CI builds the block.
+
 ### Board samples (7 — the only products carrying `board.yaml`)
 The CI exercisers of the esp-board-manager path (CLAUDE.md → Boards):
 - `mosaico-bmgr-probe` — board path with NO external parts.
@@ -616,6 +629,17 @@ its product-specific drivers/device types:
 - `behaviors/factory_reset_power_cycle` — 5 rapid power cycles → wipe NVS
 - `behaviors/factory_reset_long_press` (where button exists) — long-hold reset
 - `behaviors/nvs_persist_<type>` per stateful actuator param
+
+**RainMaker console** (`behaviors/console_rainmaker`, a default of every RainMaker product)
+- `wifi-reset` — clears Wi-Fi credentials only; claim data and node identity
+  survive, so no re-claim is needed
+- `get-node-id` — prints the node ID
+
+The factory reset is base_firmware's `factory_reset`.
+
+Registered via `app_console_register_cmd()` from a `rainmaker_node_init` slot,
+**not** `esp_rmaker_console_init()` — that would stand up a second esp_console
+REPL competing with base_firmware's for stdin.
 
 **Console diagnostics** (5 universal + per-param set/get)
 - `behaviors/console_uptime` — `uptime`

@@ -1,0 +1,72 @@
+description: >-
+  Files on the BOARD's SD card — the one its board definition declares
+  (`type: fs_fat`, e.g. fs_sdcard), which esp-board-manager powers and mounts at
+  boot. Gives the product the mount point as a constant plus small helpers
+  (ready check, path join, mkdir -p) so any component reads and writes files
+  and directories with plain stdio/POSIX calls (fopen, fwrite, opendir, …), and
+  optional console commands to inspect the card (sd-info, sd-ls, sd-cat,
+  sd-mkdir, sd-rm). Board-only: it states no pin, because the card slot is the
+  board's.
+
+# WHY THIS BLOCK EXISTS.
+#
+# A board with an SD slot already mounts the card: esp_board_manager_init()
+# powers it (power_ctrl_device) and mounts FAT at the mount point the board
+# definition names. What a product lacked was the knowledge — where it is
+# mounted, whether it mounted, how many files may be open — so writers dug the
+# board-manager handle types out of GitHub to find a path. This block turns
+# those board facts into constants and gives the card one place to be checked.
+#
+# NO API OF ITS OWN FOR FILES. Reading and writing is ordinary stdio/POSIX on
+# paths under <PREFIX>_MOUNT_POINT; the helpers are static inline in
+# app_config.h, so any component that includes it can use them with no extra
+# link dependency.
+#
+# FAT LIMITS WORTH KNOWING. At most <PREFIX>_MAX_OPEN_FILES files open at once
+# (the board's vfs max_files). Long file names are enabled by this block's
+# sdkconfig.defaults; without them names must be 8.3. FAT is not journaled: a
+# file being written when power drops may be truncated — fflush()/fsync()
+# after a unit of work that matters.
+#
+# BOARD-ONLY, AND CHECKED: bmgr.device_param makes generation fail when there
+# is no board, or the board declares no fs_fat device of that name.
+
+cmake_priv_requires:
+  app_logic: [espressif__esp_board_manager, fatfs, console, vfs]
+
+bmgr:
+  init: board_manager
+  # The board manager powers and mounts the card; this block only reads the
+  # facts and checks the mount.
+  provided_by: fs_fat
+  device_param: device
+  device_facts:
+    mount_point: mount_point
+    max_files: vfs_config.max_files
+
+params:
+  device:
+    type: string
+    required: true
+    pattern: '^[A-Za-z0-9_]+$'
+    description: >-
+      The board device's NAME in its board_devices.yaml (e.g. fs_sdcard). Must
+      be a device of type fs_fat on the board this product runs on —
+      generation fails otherwise.
+  mount_point:
+    type: string
+    default: /sdcard
+    pattern: '^/[A-Za-z0-9_./-]*$'
+    description: >-
+      Where the card is mounted. Taken from the board definition at
+      generation; set it only for a board that does not state one.
+  max_files:
+    type: int
+    default: 5
+    description: >-
+      How many files may be open at once (the board's vfs max_files). Taken
+      from the board definition at generation.
+  console:
+    type: bool
+    default: true
+    description: "Register the sd-info / sd-ls / sd-cat / sd-mkdir / sd-rm console commands."

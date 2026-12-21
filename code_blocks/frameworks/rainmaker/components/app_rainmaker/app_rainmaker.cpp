@@ -20,3 +20,10 @@ esp_err_t app_rainmaker_init(void)
     ESP_LOGI(TAG, "RainMaker solution: stub (not active)");
     return ESP_OK;
 }
+
+bool app_rainmaker_prov_payload(char *out, size_t len)
+{
+    (void)out;
+    (void)len;
+    return false;
+}

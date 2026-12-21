@@ -904,12 +904,22 @@ function isTruthy(v: unknown): boolean {
   return true
 }
 
+/** `{{#if}}`'s test: `path == word`, `path != word`, or a truthy `path`. */
+function conditionHolds(expr: string, ctx: Record<string, unknown>): boolean {
+  const cmp = /^([\w.]+)\s*(==|!=)\s*(\w+)$/.exec(expr.trim())
+  if (!cmp) return isTruthy(lookupSoft(expr, ctx))
+  const equal = String(lookupSoft(cmp[1]!, ctx) ?? '') === cmp[3]
+  return cmp[2] === '==' ? equal : !equal
+}
+
 /**
  * Fill a slot template. Supports two constructs:
  *   - `{{#if expr}} … {{/if}}` — emits the inner text only when `expr`
  *     resolves to a truthy/non-empty value (optional params default to "" and
- *     read as off). Conditionals may NOT nest. The inner text is still scanned
- *     for `{{var}}` substitutions.
+ *     read as off), or, written `path == word` / `path != word`, when the
+ *     value equals (or differs from) that word: an enum param choosing a whole
+ *     slot. Conditionals may NOT nest. The inner text is still scanned for
+ *     `{{var}}` substitutions.
  *   - `{{ dotted.path }}` — replaced with the resolved value; throws if the
  *     path is unresolved (kept strict so a typo'd placeholder fails loudly).
  * Conditionals are resolved first, then plain substitution runs on the result.
@@ -919,7 +929,7 @@ function substitute(template: string, ctx: Record<string, unknown>): string {
   // non-greedy so adjacent independent blocks don't merge.
   const withConditionals = template.replace(
     /\{\{\s*#if\s+([^}]+?)\s*\}\}([\s\S]*?)\{\{\s*\/if\s*\}\}/g,
-    (_m, expr: string, body: string) => (isTruthy(lookupSoft(expr, ctx)) ? body : ''),
+    (_m, expr: string, body: string) => (conditionHolds(expr, ctx) ? body : ''),
   )
   return withConditionals.replace(/\{\{\s*([^}]+?)\s*\}\}/g, (_m, expr: string) => {
     const trimmed = expr.trim()
@@ -1012,6 +1022,20 @@ async function renderInstances(
       }
       const req = block.bmgr?.device_requires
       const dev = boardFacts.devices.find(dv => dv.name === want && dv.type === type)!
+      for (const [param, key] of Object.entries(block.bmgr?.device_facts ?? {})) {
+        if (inst.cfg?.[param] !== undefined) continue
+        const v = deviceConfigValue(dev, key)
+        if (v === undefined) continue
+        // The board's value is pasted into C like the product's own: it
+        // meets the same pattern.
+        const pattern = block.params?.[param]?.pattern
+        if (pattern && !new RegExp(pattern).test(String(v))) {
+          throw new Error(
+            `${where}: board '${bmgrBoard}' gives '${want}' ${key}='${v}', which does not match ` +
+            `cfg.${param}'s pattern ${pattern} — set cfg.${param} in the product`)
+        }
+        cfg[param] = v
+      }
       const misses = deviceRequirementMisses(dev, req)
       if (misses.length) {
         const ok = boardFacts.devices.filter(dv => dv.type === type && !deviceRequirementMisses(dv, req).length).map(dv => `'${dv.name}'`)
@@ -1761,6 +1785,16 @@ export interface BoardFacts {
   devices: BoardDevice[]
   /** The peripherals (buses, rails) the board definition declares. */
   peripherals?: BoardPeripheral[]
+}
+
+/** A value from a device's `config:`, by dotted key. */
+function deviceConfigValue(dev: BoardDevice, key: string): unknown {
+  let cur: unknown = dev.config
+  for (const part of key.split('.')) {
+    if (!cur || typeof cur !== 'object') return undefined
+    cur = (cur as Record<string, unknown>)[part]
+  }
+  return cur
 }
 
 /** The board's first device of `type`, or null. First rather than "the one":

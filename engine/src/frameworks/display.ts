@@ -23,19 +23,41 @@ import { assertSceneComposable, sceneFiles } from './display-scene.js'
  * display and assigns s_disp (framework blocks carry no cfg, so pins cannot
  * live here). A missing panel block is a loud init failure, not a blank
  * screen.
+ *
+ * Objects that are not cards — over everything, on LVGL's top layer — come
+ * from display_layer_create, built after the cards. Only a card brings the
+ * card column, so a product whose display carries just those keeps its screen
+ * to itself.
  */
 export function genAppDisplayCpp(rendered: RenderedInstance[]): string {
-  const usedCard = new Set<string>()
-  const cardFns: string[] = []
-  const cardCalls: string[] = []
-  for (const r of rendered) {
-    if (!(r.slots['display_widget_create'] ?? '').trim()) continue
+  // The shared regions exist only when something in the product asks for one;
+  // otherwise the framework puts nothing on the top layer.
+  const regions = rendered.some(r => Object.values(r.slots).some(s => typeof s === 'string' && s.includes('app_display_region(')))
+  const usedName = new Set<string>()
+  const uniqueName = (r: RenderedInstance): string => {
     const slug = (r.prefix || r.block.id.split('/').pop() || 'card').toLowerCase().replace(/[^a-z0-9_]/g, '_')
     let name = slug
-    for (let n = 2; usedCard.has(name); n++) name = `${slug}_${n}`
-    usedCard.add(name)
-    cardFns.push(`static void zc_${name}_display_card_init(lv_obj_t *parent)\n{\n${indentText(unwrapInitBody(r.slots['display_widget_create']), 4)}\n}`)
-    cardCalls.push(`    zc_${name}_display_card_init(col);`)
+    for (let n = 2; usedName.has(name); n++) name = `${slug}_${n}`
+    usedName.add(name)
+    return name
+  }
+  const cardFns: string[] = []
+  const cardCalls: string[] = []
+  const layerFns: string[] = []
+  const layerCalls: string[] = []
+  for (const r of rendered) {
+    const card = (r.slots['display_widget_create'] ?? '').trim()
+    const layer = (r.slots['display_layer_create'] ?? '').trim()
+    if (!card && !layer) continue
+    const name = uniqueName(r)
+    if (card) {
+      cardFns.push(`static void zc_${name}_display_card_init(lv_obj_t *parent)\n{\n${indentText(unwrapInitBody(r.slots['display_widget_create']!), 4)}\n}`)
+      cardCalls.push(`    zc_${name}_display_card_init(col);`)
+    }
+    if (layer) {
+      layerFns.push(`static void zc_${name}_display_layer_init(void)\n{\n${indentText(unwrapInitBody(r.slots['display_layer_create']!), 4)}\n}`)
+      layerCalls.push(`        zc_${name}_display_layer_init();`)
+    }
   }
   return `#include "app_display.h"
 #include "app_driver.h"
@@ -135,6 +157,87 @@ static void zc_display_touch_cb(lv_event_t *e)
     app_display_on_touch();
 }
 
+${regions ? `/* The regions objects on the top layer share (app_display.h):
+ * [edge, or the centre][alignment along it]. */
+static lv_obj_t *s_regions[5][3] = {};
+
+lv_obj_t *app_display_region(int position, int align)
+{
+    if (position < APP_DISPLAY_REGION_TOP || position > APP_DISPLAY_REGION_CENTER) {
+        position = APP_DISPLAY_REGION_TOP;
+    }
+    if (align < APP_DISPLAY_ALIGN_START || align > APP_DISPLAY_ALIGN_END ||
+        position == APP_DISPLAY_REGION_CENTER) {
+        align = APP_DISPLAY_ALIGN_CENTER;
+    }
+    lv_obj_t **slot = &s_regions[position][align];
+    if (*slot == NULL) {
+        static const lv_align_t where[5][3] = {
+            { LV_ALIGN_TOP_LEFT,    LV_ALIGN_TOP_MID,    LV_ALIGN_TOP_RIGHT },
+            { LV_ALIGN_BOTTOM_LEFT, LV_ALIGN_BOTTOM_MID, LV_ALIGN_BOTTOM_RIGHT },
+            { LV_ALIGN_TOP_LEFT,    LV_ALIGN_LEFT_MID,   LV_ALIGN_BOTTOM_LEFT },
+            { LV_ALIGN_TOP_RIGHT,   LV_ALIGN_RIGHT_MID,  LV_ALIGN_BOTTOM_RIGHT },
+            { LV_ALIGN_CENTER,      LV_ALIGN_CENTER,     LV_ALIGN_CENTER },
+        };
+        const bool column = position == APP_DISPLAY_REGION_LEFT || position == APP_DISPLAY_REGION_RIGHT;
+        lv_obj_t *region = lv_obj_create(lv_layer_top());
+        lv_obj_set_size(region, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+        lv_obj_set_style_bg_color(region, lv_color_black(), 0);
+        lv_obj_set_style_bg_opa(region, LV_OPA_40, 0);
+        lv_obj_set_style_border_width(region, 0, 0);
+        lv_obj_set_style_radius(region, 4, 0);
+        lv_obj_set_style_pad_all(region, 4, 0);
+        lv_obj_set_style_pad_column(region, 8, 0);
+        lv_obj_set_style_pad_row(region, 4, 0);
+        lv_obj_set_flex_flow(region, column ? LV_FLEX_FLOW_COLUMN : LV_FLEX_FLOW_ROW);
+        lv_obj_set_flex_align(region, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+        lv_obj_remove_flag(region, LV_OBJ_FLAG_SCROLLABLE);
+        /* A region shows; a tap under it still reaches the card it covers. */
+        lv_obj_remove_flag(region, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_align(region, where[position][align], 0, 0);
+        *slot = region;
+    }
+    return *slot;
+}
+` : `/* Nothing in this product uses a region: nothing goes on the top layer. */
+lv_obj_t *app_display_region(int position, int align)
+{
+    (void)position;
+    (void)align;
+    return NULL;
+}
+`}
+/* Set once the cards exist: app_display_wait_ready() releases product code.
+ * s_failed: the setup gave up (no LVGL port, no panel), so it never will. */
+static volatile bool s_ready = false;
+static volatile bool s_failed = false;
+
+esp_err_t app_display_wait_ready(uint32_t timeout_ms)
+{
+    const TickType_t start = xTaskGetTickCount();
+    while (!s_ready) {
+        if (s_failed) {
+            return ESP_ERR_NOT_SUPPORTED;
+        }
+        if (timeout_ms != UINT32_MAX &&
+            (xTaskGetTickCount() - start) >= pdMS_TO_TICKS(timeout_ms)) {
+            return ESP_ERR_TIMEOUT;
+        }
+        vTaskDelay(pdMS_TO_TICKS(20));
+    }
+    return ESP_OK;
+}
+
+bool app_display_lock(uint32_t timeout_ms)
+{
+    return lvgl_port_lock(timeout_ms);
+}
+
+void app_display_unlock(void)
+{
+    lvgl_port_unlock();
+}
+
 ${collectSlot(rendered, 'display_statics')}
 
 /* Hardware/param bus -> widgets. Runs OFF the LVGL task, so the whole
@@ -158,7 +261,7 @@ ${collectSlot(rendered, 'display_driver_cb_cases', 4)}
     lvgl_port_unlock();
 }
 
-${cardFns.join('\n\n')}
+${[...cardFns, ...layerFns].join('\n\n')}
 
 /* Panel/touch bring-up + widget tree, in a task so it can NEVER block boot:
  * SPI panel init hangs forever on the emulator (and can stall on real
@@ -173,6 +276,7 @@ static void display_setup_task(void *arg)
     const lvgl_port_cfg_t port_cfg = ESP_LVGL_PORT_INIT_CONFIG();
     if (lvgl_port_init(&port_cfg) != ESP_OK) {
         ESP_LOGE(TAG, "lvgl_port_init failed — display disabled");
+        s_failed = true;
         vTaskDelete(NULL);
         return;
     }
@@ -183,6 +287,7 @@ ${collectSlot(rendered, 'display_node_init', 4)}
 
     if (s_disp == NULL) {
         ESP_LOGE(TAG, "no display panel block in this product — add drivers/display_ili9341_spi");
+        s_failed = true;
         vTaskDelete(NULL);
         return;
     }
@@ -219,9 +324,16 @@ ${cardCalls.join('\n')}
 ` : `    /* No device cards: the screen is the product's own. A full-screen column
      * here (opaque under LVGL's light theme) would cover a product that draws
      * its own UI. */
-`}
+`}${layerCalls.length ? `    /* Over everything, on the top layer: built after the cards so they sit
+     * above them. */
+    if (lvgl_port_lock(0)) {
+${layerCalls.join('\n')}
+        lvgl_port_unlock();
+    }
+` : ''}
     /* Register only once widgets exist — driver_cb cases null-check anyway. */
     s_handle = app_driver_register_solution("display", display_driver_cb, NULL);
+    s_ready = true;
 
     ESP_LOGI(TAG, "Display initialized");
     vTaskDelete(NULL);

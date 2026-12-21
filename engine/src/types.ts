@@ -22,6 +22,9 @@ export interface BlockParam {
    *  depends on which sensor it is. Checked when this param is set. */
   enum_by?: { param: string; values: Record<string, string[]> }
   description?: string
+  /** A string param's value must match this regex (anchored by the author) —
+   *  for values pasted into C, so a bad one is refused at validation. */
+  pattern?: string
 }
 
 export type BlockKind =
@@ -169,6 +172,13 @@ export interface BmgrMapping {
    *  at generation with device_param; a mismatch is refused, naming the
    *  devices that do qualify. */
   device_requires?: Record<string, string | number | boolean>
+  /** Facts copied FROM the bound device's `config:` into this instance's cfg
+   *  at generation: `{ <param>: <config key> }`, the key dotted for nested
+   *  values (`vfs_config.max_files`). A value the product set itself wins;
+   *  a key the board does not state leaves the param's default. Lets a block
+   *  render a board fact (a mount point, a resolution) as a constant instead of
+   *  asking for it at boot. Requires device_param. */
+  device_facts?: Record<string, string>
   /** Configurations the mapping is valid for. All must hold. */
   requires?: BmgrGuard[]
   /** bmgr peripheral fragments. `{{cfg.x}}` / `{{prefix}}` / `{{prefix_lc}}`

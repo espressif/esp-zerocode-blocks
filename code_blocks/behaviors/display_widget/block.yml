@@ -1,0 +1,155 @@
+description: >-
+  One small thing on the board's screen, composed instead of drawn: a dot, a
+  flag, a value, a bar, an icon, a line of text or a QR code. It shows a driver
+  param (dot, flag, value, bar, icon) or the text a function returns (text,
+  qr), in a corner or along an edge over everything, as a card among the
+  device cards, or full screen. Compose one instance per widget: a Wi-Fi icon,
+  a battery level, a temperature, a HEAT flag, the IP address, the RainMaker
+  provisioning QR until the node is claimed.
+
+# THE DISPLAY COUNTERPART OF behaviors/webui_row AND behaviors/rainmaker_param.
+# Device types bring their own cards. A param that belongs to the PRODUCT (a
+# mode, a reading it computes, a state it tracks) and a string it can produce
+# (an address, a payload) had no way onto the screen but hand-written LVGL.
+# This block is that widget, as data. Every choice is a compile-time constant:
+# nothing is decided on the device.
+#
+# KINDS
+#   dot    filled while the (bool) param is true, hollow otherwise; `text` beside it
+#   flag   `text`, shown only while the (bool) param is true          — HEAT, OPEN
+#   value  `text` + param / scale with `decimals` places + `unit`    — Temp 23.5C
+#   bar    a small bar from `min` to `max`, `text` before it         — a level, a signal
+#   icon   an LVGL symbol in `color` while true, grey while false    — WIFI, SD_CARD
+#   text   `text` + the string text_fn gives                         — IP 192.168.1.20
+#   qr     a QR code of the string text_fn gives, `text` under it    — a provisioning payload
+#
+# A text / qr widget is shown only while text_fn has a string for it:
+#   bool fn(char *out, size_t len)   — C linkage; copies the string, or returns
+#                                      false when there is none
+# e.g. app_rainmaker_prov_payload hands out the RainMaker provisioning payload
+# until the node is claimed, so a qr widget on it disappears once claimed.
+# `show_param` (optional bool) hides any widget while it is false.
+#
+# PLACES
+#   anchored  over everything, on LVGL's top layer, in a region at `position`
+#             (top, bottom, left, right, center) and `align` along that edge
+#             (start, center, end). Widgets at the same position + align line
+#             up in one region, in instance order: Wi-Fi top-left, battery
+#             top-right, a column of readings down the right. They stay over
+#             the card column and over any screen the product loads itself.
+#   card      a card in the device-card column, like a device type's
+#   overlay   full screen, over everything, while it is shown — a QR to scan,
+#             an alarm. One overlay at a time is the product's choice: two
+#             shown at once stack, the latest shown on top.
+#
+# RULES the build refuses (#error, before anything compiles):
+#   text and qr take text_fn, the other kinds param — never both;
+#   dot, flag and icon read a bool (value_type bool), value and bar a number;
+#   a qr size is 0 (fit the screen) or at least 96 px — fewer, a phone cannot
+#   read a provisioning payload; value's scale is at least 1; bar's min < max.
+#
+# ONE QR GENERATOR. espressif/qrcode — the library RainMaker's provisioning
+# already links. Never enable LVGL's own QR widget (CONFIG_LV_USE_QRCODE) beside
+# it: that compiles a second qrcodegen and the link fails with "multiple
+# definition of qrcodegen_getSize". The component is in every product using this
+# block; a product with no qr widget never calls it, and the linker drops it.
+#
+# COST. One LVGL timer per instance. A qr widget: a size x size RGB565 canvas
+# allocated when a code is first shown (180 px: 64 KB), from PSRAM when the
+# chip has it, else internal RAM — never LVGL's own 64 KB heap, which one
+# full-screen code would exhaust.
+
+requires_frameworks: [display]
+
+# The param's type is the one value_type names, and show_param is a bool: a
+# product whose param has another type fails validation instead of reading the
+# wrong member of the value union.
+param_refs:
+  param: "{{cfg.value_type}}"
+  show_param: bool
+
+params:
+  kind:
+    type: string
+    default: flag
+    enum: [dot, flag, value, bar, icon, text, qr]
+    description: "What the widget is: dot, flag, value, bar, icon (show param), text or qr (show text_fn's string)."
+  param:
+    type: string
+    default: ""
+    pattern: '^(APP_DRIVER_PARAM_[A-Z0-9_]+)?$'
+    description: "dot, flag, value, bar, icon: the driver param shown, e.g. APP_DRIVER_PARAM_ONLINE."
+  value_type:
+    type: string
+    default: bool
+    enum: [bool, u8, i16, u16, u32]
+    description: "The param's value type: bool for dot, flag and icon; the numeric type for value and bar."
+  text_fn:
+    type: string
+    default: ""
+    pattern: '^([A-Za-z_][A-Za-z0-9_]*)?$'
+    description: "text, qr: C function `bool fn(char *out, size_t len)` giving the string, false when there is none — e.g. app_rainmaker_prov_payload."
+  show_param:
+    type: string
+    default: ""
+    pattern: '^(APP_DRIVER_PARAM_[A-Z0-9_]+)?$'
+    description: "Optional bool driver param: the widget is shown only while it is true."
+  place:
+    type: string
+    default: anchored
+    enum: [anchored, card, overlay]
+    description: "anchored: over everything at position + align. card: among the device cards. overlay: full screen while shown."
+  position:
+    type: string
+    default: top
+    enum: [top, bottom, left, right, center]
+    description: "anchored: the edge its region is on, or the center. top / bottom / center regions are rows, left / right ones columns."
+  align:
+    type: string
+    default: center
+    enum: [start, center, end]
+    description: "anchored: where along the edge — start (left, or top for a side), center, end. top + start and top + end are two corners. Ignored at the center."
+  text:
+    type: string
+    default: ""
+    pattern: '^[^"\\\r\n]*$'
+    description: "dot / flag: the label (ON, HEAT, OPEN). value / bar / text: a prefix (Temp, IP). qr: a line under the code."
+  color:
+    type: string
+    default: default
+    enum: [default, white, black, red, orange, green, blue, yellow]
+    description: "Text and mark colour. default: white over the screen, the theme's text colour on a card."
+  scale:
+    type: int
+    default: 1
+    description: "value: the param is divided by this before it is shown (10 for tenths)."
+  decimals:
+    type: int
+    default: 0
+    description: "value: decimal places shown."
+  unit:
+    type: string
+    default: ""
+    pattern: '^[^"\\\r\n]*$'
+    description: "value: text after the number (C, %, dBm). ASCII — the default font has no degree sign."
+  min:
+    type: int
+    default: 0
+    description: "bar: the value at empty."
+  max:
+    type: int
+    default: 100
+    description: "bar: the value at full."
+  icon:
+    type: string
+    default: OK
+    enum: [WIFI, BLUETOOTH, BATTERY_FULL, BATTERY_3, BATTERY_2, BATTERY_1, BATTERY_EMPTY, CHARGE, SD_CARD, USB, VIDEO, IMAGE, PLAY, PAUSE, STOP, POWER, BELL, WARNING, OK, CLOSE, HOME, REFRESH, EYE_OPEN, EYE_CLOSE, GPS, UPLOAD, DOWNLOAD, MUTE, VOLUME_MAX, SETTINGS, FILE, ENVELOPE]
+    description: "icon: which LVGL symbol, by its LV_SYMBOL_ name (WIFI is LV_SYMBOL_WIFI)."
+  size:
+    type: int
+    default: 0
+    description: "qr: the code's side in pixels, quiet zone included. 0 fits the screen: three quarters of its shorter side full screen, half of it otherwise."
+  poll_ms:
+    type: int
+    default: 250
+    description: "How often the widget reads its param or calls text_fn."

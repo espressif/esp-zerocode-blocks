@@ -13,6 +13,9 @@
 
 #pragma once
 
+#include <stdbool.h>
+#include <stdint.h>
+
 #include <esp_err.h>
 #include "app_display_icons.h"
 
@@ -30,6 +33,44 @@ esp_err_t app_display_init(void);
  * The default does nothing.
  */
 void app_display_on_touch(void);
+
+/** Wait until the panel is up and the framework's cards are built — the point
+ *  after which product code may add to the screen. ESP_OK, ESP_ERR_TIMEOUT, or
+ *  ESP_ERR_NOT_SUPPORTED when the product has no display or its setup failed. */
+esp_err_t app_display_wait_ready(uint32_t timeout_ms);
+
+/** Take / give back the LVGL lock. Every LVGL call from outside the LVGL task
+ *  must hold it. timeout_ms 0 waits forever. */
+bool app_display_lock(uint32_t timeout_ms);
+void app_display_unlock(void);
+
+/* OWNING THE SCREEN. The framework's cards live on the display's first screen
+ * and keep pointers to their widgets for parameter updates. Never clean or
+ * delete that screen or its children. A product that wants the whole panel
+ * (a viewfinder, a splash) creates its own screen — lv_obj_create(NULL) — and
+ * shows it with lv_screen_load(); the cards stay alive underneath and the
+ * product can switch back to them. */
+
+/**
+ * A region on LVGL's top layer — over every screen, the card column and any
+ * screen the product loads itself — that small objects share
+ * (behaviors/display_widget, place: anchored). One per edge and alignment
+ * along it, plus the centre: thirteen. A top/bottom/centre region is a row, a
+ * left/right one a column, sized to what it holds, which sits in the order it
+ * was added. Left/right start/end share their corner with top/bottom
+ * start/end. Created on first use; hold the LVGL lock (the framework's setup
+ * already does). NULL with no display, or when nothing in the product uses a
+ * region.
+ */
+#define APP_DISPLAY_REGION_TOP    0
+#define APP_DISPLAY_REGION_BOTTOM 1
+#define APP_DISPLAY_REGION_LEFT   2
+#define APP_DISPLAY_REGION_RIGHT  3
+#define APP_DISPLAY_REGION_CENTER 4
+#define APP_DISPLAY_ALIGN_START   0
+#define APP_DISPLAY_ALIGN_CENTER  1
+#define APP_DISPLAY_ALIGN_END     2
+struct _lv_obj_t *app_display_region(int position, int align);
 
 /**
  * Text at ANY pixel size, from the bundled Outfit typeface: an LVGL font for

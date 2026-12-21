@@ -15,6 +15,7 @@ What it verifies:
   - product.yml instances reference blocks that exist here
   - `- include: <name>` resolves to baselines/<name>.yml
   - ids/dirs line up; assembly (scripts/assemble_blocks.py) succeeds
+  - component headers that declare functions carry `extern "C"` guards
 
 It does NOT run the generator or a build — that's the engine's job (CI /
 scripts/test-product.sh). This is the fast, offline first line of defence.
@@ -341,6 +342,15 @@ for bj in sorted(ROOT.glob('code_blocks/*/*/block.yml')):
                 if not pb:
                     err(bid, 'bmgr.device_param needs bmgr.provided_by — a board device '
                              'is matched by TYPE and only then fetched by name')
+            facts = bmgr.get('device_facts')
+            if facts is not None:
+                # Copied from the BOUND device: without device_param there is
+                # none, and the engine would skip them without a word.
+                if dp is None:
+                    err(bid, 'bmgr.device_facts needs bmgr.device_param — the facts '
+                             'are read from the board device it names')
+                if not isinstance(facts, dict) or any(k not in (d.get('params') or {}) for k in facts):
+                    err(bid, f'bmgr.device_facts must map params keys to device config keys (got {facts!r})')
             for g in bmgr.get('requires') or []:
                 if not isinstance(g, dict) or {'cfg', 'equals', 'reason'} - set(g):
                     err(bid, f'bmgr.requires entry needs cfg/equals/reason: {g!r}')
@@ -962,6 +972,21 @@ for manifest in sorted([*ROOT.glob('code_blocks/**/idf_component.yml'), *ROOT.gl
         if key in deprecated and owner not in deprecated[key]:
             err(rel.as_posix(), f'depends on {key}, which is deprecated (base_firmware/deprecated_components.yml) — use its replacements, or list {owner} under allowed_in with the reason')
 
+# A component header that declares functions carries C linkage guards. The
+# components are C++ while block slots and a product's own components may be
+# C: without `extern "C"` a C caller compiles and then fails at link against
+# the mangled names.
+_PROTO = re.compile(r'^[A-Za-z_][\w \t*]*?\b\w+\s*\([^;{]*\)\s*(?:__attribute__\(\(\w+\)\)\s*)?;', re.M)
+for h in sorted([*ROOT.glob('base_firmware/components/*/include/**/*.h'),
+                 *ROOT.glob('code_blocks/**/include/**/*.h')]):
+    text = h.read_text(errors='ignore')
+    code = re.sub(r'//[^\n]*', '', re.sub(r'/\*.*?\*/', '', text, flags=re.S))
+    if re.search(r'\b(namespace|class|template)\b', code):
+        continue  # a C++-only header
+    if _PROTO.search(code) and '__cplusplus' not in text:
+        err(h.relative_to(ROOT).as_posix(), 'declares functions without an `extern "C"` guard (#ifdef __cplusplus) — C callers would not link')
+    if len(re.findall(r'extern\s+"C"\s*\{', code)) > 1:
+        err(h.relative_to(ROOT).as_posix(), 'opens `extern "C" {` more than once — one guard per header, or a brace is left unclosed')
 
 # MQTT PUBLISHES: an mqtt_* slot publishes with zc_mqtt_publish, which only
 # queues. esp_mqtt_client_publish blocks its caller on the network, and these
