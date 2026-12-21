@@ -16,6 +16,10 @@ CONFIG_FREERTOS_TIMER_TASK_STACK_DEPTH=4096
 # service — readable from the cloud by everyone the node is shared with. A new
 # PoP only after a factory reset (NVS erased). Mutually exclusive with
 # CONFIG_ESP_RMAKER_ON_NETWORK_CHAL_RESP_ENABLE (one protocomm_httpd), which
-# stays off: it needs challenge-response, disabled above.
+# stays off: it needs challenge-response, disabled above. Removing someone
+# from the node's share leaves them the PoP, and so local control, until a
+# factory reset. It costs 80-95 KB of flash; a product that cannot spare it
+# turns it off with CONFIG_ESP_RMAKER_LOCAL_CTRL_AUTO_ENABLE: n in its
+# extra_sdkconfig, which also drops the security choice below.
 CONFIG_ESP_RMAKER_LOCAL_CTRL_AUTO_ENABLE="y"
 CONFIG_ESP_RMAKER_LOCAL_CTRL_SECURITY_1="y"
