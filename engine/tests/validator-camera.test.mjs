@@ -109,3 +109,17 @@ test('a removed block is answered with the replacing block\'s migration note whe
   const m = validateProduct(p, blocks).errors.map((e) => e.message)
   assert.ok(m.some((x) => /replaced by drivers\/new_motion: route the camera to it instead\.$/.test(x)), m.join('\n'))
 })
+
+test('the motion detector\'s migration note names every chip vision builds for', async () => {
+  // The note is what a product still naming a removed camera driver is told.
+  // Naming fewer chips than vision claims sends an ESP32-P4 owner to an S3.
+  const { readFileSync } = await import('node:fs')
+  const { parse } = await import('yaml')
+  const read = (p) => parse(readFileSync(join(ROOT, 'code_blocks', p, 'block.yml'), 'utf-8'))
+  const note = String(read('behaviors/motion_frame_diff').replaces_note)
+  for (const chip of read('frameworks/vision').chips) {
+    const name = `ESP32-${chip.replace(/^esp32/, '').toUpperCase()}`
+    assert.ok(note.includes(name), `replaces_note does not name ${name}: ${note}`)
+  }
+  assert.doesNotMatch(note, /S3 only/)
+})
