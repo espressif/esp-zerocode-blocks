@@ -588,9 +588,27 @@ static void {{prefix_lc}}_work(void *arg)
 /* Run a job on the work queue and wait up to 2 s for it. False if it could
  * not be queued or RainMaker did not get to it in time (not started yet);
  * then the job is no longer the caller's. */
+/* Set by a marker job queued right after the node is created: RainMaker's
+ * own start task is first on the work queue and holds it until the device
+ * has a network (portMAX_DELAY), so until the marker has run nothing else
+ * runs on the queue, and a job runs here on the console task instead. An
+ * unprovisioned device (the studio's virtual device, a board before pairing)
+ * would otherwise answer every get, set and watch with "params unavailable". */
+static volatile bool s_{{prefix_lc}}_wq_live = false;
+static void {{prefix_lc}}_wq_mark(void *arg)
+{
+    (void)arg;
+    s_{{prefix_lc}}_wq_live = true;
+}
+
 static bool {{prefix_lc}}_run({{prefix_lc}}_job_t *job)
 {
     job->done = xSemaphoreCreateBinary();
+    if (job->done && !s_{{prefix_lc}}_wq_live) {
+        {{prefix_lc}}_work(job);
+        xSemaphoreTake(job->done, 0);
+        return true;
+    }
     if (!job->done || esp_rmaker_work_queue_add_task({{prefix_lc}}_work, job) != ESP_OK) {
         if (job->done) {
             vSemaphoreDelete(job->done);

@@ -67,7 +67,10 @@ static bool g_in_wq = false;
 static int g_reads_off_wq = 0;
 static void read_here() { if (!g_in_wq) g_reads_off_wq++; }
 typedef void (*esp_rmaker_work_fn_t)(void *);
-static esp_err_t esp_rmaker_work_queue_add_task(esp_rmaker_work_fn_t fn, void *arg) { g_in_wq = true; fn(arg); g_in_wq = false; return ESP_OK; }
+/* RainMaker's own start task is first on the queue and holds it until the
+ * device has a network: while held, a job queued behind it does not run. */
+static bool g_wq_held = false;
+static esp_err_t esp_rmaker_work_queue_add_task(esp_rmaker_work_fn_t fn, void *arg) { if (g_wq_held) return ESP_OK; g_in_wq = true; fn(arg); g_in_wq = false; return ESP_OK; }
 static const esp_rmaker_node_t *esp_rmaker_get_node(void) { return &g_node; }
 static esp_rmaker_device_t *esp_rmaker_node_get_device_by_name(const esp_rmaker_node_t *, const char *n) { for (auto *d : g_devs) if (!strcmp(d->name, n)) return d; return nullptr; }
 static esp_rmaker_param_t *esp_rmaker_device_get_param_by_name(const esp_rmaker_device_t *d, const char *n) { for (auto *p : d->params) if (!strcmp(p->name, n)) return p; return nullptr; }
@@ -148,7 +151,11 @@ int main(int argc, char **argv)
     auto *temp = param("Temp", false, RMAKER_VAL_TYPE_FLOAT); temp->val.val.f = 21.5f;
     light->params = { power, bri, label, note, temp };
     g_devs = { light };
-    for (int i = 1; i < argc; i++) run(argv[i]);
+    /* What the node-init slot does after registering the command; "@held" as
+     * the first line is a device with no network yet, where it never runs. */
+    g_wq_held = argc > 1 && !strcmp(argv[1], "@held");
+    esp_rmaker_work_queue_add_task(zc_wq_mark, nullptr);
+    for (int i = g_wq_held ? 2 : 1; i < argc; i++) run(argv[i]);
     printf("SETS %d OFFWQ %d\n", g_sets, g_reads_off_wq);
     return 0;
 }
@@ -188,6 +195,14 @@ test('zc params get: one line of valid JSON whatever a string holds, read on the
   assert.equal(light.Brightness, 40)
   assert.equal(light.Temp, 21.5)
   assert.equal(tail, 'SETS 0 OFFWQ 0')
+})
+
+test('zc params get and set answer on a device with no network yet, where the work queue is held', { skip: !haveCxx && 'no host C++ compiler' }, (t) => {
+  const run = build(t)
+  const { answers, tail } = run('@held', 'zc params get g1', setLine('s1', { Light: { Brightness: 55 } }), 'zc params get g2')
+  assert.deepEqual(answers.map((a) => a.ok), [true, true, true], JSON.stringify(answers))
+  assert.equal(answers[0].params.Light.Brightness, 40)
+  assert.match(tail, /^SETS 1 /)
 })
 
 test('zc params set: a name the node does not have, a read-only param or a wrong type is refused', { skip: !haveCxx && 'no host C++ compiler' }, (t) => {
