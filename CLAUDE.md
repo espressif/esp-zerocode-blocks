@@ -734,7 +734,11 @@ bmm150, bq27220) have no generic handle shape, so there is no adapter for them.
 The bus-sensor block for the part (`imu_bmi270` …) drives one through the
 board's own I2C bus with no pin, and declares `board_part: <chip>` so a host
 can name it for that device (the platform's get_board does). Discovery only —
-generation ignores the field.
+generation ignores the field. A device the board marks `init_skip` (the
+Mosaico's `imu_sensor`, whose init uploads the BMI270's configuration) is
+brought up by nobody unless asked: `imu_bmi270`'s `board_device` names it, and
+the block calls `esp_board_manager_init_device_by_name()` for it, falling back
+to its own bring-up when that fails or the build has no board manager.
 
 ```yaml
 bmgr:
