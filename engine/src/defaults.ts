@@ -3,10 +3,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Default blocks: behaviors every product gets without listing them. The base
- * list lives in `base_firmware/defaults.yml`; each framework block adds its own
- * under `defaults:`. A product that lists a default keeps its own instance, and
- * `exclude:` in product.yml leaves one out.
+ * Default blocks: what every product gets without listing it. The base list
+ * (behaviors) lives in `base_firmware/defaults.yml`; each framework block adds
+ * its own under `defaults:` — behaviors, or a device type with usable defaults
+ * (vision's camera). A product that lists a default keeps its own instance,
+ * and `exclude:` in product.yml leaves one out.
  */
 import { promises as fs } from 'node:fs'
 import * as path from 'node:path'
@@ -42,6 +43,25 @@ export function defaultBlockIds(
   const ids = [...baseDefaults]
   for (const name of product.frameworks ?? []) ids.push(...(frameworkBlocks.get(name)?.defaults ?? []))
   return [...new Set(ids)]
+}
+
+/** A product's own value for a Kconfig key, or undefined when it sets none. */
+export type KeyValue = (key: string) => unknown
+
+/** The keys a product sets itself: what its frameworks' rules derive, its
+ *  sdkconfig_fragments (`fragments`, the fragment blocks by id), then
+ *  extra_sdkconfig, later wins. Instance blocks are
+ *  not read — defaults decide which instances exist. */
+export function productKeyLookup(product: Product, fragments: Map<string, Block> = new Map()): KeyValue {
+  return (key) => {
+    let value: unknown = product.derived_sdkconfig?.[key]
+    for (const frag of product.sdkconfig_fragments ?? []) {
+      const v = fragments.get(`sdkconfig-fragments/${frag}`)?.sdkconfig?.[key]
+      if (v !== undefined) value = v
+    }
+    const extra = product.extra_sdkconfig?.[key]
+    return extra !== undefined ? extra : value
+  }
 }
 
 function defaultPrefix(blockId: string, used: Set<string>): string {
@@ -82,14 +102,17 @@ export function unknownExcludes(
   return (product.exclude ?? []).filter((id) => !defaults.has(id))
 }
 
-/** Problems with a default list: each id must be a chip-agnostic behavior in
- *  `blocks` that needs no cfg. `owner` names the list in messages. */
+/** Problems with a default list: each id must be a chip-agnostic behavior (or,
+ *  in a framework's list, device type) in `blocks` that needs no cfg. `owner`
+ *  names the list in messages. */
 export function validateDefaults(ids: string[], blocks: Map<string, Block>, owner: string): string[] {
   const problems: string[] = []
   for (const id of ids) {
     const block = blocks.get(id)
     if (!block) problems.push(`${owner}: default '${id}' is not a block`)
-    else if (block.kind !== 'behavior') problems.push(`${owner}: default '${id}' is a ${block.kind}, not a behavior`)
+    else if (block.kind !== 'behavior' && !(block.kind === 'device_type' && owner.startsWith('frameworks/'))) {
+      problems.push(`${owner}: default '${id}' is a ${block.kind}, not a behavior`)
+    }
     else if (block.target) problems.push(`${owner}: default '${id}' is for ${block.target} only`)
     else {
       for (const [name, p] of Object.entries(block.params ?? {})) {

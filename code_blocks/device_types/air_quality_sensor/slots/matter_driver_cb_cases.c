@@ -1,10 +1,21 @@
-/* attribute::update() takes the CHIP stack lock internally — safe to call here even though driver callbacks run off the Matter event-loop thread. If you extend this block, keep using attribute::update; do NOT swap in a raw *Server::Set* cluster setter from a poll timer / console / ISR (no lock → AssertChipStackLockedByCurrentThread abort). Wrap a raw setter in esp_matter::lock::chip_stack_lock() or PlatformMgr().ScheduleWork() only if truly needed. */
+/* attribute::update() cannot set this value, so call the cluster's setter.
+ * Hold the Matter lock: this runs outside the Matter thread. */
 if (param_id == {{cfg.air_quality_param}}) {
     s_from_driver = true;
-    esp_matter_attr_val_t mval = esp_matter_enum8(val.u8);
-    esp_matter::attribute::update(s_{{prefix_lc}}_endpoint_id,
-        chip::app::Clusters::AirQuality::Id,
-        chip::app::Clusters::AirQuality::Attributes::AirQuality::Id, &mval);
+    {
+        esp_matter::lock::ScopedChipStackLock lk(portMAX_DELAY);
+        chip::app::Clusters::AirQualityCluster *air_quality_cluster = zc_aq_cluster(s_{{prefix_lc}}_endpoint_id);
+        if (!air_quality_cluster) {
+            ESP_LOGW(TAG, "{{prefix_lc}}: air quality not sent, cluster not ready");
+        } else {
+            chip::Protocols::InteractionModel::Status status =
+                air_quality_cluster->SetAirQuality(static_cast<chip::app::Clusters::AirQuality::AirQualityEnum>(val.u8));
+            if (status != chip::Protocols::InteractionModel::Status::Success) {
+                ESP_LOGW(TAG, "{{prefix_lc}}: air quality %u refused (status 0x%02x)",
+                         (unsigned)val.u8, (unsigned)chip::to_underlying(status));
+            }
+        }
+    }
     s_from_driver = false;
 }
 {{#if cfg.co2_ppm_param}}

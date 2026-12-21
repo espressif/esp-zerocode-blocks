@@ -8,4 +8,8 @@
     if (!ep) { ESP_LOGE(TAG, "Failed to create {{prefix_lc}} endpoint"); return ESP_FAIL; }
     s_{{prefix_lc}}_endpoint_id = esp_matter::endpoint::get_id(ep);
     ESP_LOGI(TAG, "{{prefix_lc}}: closure endpoint id=%d", s_{{prefix_lc}}_endpoint_id);
+    /* esp_matter 1.6.1 sets up the cluster before it reads the config delegate,
+     * so set the delegate here or the cluster is never created. */
+    chip::app::Clusters::ClosureControl::MatterClosureControlSetDelegate(
+        s_{{prefix_lc}}_endpoint_id, s_{{prefix_lc}}_closure_delegate);
 }

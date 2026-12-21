@@ -20,11 +20,13 @@ What it verifies:
 It does NOT run the generator or a build — that's the engine's job (CI /
 scripts/test-product.sh). This is the fast, offline first line of defence.
 """
+import hashlib
 import pathlib
 import re
 import subprocess
 import sys
 
+import json
 import yaml
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -77,9 +79,9 @@ for bj in sorted(ROOT.glob('code_blocks/*/*/block.yml')):
             err(bid, 'target: must be a chip name (e.g. esp32h2)')
         else:
             block_targets[bid] = tgt
-    # `requires_frameworks: [fw, …]` — the block works only beside one of
-    # them (the engine's validator refuses a product without); each must be a
-    # framework folder.
+    # `requires_frameworks: [fw, …]` — the block works only beside every one
+    # of them (the engine's validator refuses a product without); each must be
+    # a framework folder other than the block itself.
     rf = d.get('requires_frameworks')
     if rf is not None:
         if not (isinstance(rf, list) and rf and all(isinstance(f, str) for f in rf)):
@@ -88,6 +90,8 @@ for bj in sorted(ROOT.glob('code_blocks/*/*/block.yml')):
             for f in rf:
                 if not (ROOT / 'code_blocks' / 'frameworks' / f / 'block.yml').is_file():
                     err(bid, f'requires_frameworks names "{f}", which is not a framework')
+                elif bid == f'frameworks/{f}':
+                    err(bid, 'requires_frameworks names the framework itself')
     for name, spec in (d.get('driver_params') or {}).items():
         if not isinstance(spec, dict) or 'type' not in spec:
             err(bid, f'driver_param "{name}" needs a type')
@@ -247,6 +251,15 @@ for bj in sorted(ROOT.glob('code_blocks/*/*/block.yml')):
             err(bid, f'slots/{n} names a "factory_reset" command: the base console already '
                      f'registers it, and a second registration replaces the first. A product '
                      f'that clears more defines app_factory_reset_hook() instead.')
+
+    # ── A BLOCK THAT OPENS A CAMERA MUST SAY SO. ───────────────────────────
+    # A second esp_camera_init() in one image is a use-after-free in an ISR that
+    # builds, links and boots. The validator refuses two `owns_camera` blocks in
+    # a product, and this keeps the declaration from being on the honour system.
+    if re.search(r'\b(?:esp_camera_init|esp_video_init)\s*\(', ''.join(slot_text.values())) and not d.get('owns_camera'):
+        err(bid, 'slots call esp_camera_init() or esp_video_init() but the block does not declare '
+                 '`owns_camera: true` — the validator cannot refuse a second camera '
+                 'it cannot see (owns_camera).')
 
     # ── A MATTER ENDPOINT WITH NO WIRING MUST SAY SO. ──────────────────────
     # 24 of the 53 device_types create a Matter endpoint and wire no
@@ -497,6 +510,14 @@ for bd in sorted((ROOT / 'code_blocks' / 'frameworks').iterdir()):
     for ch in fw['chips']:
         if ch not in build_chips:
             err(fid, f'chips: "{ch}" is not in chips.txt')
+    # NETWORK: the CONFIG_ keys this framework needs when it rides another's
+    # network (engine/src/network.ts decides who owns it).
+    net = fw.get('network')
+    if net is not None:
+        if not isinstance(net, dict) or set(net) - {'borrow_sdkconfig'}:
+            err(fid, 'network: must be { borrow_sdkconfig: {CONFIG_KEY: value} }')
+        elif net.get('borrow_sdkconfig') is not None and not (isinstance(net['borrow_sdkconfig'], dict) and all(str(k).startswith('CONFIG_') for k in net['borrow_sdkconfig'])):
+            err(fid, 'network.borrow_sdkconfig must map CONFIG_ keys to values')
     # RADIO: every framework says whether it needs one — the generator drops
     # the ESP32-P4's hosted stack from an all-local tree on the strength of it.
     if not isinstance(fw.get('radio'), bool):
@@ -601,6 +622,37 @@ for by in sorted(ROOT.glob('code_blocks/*/*/block.yml')):
         elif len(v) > 400:
             err(fid, f'facts.{k} is {len(v)} characters; keep a fact to one sentence (400 at most)')
 
+# The display framework's icon fonts (scripts/material_symbols.py): each TTF is
+# the one the manifest describes, app_display_icons.h names exactly the
+# manifest's icons at their codepoints, the Apache-2.0 text rides in the
+# component's NOTICE (what the platform's notice generator reads), and every
+# APP_ICON_* the framework's facts promise exists. A hand-edited header or a
+# font regenerated without its manifest would otherwise draw blanks.
+_app_display = ROOT / 'code_blocks/frameworks/display/components/app_display'
+_icons_manifest = _app_display / 'fonts' / 'MaterialSymbols.json'
+if _icons_manifest.is_file():
+    _fid = 'frameworks/display'
+    _m = json.loads(_icons_manifest.read_text())
+    for _name, _meta in (_m.get('files') or {}).items():
+        _f = _app_display / 'fonts' / _name
+        if not _f.is_file():
+            err(_fid, f'fonts/{_name} is in MaterialSymbols.json but missing; run scripts/material_symbols.py')
+        elif hashlib.sha256(_f.read_bytes()).hexdigest() != _meta.get('sha256'):
+            err(_fid, f'fonts/{_name} does not match MaterialSymbols.json; run scripts/material_symbols.py, never edit a font by hand')
+    _want = {f'APP_ICON_{n.upper()}': int(cp, 16) for n, cp in (_m.get('icons') or {}).items()}
+    _hdr = (_app_display / 'include' / 'app_display_icons.h').read_text()
+    _have = {}
+    for _mm in re.finditer(r'^#define (APP_ICON_\w+)\s+"((?:\\x[0-9A-Fa-f]{2})+)"', _hdr, re.M):
+        _have[_mm.group(1)] = ord(bytes.fromhex(_mm.group(2).replace('\\x', '')).decode('utf-8'))
+    if _have != _want:
+        err(_fid, 'include/app_display_icons.h does not match fonts/MaterialSymbols.json; run scripts/material_symbols.py')
+    if 'Material Symbols' not in (_app_display / 'NOTICE').read_text() or not (_app_display / 'fonts' / 'LICENSE-MaterialSymbols.txt').is_file():
+        err(_fid, 'the Material Symbols icons ship without their Apache-2.0 notice (app_display/NOTICE, fonts/LICENSE-MaterialSymbols.txt)')
+    _facts_text = (ROOT / 'code_blocks/frameworks/display/block.yml').read_text()
+    for _icon in sorted(set(re.findall(r'APP_ICON_\w+', _facts_text))):
+        if _icon not in _have:
+            err(_fid, f'block.yml names {_icon}, which app_display_icons.h does not define')
+
 # base_firmware/facts.yml: the facts every product's seed carries
 # (`firmwareFacts`), same shape as a block's, and every console command it
 # names is registered by the base console.
@@ -639,9 +691,61 @@ for by in sorted(ROOT.glob('code_blocks/frameworks/*/block.yml')):
             if any(f.name.startswith(f'{fw}_') for f in (dt / 'slots').glob('*')):
                 err(f'frameworks/{fw}', f'facts.{k} says "{human}" is not carried, but device_types/{dt.name} has {fw}_* slots')
 
+# INCOMPATIBLE_FRAMEWORKS: a framework block may name frameworks that cannot
+# share a product with it. A name that is not a framework never matches, and
+# the pair it meant is silently allowed — catch the typo here, at the block.
+_fw_names = {d.name for d in (ROOT / 'code_blocks' / 'frameworks').iterdir()
+             if (d / 'block.yml').is_file()}
+for by in sorted((ROOT / 'code_blocks' / 'frameworks').glob('*/block.yml')):
+    fd = yaml.safe_load(by.read_text()) or {}
+    fid = f'frameworks/{by.parent.name}'
+    inc = fd.get('incompatible_frameworks')
+    if inc is not None:
+        if not isinstance(inc, list) or not all(isinstance(f, str) for f in inc):
+            err(fid, '`incompatible_frameworks` must be a list of framework names')
+            inc = []
+        for f in inc:
+            if f not in _fw_names:
+                err(fid, f'incompatible_frameworks: "{f}" is not a framework (code_blocks/frameworks/)')
+            elif f == by.parent.name:
+                err(fid, 'incompatible_frameworks names the framework itself')
+    # INCOMPATIBLE REASONS: each key names a framework this block's
+    # incompatible_frameworks lists, and says why in one sentence.
+    reasons = fd.get('incompatible_reasons')
+    if reasons is not None:
+        if not isinstance(reasons, dict) or not all(isinstance(v, str) and v.strip() for v in reasons.values()):
+            err(fid, 'incompatible_reasons must map a framework name to one sentence')
+        else:
+            for k in reasons:
+                if k not in (inc or []):
+                    err(fid, f'incompatible_reasons.{k}: {k} is not in incompatible_frameworks')
+
+# PARTITION TABLES: provides_partitions is what the engine matches framework
+# needs against, so it must be exactly the names in the table's partitions.csv.
+for td in sorted((ROOT / 'code_blocks' / 'partition-tables').iterdir()):
+    if not (td / 'block.yml').is_file() or not (td / 'partitions.csv').is_file():
+        continue
+    have = (yaml.safe_load((td / 'block.yml').read_text()) or {}).get('provides_partitions')
+    csv = [l.split(',')[0].strip() for l in (td / 'partitions.csv').read_text().splitlines()
+           if l.strip() and not l.lstrip().startswith('#')]
+    if have != csv:
+        err(f'partition-tables/{td.name}', f'provides_partitions {have} differs from partitions.csv {csv}')
+# ...and the base layout (a product naming no table) is engine/src/partitions.ts
+# BASE_PARTITIONS: the engine judges a framework's needs against that list.
+_base_csv = [l.split(',')[0].strip() for l in (ROOT / 'base_firmware' / 'partitions.csv').read_text().splitlines()
+             if l.strip() and not l.lstrip().startswith('#')]
+_m = re.search(r'BASE_PARTITIONS\s*=\s*\[([^\]]*)\]', (ROOT / 'engine' / 'src' / 'partitions.ts').read_text())
+if not _m or [x.strip().strip("'\"") for x in _m.group(1).split(',') if x.strip()] != _base_csv:
+    err('engine/src/partitions.ts', f'BASE_PARTITIONS must be base_firmware/partitions.csv\'s names, in order: {_base_csv}')
+# PARTITIONS: what a framework needs its product's table to carry.
+for by in sorted((ROOT / 'code_blocks' / 'frameworks').glob('*/block.yml')):
+    parts = (yaml.safe_load(by.read_text()) or {}).get('partitions')
+    if parts is not None and not (isinstance(parts, list) and all(isinstance(x, str) and x for x in parts)):
+        err(f'frameworks/{by.parent.name}', 'partitions: must be a list of partition names')
+
 # DEFAULTS: base_firmware/defaults.yml and a framework's `defaults:` name
-# behaviors every product gets, so each must be a chip-agnostic behavior that
-# needs no cfg.
+# blocks every product gets, so each must be a chip-agnostic behavior (or, for a
+# framework, a device type) that needs no cfg.
 def check_defaults(owner: str, ids) -> None:
     if not isinstance(ids, list) or not all(isinstance(i, str) for i in ids):
         err(owner, 'defaults: must be a list of block ids')
@@ -649,8 +753,8 @@ def check_defaults(owner: str, ids) -> None:
     for bid in ids:
         if bid not in block_ids:
             err(owner, f'default "{bid}" is not a block')
-        elif not bid.startswith('behaviors/'):
-            err(owner, f'default "{bid}" is not a behavior')
+        elif not (bid.startswith('behaviors/') or (owner.startswith('frameworks/') and bid.startswith('device_types/'))):
+            err(owner, f'default "{bid}" is not a behavior' + (' or device type' if owner.startswith('frameworks/') else ''))
         elif bid in block_targets:
             err(owner, f'default "{bid}" is for {block_targets[bid]} only')
         else:
@@ -667,6 +771,21 @@ for bd in sorted((ROOT / 'code_blocks' / 'frameworks').iterdir()):
     fd = (yaml.safe_load((bd / 'block.yml').read_text()) or {}) if (bd / 'block.yml').exists() else {}
     if 'defaults' in fd:
         check_defaults(f'frameworks/{bd.name}', fd['defaults'])
+    for rule in fd.get('with_frameworks') or []:
+        if isinstance(rule, dict):
+            extra = set(rule) - {'any', 'extra_sdkconfig'}
+            if extra:
+                err(f'frameworks/{bd.name}', f'with_frameworks: unknown key(s) {sorted(extra)}')
+            # A misspelt framework in `any:` never matches, and the rule
+            # silently never applies.
+            for f in rule.get('any') or []:
+                if not (ROOT / 'code_blocks' / 'frameworks' / str(f) / 'block.yml').is_file():
+                    err(f'frameworks/{bd.name}', f'with_frameworks.any: "{f}" is not a framework (code_blocks/frameworks/)')
+    # A framework's own partition_table must be a bundled table, or every
+    # product of the framework fails at generation.
+    pt = fd.get('partition_table')
+    if pt is not None and not (ROOT / 'code_blocks' / 'partition-tables' / str(pt) / 'partitions.csv').is_file():
+        err(f'frameworks/{bd.name}', f'partition_table: "{pt}" is not a bundled partition table (code_blocks/partition-tables/)')
 
 # DEPRECATED COMPONENTS: base_firmware/deprecated_components.yml is read by the
 # platform's component tools, so its shape is checked here, and no block may
@@ -741,6 +860,152 @@ r = subprocess.run([sys.executable, str(ROOT / 'scripts/assemble_blocks.py'), '-
                    capture_output=True, text=True)
 if r.returncode != 0:
     err('assemble', r.stderr.strip() or 'assembly failed')
+
+# scenes/ — a `ui: scene` sample's own screens, one GSP scene per JSON file,
+# written into the tree in place of the seed main.json (engine loader.ts
+# loadProductScenes). Only the shape is checked here: gspc judges the scenes
+# themselves when CI builds the sample.
+for sd in sorted(ROOT.glob('product_configurations/*/scenes')):
+    pid = sd.parent.name
+    try:
+        d = yaml.safe_load((sd.parent / 'product.yml').read_text()) or {}
+    except yaml.YAMLError:
+        continue
+    if d.get('ui') != 'scene':
+        err(pid, 'scenes/: only a `ui: scene` product carries scene files')
+    files = sorted(sd.iterdir())
+    for f in files:
+        if f.is_dir() or f.suffix != '.json':
+            err(pid, f'scenes/{f.name}: only .json scene files here (fonts and images belong to the block)'); continue
+        try:
+            sc = json.loads(f.read_text())
+        except ValueError as e:
+            err(pid, f'scenes/{f.name}: not JSON: {e}'); continue
+        if not isinstance(sc, dict) or not isinstance(sc.get('screen'), str) or not isinstance(sc.get('objects'), list):
+            err(pid, f'scenes/{f.name}: a scene is an object with "screen" (its name) and "objects"')
+        elif sc['screen'] != f.stem:
+            err(pid, f'scenes/{f.name}: "screen" must be the file name ({f.stem}), got {sc["screen"]!r}')
+    if not (sd / 'main.json').exists():
+        err(pid, 'scenes/: main.json is required (the firmware starts on the main scene)')
+
+# INTERFACE: what a block's firmware creates as a PHONE sees it (zc-interface/1;
+# the platform derives interface.json from these declarations — esp-zerocode-ai
+# docs/contracts/device-app-contract.md). Declared, never parsed from the
+# slots, so the shape is checked here: ids are [a-z0-9_]+, every param names
+# the RainMaker param the slot creates, an event names a param the same block
+# declares, and services belong to framework blocks only.
+_IF_TYPES = {'bool', 'int', 'float', 'string'}
+_IF_UIS = {'toggle', 'slider', 'hue', 'number', 'text', 'timestamp', 'timezone'}
+_IF_ID = re.compile(r'^[a-z0-9_]+$')
+
+def _check_if_params(owner: str, where: str, params) -> set:
+    ids = set()
+    if not isinstance(params, list):
+        err(owner, f'{where}: params must be a list')
+        return ids
+    for i, p in enumerate(params):
+        at = f'{where}.params[{i}]'
+        if not isinstance(p, dict):
+            err(owner, f'{at}: must be a mapping'); continue
+        pid = p.get('id')
+        if not isinstance(pid, str) or not _IF_ID.match(pid):
+            err(owner, f'{at}.id must match [a-z0-9_]+')
+        elif pid in ids:
+            err(owner, f'{at}.id "{pid}" is declared twice')
+        else:
+            ids.add(pid)
+        if not isinstance(p.get('label'), str) or not p['label'].strip():
+            err(owner, f'{at}.label must be a non-empty string')
+        if p.get('type') not in _IF_TYPES:
+            err(owner, f'{at}.type must be one of {sorted(_IF_TYPES)}')
+        if p.get('access') not in ('r', 'rw'):
+            err(owner, f'{at}.access must be r or rw')
+        if 'ui' in p and p['ui'] not in _IF_UIS:
+            err(owner, f'{at}.ui must be one of {sorted(_IF_UIS)}')
+        if not isinstance(p.get('param'), str) or not p['param'].strip():
+            err(owner, f'{at}.param (the RainMaker param id the slot creates) must be a non-empty string')
+        for k in ('min', 'max', 'step'):
+            if k in p and not isinstance(p[k], (int, float)):
+                err(owner, f'{at}.{k} must be a number')
+        if 'suggest' in p and p['suggest'] != 'phone':
+            err(owner, f'{at}.suggest may only be "phone"')
+        for k in p:
+            if k not in {'id', 'label', 'type', 'access', 'ui', 'min', 'max', 'step', 'unit', 'suggest', 'param', 'rmaker_type', 'section'}:
+                err(owner, f'{at}: unknown key "{k}"')
+    return ids
+
+for by in sorted(ROOT.glob('code_blocks/*/*/block.yml')):
+    bd = by.parent
+    owner = f'{bd.parent.name}/{bd.name}'
+    doc = yaml.safe_load(by.read_text()) or {}
+    decl = doc.get('interface')
+    if decl is None:
+        continue
+    if not isinstance(decl, dict) or set(decl) - {'rainmaker'}:
+        err(owner, 'interface: must be a mapping with only `rainmaker:` (zc-interface/1 binds through RainMaker)')
+        continue
+    rm = decl.get('rainmaker')
+    if not isinstance(rm, dict):
+        err(owner, 'interface.rainmaker must be a mapping'); continue
+    for k in rm:
+        if k not in {'device', 'device_of', 'params', 'events', 'services'}:
+            err(owner, f'interface.rainmaker: unknown key "{k}"')
+    if 'device' in rm and not isinstance(rm['device'], str):
+        err(owner, 'interface.rainmaker.device must be a string ("{{cfg.label}}" or "*")')
+    # device_of: the params go on the device an EARLIER instance created, named
+    # by that instance's prefix through one of this block's own params.
+    if 'device_of' in rm:
+        m = re.fullmatch(r'\{\{\s*cfg\.([A-Za-z0-9_]+)\s*\}\}', rm['device_of']) if isinstance(rm['device_of'], str) else None
+        if 'device' in rm:
+            err(owner, 'interface.rainmaker: declare device or device_of, not both')
+        elif not m:
+            err(owner, 'interface.rainmaker.device_of must be "{{cfg.<param>}}"')
+        elif m.group(1) not in (doc.get('params') or {}):
+            err(owner, f'interface.rainmaker.device_of names cfg.{m.group(1)}, which is not one of the block\'s params')
+    ids = _check_if_params(owner, 'interface.rainmaker', rm['params']) if 'params' in rm else set()
+    for i, e in enumerate(rm.get('events') or []):
+        at = f'interface.rainmaker.events[{i}]'
+        if not isinstance(e, dict):
+            err(owner, f'{at}: must be a mapping'); continue
+        if not isinstance(e.get('id'), str) or not _IF_ID.match(e['id']):
+            err(owner, f'{at}.id must match [a-z0-9_]+')
+        if not isinstance(e.get('label'), str) or not e['label'].strip():
+            err(owner, f'{at}.label must be a non-empty string')
+        if e.get('on_param') not in ids:
+            err(owner, f'{at}.on_param must name a param this block declares')
+    if 'services' in rm:
+        if bd.parent.name != 'frameworks':
+            err(owner, 'interface.rainmaker.services: only a framework block declares services')
+        for i, svc in enumerate(rm['services'] or []):
+            at = f'interface.rainmaker.services[{i}]'
+            if not isinstance(svc, dict) or not isinstance(svc.get('name'), str):
+                err(owner, f'{at}: needs a name'); continue
+            _check_if_params(owner, at, svc.get('params') or [])
+    if bd.parent.name in ('frameworks',) and ('device' in rm or 'device_of' in rm):
+        err(owner, 'interface.rainmaker.device: a framework block declares services, not a device')
+
+# A generated device-data key (source: generated) is the flash form's to mint:
+# data/string, required, no default, with a shape.
+for by in sorted(ROOT.glob('code_blocks/*/*/block.yml')):
+    bd = by.parent
+    owner = f'{bd.parent.name}/{bd.name}'
+    dd = (yaml.safe_load(by.read_text()) or {}).get('device_data') or {}
+    for k in (dd.get('keys') or []) if isinstance(dd, dict) else []:
+        if not isinstance(k, dict):
+            continue
+        src = k.get('source')
+        if src not in (None, 'user', 'generated', 'product'):
+            err(owner, f'device_data key "{k.get("key")}": source must be user, generated or product')
+        if src == 'product':
+            if k.get('type', 'data') != 'data' or k.get('encoding') != 'string' or 'default' in k or k.get('required') is False:
+                err(owner, f'device_data key "{k.get("key")}": a product key is data/string, required, with no default')
+        if src == 'generated':
+            if k.get('generate') not in ('hex4', 'hex8', 'hex16', 'hex32'):
+                err(owner, f'device_data key "{k.get("key")}": a generated key needs generate = hex4 | hex8 | hex16 | hex32')
+            if k.get('type', 'data') != 'data' or k.get('encoding') != 'string' or 'default' in k or k.get('required') is False:
+                err(owner, f'device_data key "{k.get("key")}": a generated key is data/string, required, with no default')
+        elif 'generate' in k:
+            err(owner, f'device_data key "{k.get("key")}": generate is only for a generated key')
 
 if errors:
     print('\n'.join(f'ERROR {e}' for e in errors))

@@ -2,3 +2,7 @@ description: Smallest layout — 2 MB flash, single app slot (no OTA). For dev/b
 
 # The partitions.csv next to this manifest is what the generator copies
 # into the product tree as partitions.csv (replacing the base file).
+
+# The partitions this table carries — what the engine matches framework
+# `partitions:` needs against. check.py holds it to partitions.csv.
+provides_partitions: [nvs, phy_init, factory]

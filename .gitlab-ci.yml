@@ -234,7 +234,7 @@ image:idf-worker:
   script:
     - docker login -u "$CI_REGISTRY_USER" -p "$CI_REGISTRY_PASSWORD" "$CI_REGISTRY"
     - . ./pins.env
-    - docker build -f Dockerfile.ci --build-arg "IDF_REF=$IDF_REF" --build-arg "BMGR_REF=$BMGR_REF" --build-arg "CHIPS=$(grep -v '^#' chips.txt | paste -sd, -)" -t "$CI_REGISTRY_IMAGE/idf-worker:latest" .
+    - docker build -f Dockerfile.ci --build-arg "IDF_REF=$IDF_REF" --build-arg "BMGR_REF=$BMGR_REF" --build-arg "GSPC_VERSION=$GSPC_VERSION" --build-arg "CHIPS=$(grep -v '^#' chips.txt | paste -sd, -)" -t "$CI_REGISTRY_IMAGE/idf-worker:latest" .
     - docker push "$CI_REGISTRY_IMAGE/idf-worker:latest"
   rules:
     - when: manual

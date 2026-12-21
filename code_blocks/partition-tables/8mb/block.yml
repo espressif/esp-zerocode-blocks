@@ -2,3 +2,7 @@ description: Large layout — 8 MB flash, two ~3 MB OTA slots. For full-featured
 
 # The partitions.csv next to this manifest is what the generator copies
 # into the product tree as partitions.csv (replacing the base file).
+
+# The partitions this table carries — what the engine matches framework
+# `partitions:` needs against. check.py holds it to partitions.csv.
+provides_partitions: [esp_secure_cert, nvs, nvs_keys, otadata, phy_init, ota_0, ota_1, fctry]

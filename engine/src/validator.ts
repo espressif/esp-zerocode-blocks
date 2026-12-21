@@ -21,8 +21,11 @@ import * as os from 'node:os'
 import * as path from 'node:path'
 import { parse as parseYaml } from 'yaml'
 import { chipCapabilities } from './hardware.js'
-import { unknownExcludes, withDefaults } from './defaults.js'
+import { minTableFlashMb, neededPartitions, normalizePartitionTableName, partitionTableProblem, tableFlashMb, VOICE_BIG_TRANSPORTS, voiceTable16 } from './partitions.js'
+import { productKeyLookup, unknownExcludes, withDefaults } from './defaults.js'
 import { checkDeviceDataDecl, collectDeviceData } from './device-data.js'
+import { networkLenders } from './network.js'
+import { applyFrameworkRules } from './framework-rules.js'
 import {
   type Block,
   type BoardFile,
@@ -32,6 +35,10 @@ import {
   type ValueType,
   bmgrBoardOf,
   boardTakesOver,
+  incompatibleFrameworkPairs,
+  incompatibleFrameworksMessage,
+  missingFrameworksMessage,
+  unmetFrameworks,
 } from './types.js'
 
 export interface ValidationIssue {
@@ -173,6 +180,27 @@ export function validateBlock(block: Block): ValidationResult {
 export function busDecls(node: BusDecl | BusDecl[] | undefined): BusDecl[] {
   if (node === undefined || node === null) return []
   return (Array.isArray(node) ? node : [node]).filter(d => d && typeof d === 'object')
+}
+
+/** The catalog's partition tables by name. */
+function partitionTablesOf(blocks: Map<string, Block>): Map<string, Block> {
+  const out = new Map<string, Block>()
+  for (const [id, b] of blocks) if (id.startsWith('partition-tables/')) out.set(id.slice('partition-tables/'.length), b)
+  return out
+}
+
+/** What the product resolves `key` to — instance blocks, then what
+ *  productKeyLookup reads (derived keys, fragments, extra_sdkconfig), later
+ *  wins — or undefined when nothing sets it. */
+function productKeyValue(product: Product, blocks: Map<string, Block>, key: string): unknown {
+  const own = productKeyLookup(product, blocks)(key)
+  if (own !== undefined) return own
+  let value: unknown
+  for (const inst of product.instances ?? []) {
+    const v = inst.block ? blocks.get(inst.block)?.sdkconfig?.[key] : undefined
+    if (v !== undefined) value = v
+  }
+  return value
 }
 
 /** The bus index an instance is on: its cfg value, else the block default.
@@ -440,43 +468,6 @@ export function boardPinOwners(boardDir: string): Map<number, BoardPinOwner> {
   return out
 }
 
-/**
- * Framework pairs that cannot share one image yet. Each is a boot-time failure
- * no build catches, so the engine refuses the composition rather than emit a
- * firmware that aborts or loses its radio on the bench. The platform's registry
- * (zerocode-ai shared/src/frameworks/profiles.ts) should say the same; until it
- * does, this is what stops the pair.
- *
- *   matter + rainmaker — app_rainmaker_init always runs app_network_init, which
- *     calls esp_wifi_init under ESP_ERROR_CHECK. Listed after Matter (whose
- *     chip stack initialised Wi-Fi synchronously) that is ESP_ERR_INVALID_STATE
- *     and an abort; listed before it, both still run a BLE commissioning /
- *     provisioning stack on one NimBLE host. RainMaker has no shared-network
- *     mode to defer with. The pair itself is supported upstream
- *     (esp-rainmaker examples/matter): Matter owns Wi-Fi and BLE, and RainMaker
- *     joins through it with a certificate claimed from a host BEFORE
- *     commissioning, which is not a self-claim. This catalog does not build
- *     that yet, so the refusal says "not yet", not "never".
- *   ble_mesh + matter — ble_mesh calls nimble_port_init itself, and Matter's
- *     sidecar turns OBSERVER/CENTRAL off (mesh cannot scan: ble_gap_disc
- *     compiles to "not supported") and sets USE_BLE_ONLY_FOR_COMMISSIONING, so
- *     CHIP deinits NimBLE and releases BT memory after commissioning.
- *   ble_mesh + rainmaker — the same two NimBLE owners: RainMaker's BLE
- *     provisioning and the mesh host.
- */
-const FRAMEWORK_CONFLICTS: ReadonlyArray<readonly [string, string, string]> = [
-  ['matter', 'rainmaker', 'here both bring up Wi-Fi and BLE onboarding, and RainMaker has no shared-network mode (esp_wifi_init aborts on the second call). Supported upstream, RainMaker joins through Matter with a certificate claimed before commissioning, which this catalog does not build yet'],
-  ['matter', 'ble_mesh', 'both own the NimBLE host; Matter turns BLE scanning off and tears NimBLE down after commissioning'],
-  ['rainmaker', 'ble_mesh', 'both own the NimBLE host (RainMaker BLE provisioning and the mesh stack)'],
-]
-
-/** One message per conflicting pair among `frameworks`; empty when the mix is fine. */
-export function frameworkConflicts(frameworks: readonly string[]): string[] {
-  return FRAMEWORK_CONFLICTS
-    .filter(([a, b]) => frameworks.includes(a) && frameworks.includes(b))
-    .map(([a, b, why]) => `frameworks ${a} and ${b} cannot be combined yet: ${why}. Pick one of them.`)
-}
-
 /** LEDC sharing conflicts among a product's instances, one message each.
  *
  *  Every chip has four LEDC timers, and a timer has ONE frequency: whichever
@@ -561,9 +552,9 @@ export function networkIssues(
   return out
 }
 
-/** A block listed without any of the frameworks it `requires_frameworks`:
- *  every line of it lives in that framework's slots, so it would generate
- *  nothing at all. */
+/** A framework or block listed without every framework it `requires_frameworks`
+ *  (mqtt_republish, whose code is all in mqtt's slots, without mqtt): it would
+ *  fail in CMake or generate nothing at all. */
 export function missingFrameworks(
   instances: ReadonlyArray<{ block?: string }>,
   blocks: ReadonlyMap<string, Block>,
@@ -571,10 +562,9 @@ export function missingFrameworks(
 ): string[] {
   const out: string[] = []
   for (const id of new Set(instances.map((i) => i.block).filter((b): b is string => !!b))) {
-    const need = blocks.get(id)?.requires_frameworks ?? []
-    if (need.length && !need.some((f) => frameworks.includes(f))) {
-      out.push(`${id} works only with the ${need.join(' or ')} framework, which this product does not select — add ${need.length > 1 ? 'one of them' : 'it'} to frameworks:, or drop the block`)
-    }
+    const block = blocks.get(id)
+    const missing = block ? unmetFrameworks(block, frameworks) : []
+    if (missing.length) out.push(missingFrameworksMessage(id, missing))
   }
   return out
 }
@@ -654,7 +644,7 @@ export function redundantNetwork(
 /** The keys a product.yml may carry (the Product interface). Anything else
  *  is ignored by the generator — silently, until now: a product asked for
  *  PSRAM under `sdkconfig:` and built without it. */
-export const PRODUCT_KEYS = ['id', 'name', 'description', 'keywords', 'internal', 'frameworks', 'instances', 'exclude', 'ci_chips', 'partition_table', 'sdkconfig_fragments', 'extra_sdkconfig', 'product_metadata', 'params'] as const
+export const PRODUCT_KEYS = ['id', 'name', 'description', 'keywords', 'internal', 'frameworks', 'instances', 'exclude', 'ci_chips', 'partition_table', 'ui', 'sdkconfig_fragments', 'extra_sdkconfig', 'product_metadata', 'params'] as const
 
 /** The known key an unknown one most likely meant: a known key that contains
  *  it or that it contains (`sdkconfig` → `extra_sdkconfig`, `sdkconfig_fragment`
@@ -666,6 +656,32 @@ export function nearestProductKey(key: string): string | undefined {
   // The closest in length among the keys that contain it or that it contains:
   // `sdkconfig` is in both `extra_sdkconfig` and `sdkconfig_fragments`.
   return [...PRODUCT_KEYS].filter((p) => p.includes(k) || k.includes(p)).sort((a, b) => Math.abs(a.length - k.length) - Math.abs(b.length - k.length))[0]
+}
+
+/** The values `ui:` takes. Absent is `cards`. */
+export const UI_MODES = ['cards', 'scene'] as const
+
+/** What is wrong with a product's `ui:`: a value the engine does not know (it
+ *  would draw cards for `ui: scenes`), scene mode without the display
+ *  framework (nothing would read it), or scene mode beside a device type that
+ *  draws a card. The generator refuses the last one too; said here, a writer
+ *  hears it when the file is saved. */
+export function uiProblems(given: Product, blocks: ReadonlyMap<string, Block>): string[] {
+  const ui = (given as { ui?: unknown }).ui
+  if (ui === undefined || ui === null) return []
+  if (!(UI_MODES as readonly unknown[]).includes(ui)) {
+    return [`ui: '${String(ui)}' is not a display mode (known: ${UI_MODES.join(', ')})`]
+  }
+  if (ui !== 'scene') return []
+  if (!(given.frameworks ?? []).includes('display')) {
+    return ['ui: scene needs the display framework — add display to frameworks:, or drop ui:']
+  }
+  const cards = [...new Set((given.instances ?? [])
+    .map((i) => i.block)
+    .filter((id): id is string => !!id && !!(blocks.get(id)?.slots?.['display_widget_create'] ?? '').trim()))]
+  return cards.length
+    ? [`ui: scene cannot compose device types that draw a card (${cards.join(', ')}) — use ui: cards, or drive those devices from product code and the scene`]
+    : []
 }
 
 /** Top-level keys of a product the engine does not know. */
@@ -713,6 +729,8 @@ export function validateProduct(
     }
   }
 
+  for (const message of uiProblems(given, blocks)) errors.push({ level: 'error', ...ctx, message })
+
   const frameworkBlocks = new Map<string, Block>()
   for (const name of given.frameworks ?? []) {
     const fw = blocks.get(`frameworks/${name}`)
@@ -722,7 +740,9 @@ export function validateProduct(
   for (const id of unknownExcludes(given, frameworkBlocks, baseDefaults)) {
     warnings.push({ level: 'warning', ...ctx, message: `exclude: '${id}' is not a default of this product` })
   }
-  const product = withDefaults(given, frameworkBlocks, baseDefaults)
+  // The same normalization the generator applies — see framework-rules.ts.
+  const ruledGiven = applyFrameworkRules(given, frameworkBlocks, partitionTablesOf(blocks))
+  const product = withDefaults(ruledGiven, frameworkBlocks, baseDefaults)
 
   if (!product.id) {
     errors.push({ level: 'error', message: 'product is missing required `id:` field' })
@@ -748,24 +768,29 @@ export function validateProduct(
   // FLASH-BUDGET GATES (audio) — same rules the generator enforces, surfaced
   // at catalog-validation time so a bad product never reaches a build.
   const frameworks = product.frameworks ?? []
-  for (const message of frameworkConflicts(frameworks)) {
-    errors.push({ level: 'error', ...ctx, message })
+  // Framework pairs that boot into an abort or a dead radio — declared on the
+  // framework blocks (incompatible_frameworks).
+  const frameworkBlock = (f: string) => blocks.get(`frameworks/${f}`)
+  for (const pair of incompatibleFrameworkPairs(frameworks, frameworkBlock)) {
+    errors.push({ level: 'error', ...ctx, message: incompatibleFrameworksMessage(pair, frameworkBlock) })
   }
+  // The partitions the frameworks need (`partitions:`), against what the
+  // product's table carries (`provides_partitions:`).
+  const tableProblem = partitionTableProblem(
+    product.partition_table,
+    neededPartitions(frameworks, (f) => blocks.get(`frameworks/${f}`)),
+    partitionTablesOf(blocks),
+    minTableFlashMb(frameworks),
+  )
+  if (tableProblem) errors.push({ level: 'error', ...ctx, message: tableProblem })
   if (frameworks.includes('audio')) {
-    const table = product.partition_table ?? ''
-    if (!['8mb-voice', '16mb-voice'].includes(table)) {
+    const table = normalizePartitionTableName(product.partition_table ?? '')
+    const bigTransports = VOICE_BIG_TRANSPORTS.filter((f) => frameworks.includes(f))
+    if (bigTransports.length > 0 && (tableFlashMb(blocks.get(`partition-tables/${table}`)) ?? 0) < 16) {
       errors.push({
         level: 'error',
         ...ctx,
-        message: `audio framework needs a 'model' partition — set partition_table: 8mb-voice (or 16mb-voice with a Wi-Fi transport); got '${table || '(default)'}'`,
-      })
-    }
-    const bigTransports = ['matter', 'rainmaker', 'ble_mesh'].filter((f) => frameworks.includes(f))
-    if (bigTransports.length > 0 && table !== '16mb-voice') {
-      errors.push({
-        level: 'error',
-        ...ctx,
-        message: `audio + ${bigTransports.join('+')} needs 16MB flash (98% OTA-slot fill measured on 8mb-voice) — set partition_table: 16mb-voice`,
+        message: `audio + ${bigTransports.join('+')} needs 16MB flash (98% OTA-slot fill measured on 8mb-voice) — set partition_table: ${voiceTable16(frameworks, (f) => blocks.get(`frameworks/${f}`), partitionTablesOf(blocks))}`,
       })
     }
   }
@@ -865,6 +890,62 @@ export function validateProduct(
               `pool on the part least able to afford it.`,
           })
         }
+      }
+    }
+  }
+
+  // ── ONE CAMERA OWNER PER IMAGE ──────────────────────────────────────────
+  // This is not style. Two camera owners in one image is a CRASH, not a
+  // misconfiguration: esp_camera_init() called twice reassigns the global
+  // cam_obj, orphans the first instance's live ISR handle, then fails into
+  // esp_camera_deinit() and frees the FIRST camera's sensor state — a
+  // use-after-free in an ISR, and the vision blocks' deliberate
+  // ESP_LOGE-and-continue swallows the only clue. It builds, links and boots.
+  //
+  // Read from the blocks (`owns_camera: true`), not from a list here: vision's
+  // camera device types and a block that runs esp_camera_init() itself are the
+  // same hazard, and check.py makes the second kind declare it.
+  const cameraOwners = (product.instances ?? []).filter(
+    (i) => i.block && blocks.get(i.block)?.owns_camera,
+  )
+  if (cameraOwners.length > 1) {
+    // A framework's default (vision's camera) is an owner the product never
+    // listed: name it, and the way out, which is `exclude:`.
+    const listed = new Set((given.instances ?? []).map((i) => i.block))
+    const fromDefaults = [...new Set(cameraOwners.map((i) => i.block).filter((b): b is string => !!b && !listed.has(b)))]
+    errors.push({
+      level: 'error',
+      ...ctx,
+      message:
+        `${cameraOwners.length} camera owners composed (` +
+        `${cameraOwners.map((i) => i.block).join(', ')}) — an image has exactly ONE camera. ` +
+        (fromDefaults.length
+          ? `${fromDefaults.join(', ')} ${fromDefaults.length > 1 ? 'are defaults' : 'is a default'} of the product's frameworks; ` +
+            `add exclude: [${fromDefaults.join(', ')}] to keep the camera the product composes, or drop that one.`
+          : `Compose one of them; a detector belongs on the vision camera as a raw sink.`),
+    })
+  }
+  // ── ONE NETWORK OWNER ───────────────────────────────────────────────────
+  // A framework riding another's network (Block.network) is given what it needs
+  // to borrow it by the framework rules — webrtc's NETWORK_EXTERNAL. A product
+  // that sets one of those keys the other way has two frameworks bringing Wi-Fi
+  // up: netif and the driver initialised twice, a product that validates,
+  // builds and fails at boot.
+  for (const name of frameworks) {
+    const borrow = blocks.get(`frameworks/${name}`)?.network?.borrow_sdkconfig
+    const lenders = networkLenders(name, frameworks)
+    if (!borrow || lenders.length === 0) continue
+    for (const [key, want] of Object.entries(borrow)) {
+      const got = productKeyValue(given, blocks, key)
+      const norm = (x: unknown) => { const s = String(x).toLowerCase(); return s === 'true' ? 'y' : s === 'false' ? 'n' : s }
+      if (got !== undefined && norm(got) !== norm(want)) {
+        errors.push({
+          level: 'error',
+          ...ctx,
+          message:
+            `${name} rides ${lenders[0]}'s network beside it, which needs ${key}: "${want}", but the ` +
+            `product sets it to "${String(got)}" — both would bring Wi-Fi up. Drop ${key} from the product.`,
+        })
       }
     }
   }
@@ -1037,7 +1118,9 @@ export function validateProduct(
   for (const message of networkIssues(product.instances, blocks, frameworkBlocks)) {
     errors.push({ level: 'error', ...ctx, message })
   }
-  for (const message of missingFrameworks(product.instances, blocks, product.frameworks ?? [])) {
+  // Declared framework requirements, of the frameworks and the instances alike.
+  const requirers = [...(product.frameworks ?? []).map((f) => ({ block: `frameworks/${f}` })), ...(product.instances ?? [])]
+  for (const message of missingFrameworks(requirers, blocks, product.frameworks ?? [])) {
     errors.push({ level: 'error', ...ctx, message })
   }
   for (const message of duplicateCSymbols(product.instances, blocks)) {

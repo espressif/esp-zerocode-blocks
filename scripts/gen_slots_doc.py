@@ -25,6 +25,7 @@ DEST = [
     ('audio_', 'components/app_audio (only with audio)'),
     ('mqtt_', 'components/app_mqtt (only with mqtt)'),
     ('display_', 'components/app_display (only with display)'),
+    ('present_', 'components/app_display (only with display and `ui: scene`)'),
     ('vision_', 'components/app_vision (only with vision)'),
     ('ble_hid_', 'components/app_ble_hid (only with ble_hid)'),
     ('espnow_', 'components/app_espnow (only with espnow)'),

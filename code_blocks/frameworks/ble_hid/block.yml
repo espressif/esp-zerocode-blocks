@@ -7,6 +7,8 @@ chips: [esp32, esp32c3, esp32c5, esp32c6, esp32h2, esp32s3, esp32s31]
 # connection is the point. On the ESP32-P4 the radio is a companion chip over
 # ESP-Hosted; a product with no radio framework gets no hosted stack at all.
 radio: true
+# Cannot share a product with (must match esp-zerocode-ai profiles.ts incompatibleWith; nothing checks the two agree yet): the HID stack holds the NimBLE host permanently, which Matter/RainMaker commissioning and BLE Mesh need too; beside voice, NimBLE + AFE contention is unproven.
+incompatible_frameworks: [matter, rainmaker, zigbee, ble_mesh, audio]
 
 # This is a "framework" block. The generator processes product.frameworks:
 # [ble_hid] by loading it, copying its components/ subtree into the output,

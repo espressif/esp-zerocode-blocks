@@ -7,3 +7,4 @@
 #include <app/server-cluster/ServerClusterInterfaceRegistry.h>
 #include <data_model_provider/esp_matter_data_model_provider.h>
 #include <map>
+#include <app/clusters/air-quality-server/AirQualityCluster.h>

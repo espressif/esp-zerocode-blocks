@@ -7,6 +7,8 @@ chips: [esp32c5, esp32c6, esp32h2, esp32s31]
 # connection is the point. On the ESP32-P4 the radio is a companion chip over
 # ESP-Hosted; a product with no radio framework gets no hosted stack at all.
 radio: true
+# Cannot share a product with (must match esp-zerocode-ai profiles.ts incompatibleWith; nothing checks the two agree yet): Zigbee ships single-radio-protocol — Wi-Fi/BLE coexistence on the C6 is unproven, so whatever brings Wi-Fi up or holds BLE is refused until proven on hardware.
+incompatible_frameworks: [matter, rainmaker, ble_mesh, mqtt, aws_iot, espnow, agents]
 
 # This is a "framework" block. The generator processes product.frameworks:
 # [zigbee, ...] by loading it, copying its components/ subtree into the

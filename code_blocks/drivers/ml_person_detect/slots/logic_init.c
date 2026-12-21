@@ -17,8 +17,8 @@
     {{prefix_lc}}_cam.pin_href = {{prefix}}_PD_HREF;
     {{prefix_lc}}_cam.pin_pclk = {{prefix}}_PD_PCLK;
     {{prefix_lc}}_cam.xclk_freq_hz = {{prefix}}_PD_XCLK_HZ;
-    /* LEDC timer/channel 3/7, matching drivers/camera_motion_dvp so the two
-     * camera blocks cannot fight over the same PWM resources. */
+    /* LEDC timer/channel 3/7: kept clear of the low timers/channels the PWM
+     * blocks (LED dimmers, servos) allocate from. */
     {{prefix_lc}}_cam.ledc_timer = LEDC_TIMER_3;
     {{prefix_lc}}_cam.ledc_channel = LEDC_CHANNEL_7;
     {{prefix_lc}}_cam.pixel_format = PIXFORMAT_GRAYSCALE;
@@ -31,7 +31,7 @@
     esp_err_t {{prefix_lc}}_err = esp_camera_init(&{{prefix_lc}}_cam);
     if ({{prefix_lc}}_err != ESP_OK) {
         /* A missing camera is a degraded state, not a boot blocker — the rest
-         * of the product still runs. Same stance as camera_motion_dvp. */
+         * of the product still runs. */
         ESP_LOGE(TAG, "{{prefix_lc}}: camera init failed (%s) — person detection disabled",
                  esp_err_to_name({{prefix_lc}}_err));
     } else {

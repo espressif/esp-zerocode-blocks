@@ -264,9 +264,45 @@ export interface Block {
   /** FRAMEWORK blocks only: what a product's first build needs before its own
    *  blocks exist (see earlyBuildComposition). */
   early_build?: EarlyBuildDecl
-  /** FRAMEWORK blocks only: behaviors every product with this framework gets
-   *  unless it lists them itself or excludes them. */
+  /** FRAMEWORK blocks only: blocks every product with this framework gets
+   *  unless it lists them itself or excludes them — behaviors, or a device type
+   *  with usable defaults. */
   defaults?: string[]
+  /** FRAMEWORK blocks only: the partition table a product with this framework
+   *  uses when it names none. A table the product names
+   *  still wins. See applyFrameworkRules. */
+  partition_table?: string
+  /** FRAMEWORK blocks only: partitions the product's table must carry for this
+   *  framework (audio: `model`). See partitions.ts. */
+  partitions?: string[]
+  /** PARTITION-TABLE blocks only: the partitions its partitions.csv carries
+   *  (check.py holds the two together). */
+  provides_partitions?: string[]
+  /** FRAMEWORK blocks only: what this framework needs set when it BORROWS
+   *  another framework's network (network.ts decides who owns it) — a layer
+   *  under the product's own keys (Product.derived_sdkconfig). */
+  network?: NetworkDecl
+  /** FRAMEWORK blocks only: the sdkconfig a pairing needs when another
+   *  framework is in the same product, so a composer never has to know.
+   *  See applyFrameworkRules. */
+  with_frameworks?: FrameworkRule[]
+  /** This block brings a camera into the image, and an image has exactly one:
+   *  a block whose slots run esp_camera_init() / esp_video_init() itself
+   *  (drivers/camera_motion_dvp). The validator refuses two owners; check.py
+   *  refuses an esp_camera_init() caller that does not declare it. */
+  owns_camera?: boolean
+  /** What this block's firmware creates, as a PHONE sees it — the input of
+   *  the platform's derived `interface.json` (zc-interface/1; the contract is
+   *  esp-zerocode-ai docs/contracts/device-app-contract.md). Declared, never
+   *  parsed from the slots: `rainmaker.device` is the device the instance
+   *  creates (`{{cfg.label}}`; `"*"` = the product's first device), or
+   *  `rainmaker.device_of` the prefix of the earlier instance whose device the
+   *  params go on (`{{cfg.device}}`),
+   *  `rainmaker.params[]` the params it adds (`id`, `label`, `type`, `access`,
+   *  `ui`, `param` = the RainMaker param id the slot creates, `rmaker_type`,
+   *  `section`), `rainmaker.events[]` (`id`, `label`, `on_param`), and on a
+   *  framework block `rainmaker.services[]` (`name`, `params[]`). */
+  interface?: BlockInterfaceDecl
   /** Per-device values this block's firmware reads from the `fctry` NVS
    *  partition — see DeviceDataDecl. */
   device_data?: DeviceDataDecl
@@ -279,11 +315,57 @@ export interface Block {
   /** At most one instance per product (it owns fixed C symbols or one
    *  radio). */
   singleton?: boolean
-  /** The block works only beside one of these frameworks: its code is all in
-   *  that framework's slots, so without it the block generates nothing and
-   *  the product is silently without it. */
+  /** Frameworks this block cannot work without — every one listed. A block
+   *  whose code is all in one framework's slots (behaviors/mqtt_republish:
+   *  [mqtt]) would otherwise generate nothing. Checked by unmetFrameworks().
+   *  A framework inits after the frameworks it requires (applyFrameworkRules). */
   requires_frameworks?: string[]
+  /** FRAMEWORK blocks only: frameworks that cannot share a product with this
+   *  one (two stacks for one radio, two owners of the microphone). Either side
+   *  may declare a pair. Checked by incompatibleFrameworkPairs(), which the
+   *  validator and the generator both call. It must match esp-zerocode-ai's
+   *  shared/src/frameworks/profiles.ts `incompatibleWith`: on a disagreement
+   *  the platform's picker refuses early, or the engine refuses late. */
+  incompatible_frameworks?: string[]
+  /** Why, for any of those pairs: `{ <framework>: <one sentence> }`, said in the
+   *  refusal. Either side may give it; check.py refuses a key that is not in
+   *  this block's incompatible_frameworks. */
+  incompatible_reasons?: Record<string, string>
   slots?: Record<string, string>
+}
+
+/** Pairs of `frameworks` that cannot share a product, as [a, b] sorted, each
+ *  once — from either side's incompatible_frameworks. */
+export function incompatibleFrameworkPairs(frameworks: readonly string[], block: (name: string) => Block | undefined): Array<[string, string]> {
+  const pairs = new Map<string, [string, string]>()
+  for (const f of frameworks) {
+    for (const g of block(f)?.incompatible_frameworks ?? []) {
+      if (g === f || !frameworks.includes(g)) continue
+      const pair = [f, g].sort() as [string, string]
+      pairs.set(pair.join(' '), pair)
+    }
+  }
+  return [...pairs.values()]
+}
+
+/** The refusal for one pair from incompatibleFrameworkPairs, with the reason
+ *  either side gives (incompatible_reasons). ONE message for the validator and
+ *  the generator. */
+export function incompatibleFrameworksMessage([a, b]: [string, string], block: (name: string) => Block | undefined): string {
+  const why = block(a)?.incompatible_reasons?.[b] ?? block(b)?.incompatible_reasons?.[a]
+  return `frameworks ${a} and ${b} cannot be combined yet${why ? `: ${why}` : ''}. Pick one of them.`
+}
+
+/** The frameworks `block` requires that `frameworks` does not compose. */
+export function unmetFrameworks(block: Block, frameworks: readonly string[]): string[] {
+  return (block.requires_frameworks ?? []).filter(f => !frameworks.includes(f))
+}
+
+/** The one-line error for a block missing frameworks it requires. */
+export function missingFrameworksMessage(blockId: string, missing: string[]): string {
+  const many = missing.length > 1
+  return `${blockId} works only with the ${missing.join(' and ')} framework${many ? 's' : ''}, ` +
+    `which this product does not select — add ${many ? 'them' : 'it'} to frameworks:, or drop the block`
 }
 
 /** One value a block's firmware reads from the `fctry` partition. */
@@ -303,6 +385,42 @@ export interface DeviceDataKey {
   label?: string
   /** Absent = true. */
   required?: boolean
+  /** Who supplies the value at flash time: the person (`user`, the default)
+   *  or the flash form itself (`generated`: minted in the browser, shown
+   *  read-only, re-minted on request). A generated key is `data`/`string`,
+   *  required, with no default; `generate` names its shape. `product`: the
+   *  host writes the id of the product being flashed (`data`/`string`,
+   *  required, no default), so an image a fork or template inherited says
+   *  which product flashed it. */
+  source?: 'user' | 'generated' | 'product'
+  generate?: 'hex4' | 'hex8' | 'hex16' | 'hex32'
+}
+
+/** One param of a block's declared phone interface (see Block.interface). */
+export interface BlockInterfaceParam {
+  id: string
+  label: string
+  type: 'bool' | 'int' | 'float' | 'string'
+  access: 'r' | 'rw'
+  ui?: string
+  min?: number
+  max?: number
+  step?: number
+  unit?: string
+  suggest?: 'phone'
+  param: string
+  rmaker_type?: string
+  section?: string
+}
+
+export interface BlockInterfaceDecl {
+  rainmaker?: {
+    device?: string
+    device_of?: string
+    params?: BlockInterfaceParam[]
+    events?: { id: string; label: string; on_param: string }[]
+    services?: { name: string; params: BlockInterfaceParam[] }[]
+  }
 }
 
 /** The device data a block needs: values that differ per physical device
@@ -331,7 +449,21 @@ export interface Instance {
   frameworks?: string[]
 }
 
+/** What a framework needs when it rides another's network — see Block.network. */
+export interface NetworkDecl {
+  /** What a borrower needs set to ride someone else's network. */
+  borrow_sdkconfig?: Record<string, string>
+}
+
 /** A framework's early-build needs. */
+/** One `with_frameworks:` entry: when ANY of `any` is in the product, this
+ *  framework contributes `extra_sdkconfig`, a layer under the product's own
+ *  keys (Product derived_sdkconfig): a key the product sets itself still wins. */
+export interface FrameworkRule {
+  any: string[]
+  extra_sdkconfig?: Record<string, string>
+}
+
 export interface EarlyBuildDecl {
   /** Instances to add; one with `unless_board_has` is left out when the board
    *  declares a device of that type. */
@@ -361,8 +493,19 @@ export interface Product {
    *  a statement about anybody's hardware. */
   ci_chips?: string[]
   partition_table?: string
+  /** How the display framework draws the screen. `cards` (absent) is the
+   *  LVGL card list every device type renders itself into; `scene` is an
+   *  ESP-GSP scene the product authors under `scenes/` (JSON compiled ahead
+   *  of time, fonts from TTF, engine tweens) — for a product whose screen is
+   *  its own design. Scene mode refuses device-type cards and a panel driver
+   *  block with no GSP binding; the board's own panel is bound. */
+  ui?: 'cards' | 'scene'
   sdkconfig_fragments?: string[]
   extra_sdkconfig?: Record<string, string>
+  /** Set by the engine, never by a product: the keys the frameworks' rules
+   *  derive (framework-rules.ts), applied below sdkconfig_fragments and
+   *  extra_sdkconfig, so a key the product sets wins wherever it sits. */
+  derived_sdkconfig?: Record<string, string>
   product_metadata?: { vendor_name?: string; product_name?: string }
   /** The product's own params, name → value type (`APP_DRIVER_PARAM_SETPOINT_F: i16`):
    *  state the product's code keeps on the bus with no block declaring it. They

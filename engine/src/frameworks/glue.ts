@@ -12,6 +12,7 @@
 import type { Product, RenderedInstance } from '../types.js'
 import type { CatalogFeatures } from '../generator-common.js'
 import type { BoardFacts } from '../generator.js'
+import type { ProductScene } from '../loader.js'
 
 export interface FrameworkContext {
   /** Every rendered instance: the product's blocks, then its frameworks. */
@@ -21,12 +22,16 @@ export interface FrameworkContext {
   hasDeviceTypes: boolean
   /** The product with its defaults applied. */
   product: Product
+  /** The chip the tree is generated for. */
+  chip: string
   /** The product's own params, as given (`params:`). */
   productParams: Record<string, string>
   /** Instances the board contributes (its display), empty without a board. */
   boardExtras: RenderedInstance[]
   bmgrBoard: string | null | undefined
   boardFacts: BoardFacts | null
+  /** A scene sample's own screens (`scenes/*.json` beside its product.yml), written in place of the seed. */
+  productScenes?: ProductScene[]
 }
 
 /** A file to write, relative to the generated tree's root. */
@@ -40,4 +45,6 @@ export interface FrameworkGlue {
   id: string
   /** The files to write when the product selects this framework, in order. */
   files(ctx: FrameworkContext): GeneratedFile[]
+  /** Files to remove: copied by the framework's block but not needed by this product. */
+  unusedFiles?(ctx: FrameworkContext): string[]
 }

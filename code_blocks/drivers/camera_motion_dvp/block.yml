@@ -59,3 +59,6 @@ params:
     type: int
     default: 200
     description: Capture/compare interval
+
+# Runs esp_camera_init() itself — a camera owner.
+owns_camera: true

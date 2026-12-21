@@ -59,3 +59,6 @@ params:
   pixel_threshold: { type: int, default: 25, description: per-pixel luma delta that counts as changed }
   area_threshold_pct: { type: int, default: 3, description: percent of frame that must change }
   hold_ms:   { type: int, default: 3000, description: motion stays asserted this long after the last change }
+
+# Runs esp_video_init() itself — a camera owner.
+owns_camera: true
