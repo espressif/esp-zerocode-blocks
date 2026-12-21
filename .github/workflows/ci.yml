@@ -52,6 +52,7 @@ jobs:
       CI_NODE_INDEX: ${{ matrix.lane }}
       CI_NODE_TOTAL: 3
       BMGR_PATH: /opt/esp/esp-board-manager
+      KVS_SDK_PATH: /opt/esp/esp-port-for-amazon-kvs-sdk
       IDF_CCACHE_ENABLE: '1'
       CCACHE_DIR: ${{ github.workspace }}/.ccache
       CCACHE_BASEDIR: ${{ github.workspace }}
@@ -138,6 +139,7 @@ jobs:
       CI_NODE_INDEX: ${{ matrix.lane }}
       CI_NODE_TOTAL: 3
       BMGR_PATH: /opt/esp/esp-board-manager
+      KVS_SDK_PATH: /opt/esp/esp-port-for-amazon-kvs-sdk
       IDF_CCACHE_ENABLE: '1'
       CCACHE_DIR: ${{ github.workspace }}/.ccache
       CCACHE_BASEDIR: ${{ github.workspace }}

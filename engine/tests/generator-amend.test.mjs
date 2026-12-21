@@ -593,3 +593,27 @@ test('a shared fragment is inert on a boardless product', async (t) => {
   const driver = readFileSync(join(outDir, 'components/app_driver/app_driver.cpp'), 'utf-8')
   assert.ok(driver.includes('BLOCK-OWNED BUS INIT'))
 })
+
+/* ── 8. a framework's keys that must beat the board's own ─────────────── */
+
+test('a framework\'s sdkconfig.over_board.<chip> rides the amend after the board, on a board product only', async (t) => {
+  const FW = 'id: frameworks/fx_stream\nkind: framework\ndescription: a framework\nchips: [esp32c6]\nradio: false\n'
+  const { paths, outDir } = scaffold(t, { 'frameworks/fx_stream': FW })
+  writeFileSync(join(paths.templatesDir, 'code_blocks/frameworks/fx_stream/sdkconfig.over_board.esp32c6'),
+    'CONFIG_FX_SENSOR_MODE_SMALL=y\n')
+  const plain = { frameworks: ['fx_stream'], instances: [{ block: 'drivers/fx_plain', prefix: 'P', cfg: {} }] }
+
+  await generate(paths, { ...onBoard(plain), outDir })
+  const dir = join(outDir, AMEND_DIR)
+  const manifest = readFileSync(join(dir, 'board_amend.yaml'), 'utf-8')
+  assert.match(manifest, /apply:\n\s+- sdkconfig\.defaults\.board\n/)
+  assert.equal(existsSync(join(dir, 'zerocode_parts.yaml')), false, 'no parts wired: no parts fragment')
+  assert.match(readFileSync(join(dir, 'sdkconfig.defaults.board'), 'utf-8'), /# frameworks\/fx_stream \(sdkconfig\.over_board\.esp32c6\)\nCONFIG_FX_SENSOR_MODE_SMALL=y\n/)
+  // Not in the tree's own sdkconfig.defaults: there the board's file would beat it.
+  assert.doesNotMatch(readFileSync(join(outDir, 'sdkconfig.defaults'), 'utf-8'), /FX_SENSOR_MODE/)
+
+  // Without a board there is no board file to beat, and no amend.
+  const out2 = join(outDir, '..', 'out2')
+  await generate(paths, { product: product(plain), board: null, chip: 'esp32c6', outDir: out2 })
+  assert.equal(existsSync(join(out2, AMEND_DIR)), false)
+})

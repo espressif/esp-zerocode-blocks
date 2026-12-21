@@ -37,12 +37,12 @@ board manager replaces. See CLAUDE.md → Boards (`board.yaml` + `bmgr:`).
 | `ble_mesh_prov_cases` | components/app_ble_mesh (only with ble_mesh) | 2× behaviors |
 | `ble_mesh_statics` | components/app_ble_mesh (only with ble_mesh) | 1× behaviors |
 | `cmake_logic_requires` | see the generator (engine/src/generator.ts) | 1× drivers |
-| `config_defines` | components/app_config (generated header) | 70× drivers · 27× behaviors · 5× peripherals |
+| `config_defines` | components/app_config (generated header) | 68× drivers · 30× behaviors · 5× peripherals · 1× device_types |
 | `display_driver_cb_cases` | components/app_display (only with display) | 47× device_types |
-| `display_includes` | components/app_display (only with display) | 6× drivers |
+| `display_includes` | components/app_display (only with display) | 6× drivers · 1× behaviors |
 | `display_node_init` | components/app_display (only with display) | 6× drivers |
-| `display_statics` | components/app_display (only with display) | 47× device_types · 1× drivers |
-| `display_widget_create` | components/app_display (only with display) | 47× device_types |
+| `display_statics` | components/app_display (only with display) | 47× device_types · 1× behaviors · 1× drivers |
+| `display_widget_create` | components/app_display (only with display) | 47× device_types · 1× behaviors |
 | `driver_apply_cases` | components/app_driver | 23× drivers |
 | `driver_boot_state` | components/app_driver | 8× drivers |
 | `driver_includes` | components/app_driver | 42× drivers · 7× peripherals |
@@ -50,10 +50,10 @@ board manager replaces. See CLAUDE.md → Boards (`board.yaml` + `bmgr:`).
 | `driver_statics` | components/app_driver | 33× drivers · 3× peripherals |
 | `espnow_driver_cb_cases` | components/app_espnow (only with espnow) | 2× device_types |
 | `espnow_recv_cases` | components/app_espnow (only with espnow) | 3× device_types |
-| `logic_includes` | components/app_logic | 34× drivers · 33× behaviors |
+| `logic_includes` | components/app_logic | 34× behaviors · 34× drivers |
 | `logic_init` | components/app_logic | 38× behaviors · 34× drivers |
 | `logic_start` | components/app_logic | 1× drivers |
-| `logic_statics` | components/app_logic | 34× drivers · 33× behaviors |
+| `logic_statics` | components/app_logic | 34× behaviors · 34× drivers |
 | `main_includes` | main/app_main.cpp | 16× frameworks |
 | `main_init` | main/app_main.cpp | 16× frameworks |
 | `matter_attr_cb_cases` | components/app_matter (rendered only when frameworks includes matter) | 29× device_types |
@@ -78,17 +78,14 @@ board manager replaces. See CLAUDE.md → Boards (`board.yaml` + `bmgr:`).
 | `rainmaker_device_create` | components/app_rainmaker (only with rainmaker) | 50× device_types · 2× behaviors |
 | `rainmaker_driver_cb_cases` | components/app_rainmaker (only with rainmaker) | 48× device_types · 2× behaviors |
 | `rainmaker_event_cases` | components/app_rainmaker (only with rainmaker) | 3× behaviors |
-| `rainmaker_includes` | components/app_rainmaker (only with rainmaker) | 5× behaviors |
+| `rainmaker_includes` | components/app_rainmaker (only with rainmaker) | 6× behaviors |
 | `rainmaker_node_attributes` | components/app_rainmaker (only with rainmaker) | 1× behaviors |
-| `rainmaker_node_init` | components/app_rainmaker (only with rainmaker) | 2× behaviors |
+| `rainmaker_node_init` | components/app_rainmaker (only with rainmaker) | 3× behaviors |
 | `rainmaker_prov_pop` | components/app_rainmaker (only with rainmaker) | 1× behaviors |
-| `rainmaker_statics` | components/app_rainmaker (only with rainmaker) | 50× device_types · 4× behaviors |
+| `rainmaker_statics` | components/app_rainmaker (only with rainmaker) | 50× device_types · 5× behaviors |
 | `rainmaker_write_cb_cases` | components/app_rainmaker (only with rainmaker) | 29× device_types · 1× behaviors |
 | `sound_event_cases` | components/app_sound (only with sound) | 2× device_types |
-| `vision_event_cases` | components/app_vision (only with vision) | 1× device_types |
-| `vision_includes` | components/app_vision (only with vision) | 2× drivers |
-| `vision_node_init` | components/app_vision (only with vision) | 2× drivers |
-| `vision_statics` | components/app_vision (only with vision) | 2× drivers |
+| `vision_camera_cfg` | components/app_vision (only with vision) | 1× device_types |
 | `webui_entities` | components/app_webui (only with webui) | 16× device_types · 1× behaviors |
 | `zigbee_action_cases` | components/app_zigbee (only with zigbee) | 6× device_types · 1× behaviors |
 | `zigbee_attr_cb_cases` | components/app_zigbee (only with zigbee) | 23× device_types |

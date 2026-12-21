@@ -1,0 +1,63 @@
+description: >-
+  A picture on the board's screen: any frame — a camera, a thermal sensor, a
+  decoded image, a chart the product draws — shown as a display-framework card
+  (or, with full_screen, a screen of its own). It shows whatever is handed to
+  <prefix>_show(&frame); route a frame source to it in template.yaml
+  (frame_routes: - from: CAMERA, to: <prefix>) and nothing has to be written.
+  Any pixel format and size: frames are converted and scaled to the card.
+
+# A FRAME SINK, AND NOTHING ELSE. This block does not know where pictures come
+# from. A frame (app_frame.h) carries its own size, stride and pixel format;
+# the product decides the source:
+#
+#   frame_routes:              # composed — the generator writes the pump
+#     - from: CAMERA           # vision's camera, converted in hardware to
+#       to: VIEW               # width x height RGB565 before it gets here
+#       fps: 10
+#
+# or product code calls <prefix>_show(&frame) itself, from any task.
+#
+# FAST PATH. A frame already in RGB565 at width x height (what a route asks a
+# converting source for) is a row copy. Anything else — RGB565 byte-swapped,
+# RGB888, 8-bit grey, another size — is converted and scaled here in software,
+# nearest-neighbour, to fit (`stretch` false keeps the aspect, black bars).
+#
+# CARD OR SCREEN. As a card it sits in the framework's column with every other
+# device card. full_screen creates a screen of its own and loads it — the
+# framework's cards stay alive on theirs.
+#
+# PICTURES ONLY. Status over the picture (an icon, a flag, a reading) is
+# another block's, so this block knows nothing about labels or params.
+#
+# COST. A width*height*2 canvas in PSRAM. A routed source's own cost is the
+# source's (a camera route is one raw sink of the camera's buffer budget).
+
+requires_frameworks: [display]
+
+frame_sink:
+  show: "{{prefix_lc}}_show"
+  header: app_config.h
+  component: app_display
+  # RGB565 first: a converting source (the camera) then delivers exactly what
+  # the canvas holds. The rest are converted here in software.
+  formats: [rgb565, rgb565_be, rgb888, gray8]
+  width: "{{cfg.width}}"
+  height: "{{cfg.height}}"
+
+params:
+  width:
+    type: int
+    default: 224
+    description: "Picture width in pixels. The card column is the panel width minus 16 px of padding; 224 suits a 240-wide panel."
+  height:
+    type: int
+    default: 168
+    description: "Picture height in pixels (224x168 is 4:3)."
+  full_screen:
+    type: bool
+    default: false
+    description: "Show the picture on a screen of its own (loaded at start) instead of a card in the device column."
+  stretch:
+    type: bool
+    default: false
+    description: "Stretch a frame of another aspect to fill the picture. false keeps its aspect, with black bars."

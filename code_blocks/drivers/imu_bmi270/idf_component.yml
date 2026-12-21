@@ -1,0 +1,8 @@
+dependencies:
+  # Bosch's BMI270 Sensor API: it carries the configuration file the part needs
+  # before it produces any sample.
+  espressif2022/bmi270: "~1.1.0"
+  # bmi2.h includes i2c_bus.h, so app_driver needs this component's headers
+  # (cmake_priv_requires). Named here, with the range bmi270 asks for, rather
+  # than left to arrive as bmi270's own dependency.
+  espressif/i2c_bus: "1.*"

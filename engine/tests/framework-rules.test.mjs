@@ -56,6 +56,36 @@ test("a framework's partition table is used only when the product names none", (
   assert.equal(eng.applyFrameworkRules(product({ frameworks: ['vision'], partition_table: '16mb' }), fw(['vision'])).partition_table, '16mb')
 })
 
+const facts = {
+  dir: '/x', flashBytes: null, flashSymbol: null, keys: new Set(),
+  devices: [
+    { name: 'camera', type: 'camera', peripherals: ['i2c_master', 'ldo_cam'] },
+    { name: 'audio_adc', type: 'audio_codec', peripherals: ['i2s_in', 'i2c_master'] },
+    { name: 'lcd_touch', type: 'lcd_touch', peripherals: ['i2c_master'] },
+    { name: 'display_lcd', type: 'display_lcd', peripherals: ['dsi'] },
+    { name: 'boot_button', type: 'button', peripherals: ['gpio_boot'] },
+  ],
+}
+const rendered = (block, cfg = {}) => ({ block, prefix: '', cfg, slots: {} })
+
+test('the board manager skips a driven device, what shares its bus, and the buses left unused', () => {
+  const skips = eng.boardDeviceSkips([rendered({ id: 'frameworks/vision', drives_board_devices: ['camera'] })], [], facts)
+  assert.deepEqual(skips.devices.sort(), ['audio_adc', 'camera', 'lcd_touch'])
+  assert.deepEqual(skips.peripherals.sort(), ['i2c_master', 'i2s_in', 'ldo_cam'])
+})
+
+test('a device the product binds by name keeps itself and its bus', () => {
+  const vision = rendered({ id: 'frameworks/vision', drives_board_devices: ['camera'] })
+  const touch = rendered({ id: 'drivers/board_x', bmgr: { init: 'board_manager', device_param: 'device' } }, { device: 'lcd_touch' })
+  const skips = eng.boardDeviceSkips([vision], [touch], facts)
+  assert.ok(!skips.devices.includes('lcd_touch'))
+  assert.ok(!skips.peripherals.includes('i2c_master'))
+})
+
+test('no framework driving a board device leaves the board untouched', () => {
+  assert.deepEqual(eng.boardDeviceSkips([rendered({ id: 'frameworks/rainmaker' })], [], facts), { devices: [], peripherals: [] })
+})
+
 test('a framework later in the Wi-Fi owner list rides an earlier one: after it, with its borrow keys', () => {
   const blocks = new Map([
     ['rainmaker', RAINMAKER],

@@ -1,0 +1,120 @@
+description: "A MIPI-CSI camera sensor the owner wires to an ESP32-P4 board that has none of its own (a custom board, or the bare module): which sensor it is and the pins of its control bus, clock, reset and power-down. frameworks/vision drives it exactly as it drives a board's own camera — compose device_types/camera for the capture size as usual. The CSI data lanes are the P4's dedicated MIPI pads, so they take no pins here. A board that already has a camera refuses this block."
+
+# A camera WIRED BY THE OWNER rather than soldered to the board. A board's own
+# camera is a `camera` device in its board definition, and vision configures
+# itself from that (board_device_sdkconfig in frameworks/vision/block.yml). This
+# block states the same device from the product instead: its `bmgr.devices`
+# entry is shaped exactly like a board_devices.yaml camera, and the generator
+# reads it as if the board declared it (wiredBoardDevices). Vision then derives
+# the same keys it derives for the P4-EYE, from this block's cfg.
+#
+# Who brings what up:
+#   * the SCCB (I2C) control bus is the board manager's — it goes into the board
+#     amend as an ordinary i2c peripheral, shaped and keyed exactly like
+#     peripherals/i2c_bus's, so a sensor block on the same port shares it;
+#   * the camera device itself is vision's — it never reaches the amend, as a
+#     board's own camera is skipped there;
+#   * the sensor's driver is selected below (sdkconfig), the way a board selects
+#     its sensor in its own sdkconfig.defaults.board, and so is the capture mode
+#     when `mode` names one (else the esp_cam_sensor component's default). The
+#     modes are that component's (2.0, the version media_stream resolves), per
+#     sensor: `mode`'s enum_by, checked against `sensor`.
+#
+# The pixel path, for anyone tempted to hand-build it instead: these sensors
+# send RAW Bayer; the CSI bridge passes it through unchanged (input format ==
+# output format — the IDF driver refuses RAW in with any other output) and the
+# ISP turns it into RGB565/YUV. media_stream (vision) already does exactly that.
+requires_frameworks: [vision]
+target: esp32p4
+
+bmgr:
+  init: board_manager
+  peripherals:
+    - shared_key: 'i2c-{{cfg.i2c_port}}'
+      name: 'i2c_zc_{{cfg.i2c_port}}'
+      type: i2c
+      role: master
+      version: default
+      config:
+        port: '{{cfg.i2c_port}}'
+        pins:
+          sda: '{{cfg.sccb_sda_gpio}}'
+          scl: '{{cfg.sccb_scl_gpio}}'
+  devices:
+    - name: camera
+      type: camera
+      version: default
+      sub_type: csi
+      config:
+        csi_config:
+          reset_io: '{{cfg.reset_gpio}}'
+          pwdn_io: '{{cfg.pwdn_gpio}}'
+          dont_init_ldo: '{{cfg.dont_init_ldo}}'
+          xclk_config:
+            xclk_pin: '{{cfg.xclk_gpio}}'
+            xclk_freq_hz: '{{cfg.xclk_hz}}'
+      peripherals:
+        - i2c_name: 'i2c_zc_{{cfg.i2c_port}}'
+          frequency: '{{cfg.i2c_freq_hz}}'
+
+# The sensor's esp_cam_sensor driver, and its MIPI auto-detection — the two
+# lines a P4 board with this sensor sets in its sdkconfig.defaults.board.
+sdkconfig:
+  'CONFIG_CAMERA_{{cfg.sensor}}': 'y'
+  'CONFIG_CAMERA_{{cfg.sensor}}_AUTO_DETECT_MIPI_INTERFACE_SENSOR': 'y'
+  '{{#if cfg.mode}}CONFIG_CAMERA_{{cfg.sensor}}_MIPI_{{cfg.mode}}{{/if}}': 'y'
+  '{{#if cfg.mode}}CONFIG_CAMERA_{{cfg.sensor}}_MIPI_DEFAULT_FMT_{{cfg.mode}}{{/if}}': 'y'
+
+params:
+  sensor:
+    type: string
+    enum: [OV2710, SC2336, OV5647, SC202CS]
+    required: true
+    description: "The image sensor on the camera module, as esp_cam_sensor names it: OV2710 (ESP32-P4-EYE's), SC2336 (the P4 Function EV board's), OV5647 (the Raspberry Pi camera v1), SC202CS (a 2 MP module on several P4 boards)."
+  mode:
+    type: string
+    default: ""
+    enum_by:
+      param: sensor
+      values:
+        OV2710: [RAW10_1920X1080_25FPS, RAW10_1280X720_25FPS]
+        SC2336: [RAW8_1280X720_30FPS, RAW8_1920X1080_30FPS, RAW8_1024X600_30FPS, RAW8_800X800_30FPS, RAW10_1920X1080_30FPS, RAW10_1920X1080_25FPS_1_LANE, RAW10_1920X1080_25FPS_2_LANE, RAW10_1280X720_30FPS, RAW10_1280X720_50FPS, RAW10_1280X720_60FPS, RAW10_800X800_30FPS, RAW10_640X480_50FPS]
+        OV5647: [RAW8_800X800_50FPS, RAW8_800X640_50FPS, RAW8_800X1280_50FPS, RAW10_1920X1080_30FPS, RAW10_1280X960_BINNING_45FPS]
+        SC202CS: [RAW8_1280X720_30FPS, RAW8_1600X1200_30FPS, RAW10_1600X900_30FPS, RAW10_1600X1200_30FPS]
+    description: "The sensor's capture mode, as esp_cam_sensor names it (pixel format, size, rate), or empty for the sensor's own default (OV2710 1920x1080@25, SC2336 1280x720@30, OV5647 800x800@50, SC202CS 1280x720@30). It is compiled in and made the default; give device_types/camera the same width and height, since the camera runs the size it is asked for when the sensor has it. The ISP turns every RAW mode into what the encoder and the frame routes want."
+  sccb_sda_gpio:
+    type: int
+    required: true
+    description: "GPIO for the sensor's SCCB (I2C) data line."
+  sccb_scl_gpio:
+    type: int
+    required: true
+    description: "GPIO for the sensor's SCCB (I2C) clock line."
+  i2c_port:
+    type: int
+    default: 0
+    description: "I2C controller for the SCCB bus (0 or 1). A sensor block on the same port shares the bus."
+  i2c_freq_hz:
+    type: int
+    default: 100000
+    description: "SCCB clock. 100 kHz is what every catalog camera board runs; raise it only with strong pull-ups."
+  xclk_gpio:
+    type: int
+    default: -1
+    description: "GPIO that gives the sensor its master clock, or -1 when the camera module has its own oscillator (most CSI modules do; the P4-EYE drives OV2710's from GPIO 11)."
+  xclk_hz:
+    type: int
+    default: 24000000
+    description: "Master clock frequency when xclk_gpio drives one."
+  reset_gpio:
+    type: int
+    default: -1
+    description: "GPIO wired to the sensor's reset line, or -1 when it is not wired."
+  pwdn_gpio:
+    type: int
+    default: -1
+    description: "GPIO wired to the sensor's power-down line, or -1 when it is not wired."
+  dont_init_ldo:
+    type: bool
+    default: false
+    description: "false: vision powers the MIPI PHY from the P4's on-chip LDO. Set true when something else already powers it — a DSI panel block on the same board turns that LDO on itself (its phy_ldo_chan), and two owners of one LDO fail at boot."

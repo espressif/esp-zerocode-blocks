@@ -1,0 +1,38 @@
+id: korvo2-camera-motion
+name: Korvo-2 Camera Motion Sensor
+description: >-
+  Bench fixture: a camera motion sensor on the ESP32-S3-Korvo-2 v3, a board
+  vision has no profile for. Proves the camera is brought up from what the board
+  definition states (its DVP pins, the I2C bus and the sensor) with no BSP.
+keywords: [camera, motion, fixture]
+internal: true
+
+frameworks: [vision]
+ci_chips: [esp32s3]
+
+frame_routes:
+  - { from: CAM, to: MOTION }
+
+instances:
+  - block: device_types/camera
+    prefix: CAM
+    cfg:
+      width: 640
+      height: 480
+      fps: 15
+      bitrate_kbps: 500
+
+  - block: behaviors/motion_frame_diff
+    prefix: MOTION
+    cfg:
+      motion_param: APP_DRIVER_PARAM_OCCUPANCY
+      width: 160
+      height: 120
+
+  - block: device_types/occupancy_sensor
+    prefix: OCC
+    cfg:
+      label: Motion
+      occupied_param: APP_DRIVER_PARAM_OCCUPANCY
+
+  - include: console-diagnostics

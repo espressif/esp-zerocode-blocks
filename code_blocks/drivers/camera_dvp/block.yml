@@ -1,0 +1,106 @@
+description: "A DVP (parallel) camera sensor the owner wires to an ESP32-S3 board that has none of its own (a custom board, or the bare module): which sensor it is and every pin — the control bus, clock, sync lines and the eight data lines. frameworks/vision drives it exactly as it drives a board's own camera — compose device_types/camera for the capture size as usual. A board that already has a camera refuses this block."
+
+# A camera WIRED BY THE OWNER — the DVP twin of drivers/camera_mipi_csi; read
+# that block's notes. Its `bmgr.devices` entry is shaped exactly like a
+# board_devices.yaml DVP camera (the Korvo-2's or the CoreS3's), so vision derives
+# its keys from this cfg as it does from those boards. The SCCB bus goes to the
+# board manager as peripherals/i2c_bus's would; the camera device stays vision's.
+#
+# There is no `mode` here, unlike the CSI block: the capture mode is vision's
+# S3 profile's (sdkconfig.defaults.esp32s3), the one 320x240-class YUYV mode
+# per sensor that fits the camera's buffers in 8 MB of PSRAM — each of these
+# sensors has exactly one. Sensors with no such mode (SC030IOT, SC101IOT,
+# OV5640) are not offered on the S3 for that reason.
+requires_frameworks: [vision]
+target: esp32s3
+
+bmgr:
+  init: board_manager
+  peripherals:
+    - shared_key: 'i2c-{{cfg.i2c_port}}'
+      name: 'i2c_zc_{{cfg.i2c_port}}'
+      type: i2c
+      role: master
+      version: default
+      config:
+        port: '{{cfg.i2c_port}}'
+        pins:
+          sda: '{{cfg.sccb_sda_gpio}}'
+          scl: '{{cfg.sccb_scl_gpio}}'
+  devices:
+    - name: camera
+      type: camera
+      version: default
+      sub_type: dvp
+      config:
+        dvp_config:
+          reset_io: '{{cfg.reset_gpio}}'
+          pwdn_io: '{{cfg.pwdn_gpio}}'
+          xclk_io: '{{cfg.xclk_gpio}}'
+          xclk_freq: '{{cfg.xclk_hz}}'
+          vsync_io: '{{cfg.vsync_gpio}}'
+          de_io: '{{cfg.href_gpio}}'
+          pclk_io: '{{cfg.pclk_gpio}}'
+          data_width: CAM_CTLR_DATA_WIDTH_8
+          data_io:
+            data_io_0: '{{cfg.d0_gpio}}'
+            data_io_1: '{{cfg.d1_gpio}}'
+            data_io_2: '{{cfg.d2_gpio}}'
+            data_io_3: '{{cfg.d3_gpio}}'
+            data_io_4: '{{cfg.d4_gpio}}'
+            data_io_5: '{{cfg.d5_gpio}}'
+            data_io_6: '{{cfg.d6_gpio}}'
+            data_io_7: '{{cfg.d7_gpio}}'
+      peripherals:
+        - i2c_name: 'i2c_zc_{{cfg.i2c_port}}'
+          frequency: '{{cfg.i2c_freq_hz}}'
+
+# The sensor's esp_cam_sensor driver, and its DVP auto-detection — the two
+# lines an S3 board with this sensor sets in its sdkconfig.defaults.board.
+sdkconfig:
+  'CONFIG_CAMERA_{{cfg.sensor}}': 'y'
+  'CONFIG_CAMERA_{{cfg.sensor}}_AUTO_DETECT_DVP_INTERFACE_SENSOR': 'y'
+
+params:
+  sensor:
+    type: string
+    enum: [OV2640, OV3660, GC0308]
+    required: true
+    description: "The image sensor on the camera module, as esp_cam_sensor names it: OV2640 (the ESP32-S3-EYE's and most ESP32 camera modules'), OV3660 (one of the sensors the ESP32-S3-Korvo-2 supports), GC0308 (the M5Stack CoreS3's)."
+  sccb_sda_gpio: { type: int, required: true, description: "GPIO for the sensor's SCCB (I2C) data line (SIOD)." }
+  sccb_scl_gpio: { type: int, required: true, description: "GPIO for the sensor's SCCB (I2C) clock line (SIOC)." }
+  i2c_port:
+    type: int
+    default: 0
+    description: "I2C controller for the SCCB bus (0 or 1). A sensor block on the same port shares the bus."
+  i2c_freq_hz:
+    type: int
+    default: 100000
+    description: "SCCB clock. 100 kHz is what every catalog camera board runs."
+  xclk_gpio:
+    type: int
+    default: -1
+    description: "GPIO that gives the sensor its master clock (XCLK/MCLK), or -1 when the camera module has its own oscillator."
+  xclk_hz:
+    type: int
+    default: 20000000
+    description: "Master clock frequency when xclk_gpio drives one; 20 MHz is what the catalog's DVP boards use."
+  vsync_gpio: { type: int, required: true, description: "GPIO for VSYNC." }
+  href_gpio: { type: int, required: true, description: "GPIO for HREF (also called DE)." }
+  pclk_gpio: { type: int, required: true, description: "GPIO for the pixel clock (PCLK)." }
+  d0_gpio: { type: int, required: true, description: "GPIO for data line D0 (on an 8-bit module's Y2..Y9 labels, D0 is Y2)." }
+  d1_gpio: { type: int, required: true, description: "GPIO for data line D1 (Y3)." }
+  d2_gpio: { type: int, required: true, description: "GPIO for data line D2 (Y4)." }
+  d3_gpio: { type: int, required: true, description: "GPIO for data line D3 (Y5)." }
+  d4_gpio: { type: int, required: true, description: "GPIO for data line D4 (Y6)." }
+  d5_gpio: { type: int, required: true, description: "GPIO for data line D5 (Y7)." }
+  d6_gpio: { type: int, required: true, description: "GPIO for data line D6 (Y8)." }
+  d7_gpio: { type: int, required: true, description: "GPIO for data line D7 (Y9)." }
+  reset_gpio:
+    type: int
+    default: -1
+    description: "GPIO wired to the sensor's reset line, or -1 when it is not wired."
+  pwdn_gpio:
+    type: int
+    default: -1
+    description: "GPIO wired to the sensor's power-down line, or -1 when it is not wired."
