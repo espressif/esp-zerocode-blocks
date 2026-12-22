@@ -188,6 +188,8 @@ def expand_product(text: str) -> str:
     """Replace `- include: <name>` items with the baseline's instances."""
     def splice(m: re.Match) -> str:
         name = m.group(1).strip()
+        if not re.fullmatch(r'[a-z0-9][a-z0-9_-]*', name):
+            raise SystemExit(f'include: {name!r} is not a baseline name (baselines/<name>.yml)')
         blines = (ROOT / 'baselines' / f'{name}.yml').read_text().split('\n')
         start = blines.index('instances:')
         body = [l for l in blines[start + 1:] if l.strip()]

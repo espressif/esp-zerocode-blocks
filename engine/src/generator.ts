@@ -29,9 +29,11 @@ import {
   unmetFrameworks,
 } from './types.js'
 import { blockDir, loadBlock, loadBoardFile, loadProductScenes, type CatalogPaths } from './loader.js'
-import { boardProvidesBus, boardsRoot, deviceRequirementMisses, enumByMisses, findBoardDir } from './validator.js'
+import { boardProvidesBus, boardsRoot, deviceRequirementMisses, enumByMisses, findBoardDir, networkIssues } from './validator.js'
 import { CHIP_MODULES, normalizeChipTarget, targetMatches } from './hardware.js'
 import { defaultBlockIds, loadBaseDefaults, productKeyLookup } from './defaults.js'
+import { childOf } from './ids.js'
+import { readProduct } from './product.js'
 import { needsInternet, requiredClosure, withDefaultsAndRequired } from './requires.js'
 import { DEVICE_DATA_FILE, type DeviceDataRow, collectDeviceData, deviceDataCsv } from './device-data.js'
 import {
@@ -189,6 +191,8 @@ export function collectReactions(rendered: RenderedInstance[], frameworks: reado
  *  to `outDir`. Overwrites whatever is at `outDir`. */
 export async function generate(paths: GeneratorPaths, input: GenerateInput): Promise<GenerateResult> {
   const { outDir } = input
+  const read = readProduct(input.product, input.board)
+  if (!read.product) throw new Error(`the product cannot be read: ${read.problems.join('; ')}`)
   // The tree is single-chip: only this chip's sdkconfig block is merged into
   // sdkconfig.defaults (see below). Resolve + validate it up front. A board,
   // when given, is the user's hardware pick and must name the same chip.
@@ -211,9 +215,9 @@ export async function generate(paths: GeneratorPaths, input: GenerateInput): Pro
   // means the bundled table of that name: the path is what a product's author
   // sees in the tree, and resolving it a second time under partition-tables/
   // made every such product fail on a table that exists.
-  const asGiven = input.product.partition_table
-    ? { ...input.product, partition_table: normalizePartitionTableName(input.product.partition_table) }
-    : { ...input.product }
+  const asGiven = read.product.partition_table
+    ? { ...read.product, partition_table: normalizePartitionTableName(read.product.partition_table) }
+    : { ...read.product }
   // What the frameworks say about each other (init order, pairing sdkconfig,
   // their partition table), then the defaults — see framework-rules.ts.
   const frameworkBlocks = await loadFrameworkBlocks(paths, asGiven.frameworks ?? [])
@@ -275,6 +279,11 @@ export async function generate(paths: GeneratorPaths, input: GenerateInput): Pro
       throw new Error(`product '${product.id}': ${needers.join(', ')} needs internet over Wi-Fi, and ${chip} has no Wi-Fi (Matter on it runs over Thread) — pick a chip with Wi-Fi`)
     }
   }
+  // No network, or a singleton twice: as the validator refuses them, for a
+  // host that generates without it, over what applies on this chip.
+  const applied = (product.instances ?? []).filter(i => targetMatches(instanceBlocks.get(i.block) ?? {}, chip))
+  const offline = networkIssues(applied, instanceBlocks, frameworkBlocks)
+  if (offline.length > 0) throw new Error(`product '${product.id}': ${offline.join('; ')}`)
   // A block's declared framework requirements, checked here as well as in the
   // validator because a host may generate without validating — and unchecked,
   // the first sign is CMake's "Failed to resolve component", or a camera
@@ -377,7 +386,7 @@ export async function generate(paths: GeneratorPaths, input: GenerateInput): Pro
   const features = await detectCatalogFeatures(paths.baseFirmwareDir, paths.templatesDir)
 
   for (const r of frameworkRendered) {
-    const blockComponentsDir = path.join(paths.templatesDir, 'code_blocks', r.block.id, 'components')
+    const blockComponentsDir = path.join(blockDir(paths, r.block.id), 'components')
     if (await fileExists(blockComponentsDir)) {
       await copyTree(blockComponentsDir, path.join(outDir, 'components'))
     }
@@ -395,7 +404,7 @@ export async function generate(paths: GeneratorPaths, input: GenerateInput): Pro
   for (const r of frameworkRendered) {
     const name = r.block.id.split('/').pop() as string
     for (const hook of FRAMEWORK_CMAKE_HOOKS) {
-      const src = path.join(paths.templatesDir, 'code_blocks', r.block.id, 'cmake', hook)
+      const src = path.join(blockDir(paths, r.block.id), 'cmake', hook)
       if (await fileExists(src)) {
         await writeFileMk(path.join(outDir, 'cmake', 'frameworks', name, hook), await fs.readFile(src, 'utf8'))
       }
@@ -404,7 +413,7 @@ export async function generate(paths: GeneratorPaths, input: GenerateInput): Pro
 
   await writeFileMk(
     path.join(outDir, 'components/app_driver/include/app_driver_types.h'),
-    genAppDriverTypesH(rendered, input.product.params ?? {}),
+    genAppDriverTypesH(rendered, read.product.params ?? {}),
   )
   await writeFileMk(
     path.join(outDir, 'components/app_config/include/app_config.h'),
@@ -417,7 +426,7 @@ export async function generate(paths: GeneratorPaths, input: GenerateInput): Pro
   const hasDeviceTypes = rendered.some(r => r.block.kind === 'device_type')
   const glueCtx: FrameworkContext = {
     rendered, features, hasDeviceTypes, product, chip,
-    productParams: input.product.params ?? {},
+    productParams: read.product.params ?? {},
     boardExtras, bmgrBoard, boardFacts, productScenes,
   }
   for (const fw of FRAMEWORK_GLUE) {
@@ -593,7 +602,7 @@ export async function generate(paths: GeneratorPaths, input: GenerateInput): Pro
   // once instead of twice with a load-order tiebreak.
   if (boardFacts?.flashBytes) {
     const csvPath = product.partition_table
-      ? path.join(paths.templatesDir, 'code_blocks', 'partition-tables', product.partition_table, 'partitions.csv')
+      ? partitionTableFile(paths, product.partition_table)
       : path.join(paths.baseFirmwareDir, 'partitions.csv')
     let csv = ''
     try { csv = await fs.readFile(csvPath, 'utf-8') } catch { /* copy below reports a missing table */ }
@@ -623,13 +632,7 @@ export async function generate(paths: GeneratorPaths, input: GenerateInput): Pro
   // framework keys below (and per-chip, where choice symbols are decided).
   const partitionSdkconfig: Record<string, string> = {}
   if (product.partition_table) {
-    const ptSrc = path.join(
-      paths.templatesDir,
-      'code_blocks',
-      'partition-tables',
-      product.partition_table,
-      'partitions.csv',
-    )
+    const ptSrc = partitionTableFile(paths, product.partition_table)
     const ptDst = path.join(outDir, 'partitions.csv')
     try {
       await fs.copyFile(ptSrc, ptDst)
@@ -2191,6 +2194,10 @@ export function partitionTableEnd(csv: string): number {
   return end
 }
 
+function partitionTableFile(paths: CatalogPaths, name: string): string {
+  return path.join(childOf(path.join(paths.templatesDir, 'code_blocks', 'partition-tables'), 'partition table', name), 'partitions.csv')
+}
+
 /** The bundled partition-table blocks by name — what partitions.ts matches
  *  framework needs against. */
 export async function loadPartitionTables(paths: GeneratorPaths): Promise<Map<string, Block>> {
@@ -2218,7 +2225,7 @@ async function largestFittingTable(paths: GeneratorPaths, flashBytes: number): P
   let best: { name: string; end: number } | null = null
   for (const name of await bundledPartitionTables(paths)) {
     let csv = ''
-    try { csv = await fs.readFile(path.join(paths.templatesDir, 'code_blocks', 'partition-tables', name, 'partitions.csv'), 'utf-8') } catch { continue }
+    try { csv = await fs.readFile(partitionTableFile(paths, name), 'utf-8') } catch { continue }
     const end = partitionTableEnd(csv)
     if (end > 0 && end <= flashBytes && (!best || end > best.end)) best = { name, end }
   }

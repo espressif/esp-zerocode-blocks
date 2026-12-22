@@ -573,10 +573,10 @@ bmgr:
   })
   await assert.rejects(
     generate(paths, {
-      ...onBoard({ instances: [{ block: 'peripherals/fx_bad_key', prefix: 'K', cfg: { ports: [0, 1] } }] }),
+      ...onBoard({ instances: [{ block: 'peripherals/fx_bad_key', prefix: 'K', cfg: { ports: null } }] }),
       outDir,
     }),
-    /shared_key that resolved to \[0,1\]/,
+    /shared_key that resolved to null/,
   )
 })
 

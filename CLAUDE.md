@@ -94,6 +94,10 @@ Other product.yml fields:
 **Before writing a product component, look for a block.** Most "glue" is
 composition now: a button toggling a mode is `board_button.target_param`.
 
+Every id in product.yml and board.yaml (a block, framework, fragment, table,
+board) becomes a directory name, so the validator and the generator refuse one
+that is not a plain name before anything is loaded (`engine/src/ids.ts`).
+
 **A product.yml NEVER names a board.** The catalog says what a product DOES;
 what hardware it runs on is a property of a user's product, and lives in a
 separate `board.yaml` — see **Boards** below.
