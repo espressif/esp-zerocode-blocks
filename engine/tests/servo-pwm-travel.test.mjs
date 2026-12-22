@@ -4,7 +4,7 @@
 
 /**
  * drivers/servo_pwm turns 0-180 degrees into the pulse a hobby servo's full
- * travel takes (544-2400 us by default), not the 1-2 ms that moves an SG90
+ * travel takes (500-2500 us by default), not the 1-2 ms that moves an SG90
  * through only its middle half. The two ends are params, so a product with a
  * servo that wants another range sets them.
  */
@@ -57,11 +57,11 @@ function dutyFor(header, deg) {
   return { us, duty: Math.trunc((us * 16384 + 10000) / 20000) }
 }
 
-test('0-180 degrees spans 544-2400 us by default', async (t) => {
+test('0-180 degrees spans 500-2500 us by default', async (t) => {
   const header = await setup(t)({})
-  assert.deepEqual(dutyFor(header, 0), { us: 544, duty: 446 })
-  assert.deepEqual(dutyFor(header, 90), { us: 1472, duty: 1206 })
-  assert.deepEqual(dutyFor(header, 180), { us: 2400, duty: 1966 })
+  assert.deepEqual(dutyFor(header, 0), { us: 500, duty: 410 })
+  assert.deepEqual(dutyFor(header, 90), { us: 1500, duty: 1229 })
+  assert.deepEqual(dutyFor(header, 180), { us: 2500, duty: 2048 })
 })
 
 test('a product sets its own pulse ends', async (t) => {
