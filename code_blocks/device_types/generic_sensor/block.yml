@@ -50,7 +50,7 @@ driver_params:
     default: ""
     description: >-
       (Optional) the reading is valid (true) or not (false) — the driver's
-      status_param (aht21, bh1750, dht22, ds18b20, hcsr04 publish one). When
+      status_param (aht10, aht21, bh1750, dht22, ds18b20, hcsr04 publish one). When
       false, Home Assistant shows the sensor as unknown instead of the last
       value. Empty disables.
 

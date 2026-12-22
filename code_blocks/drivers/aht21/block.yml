@@ -1,14 +1,20 @@
-description: Aosong AHT21 / AHT20 I2C temp+humidity sensor (real protocol). Cheap alternative to SHT4x.
+description: Aosong AHT20 / AHT21 I2C temp+humidity sensor (real protocol, CRC-checked 7-byte reading). Cheap alternative to SHT4x. NOT for the AHT10 — it fails every reading on one (other init command, no CRC); use drivers/aht10.
 
 # Real AHT21 protocol:
 #   - I2C addr 0x38
 #   - 0xAC 0x33 0x00: trigger measurement
 #   - Wait ~80 ms
-#   - Read 6 bytes: status, hum_h, hum_m, mix, temp_m, temp_l
+#   - Read 7 bytes: status, hum_h, hum_m, mix, temp_m, temp_l, then a CRC-8
+#     of the six (the block refuses a frame whose CRC does not match)
 #     hum_raw  = (buf[1] << 12) | (buf[2] << 4) | (buf[3] >> 4)    /* 20-bit */
 #     temp_raw = ((buf[3] & 0xF) << 16) | (buf[4] << 8) | buf[5]   /* 20-bit */
 #     T_C = -50 + 200 * temp_raw / 0xFFFFF
 #     RH  = 100 * hum_raw / 0xFFFFF
+#
+# NOT the AHT10. Same address, trigger and scaling, but the AHT10 is
+# initialised with 0xE1 (this block sends 0xBE) and reads six bytes with no
+# CRC, so the check above rejects every AHT10 reading. drivers/aht10 is its
+# block.
 
 # This block TALKS on an I2C bus it does not configure: it attaches a device to
 # whatever bus already exists on the port below (driver/i2c_master.h,

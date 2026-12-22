@@ -147,7 +147,7 @@ Because `set_param` dedups, a sensor reading the same value every poll is
 indistinguishable, by notifications, from one that stopped. Product code must
 never infer staleness from value changes (a steady 12.0 °C read as "stale"
 after 15 s would stop a heater from answering its target). Two signals exist: the driver's
-`status_param` (ds18b20, aht21, dht22, bh1750, hcsr04 — true after a good read,
+`status_param` (ds18b20, aht10, aht21, dht22, bh1750, hcsr04 — true after a good read,
 false after a failed one), and `app_driver_param_written_us(id)` — the
 `esp_timer` time of the param's last write, unchanged writes and events
 included, 0 if never written. Each sensor driver says so in its `facts:`, and
@@ -374,11 +374,11 @@ Two things this deliberately does NOT do:
 - It does not check the *pins*. Two blocks disagreeing about a bus's SDA is a
   `bmgr` shared-key error when a board is supplied (below), and invisible without one.
 
-Twelve blocks declare `requires_bus` today (`aht21`, `bh1750`,
+Thirteen blocks declare `requires_bus` today (`aht10`, `aht21`, `bh1750`,
 `fuel_gauge_bq27220`, `imu_bmi270`, `ina219`, `magnetometer_bmm150`,
 `oled_ssd1306`, `scd4x`, `sgp40`, `sht3x`, `sht4x`, `speaker_es8311`), and
 three declare `provides_bus` (`peripherals/i2c_bus`,
-`drivers/i2c_temp_humidity`, `drivers/i2c_air_quality_stub`). All fifteen
+`drivers/i2c_temp_humidity`, `drivers/i2c_air_quality_stub`). All sixteen
 speak `driver/i2c_master.h`.
 
 **Declaring is not optional, and it is not on the honour system.**

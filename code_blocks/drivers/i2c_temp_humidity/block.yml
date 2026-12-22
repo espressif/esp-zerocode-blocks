@@ -1,4 +1,4 @@
-description: "I2C bus + poll timer scaffold for a temp/humidity sensor. Implements NO sensor protocol and publishes NO readings — use a real-sensor block (sht4x / sht3x / aht21 / ds18b20) for actual measurements."
+description: "I2C bus + poll timer scaffold for a temp/humidity sensor. Implements NO sensor protocol and publishes NO readings — use a real-sensor block (sht4x / sht3x / aht21 / aht10 / ds18b20) for actual measurements."
 
 # This block initializes an I2C bus and starts a periodic timer. It implements
 # NO sensor protocol and publishes NOTHING on the param bus.
@@ -10,7 +10,7 @@ description: "I2C bus + poll timer scaffold for a temp/humidity sensor. Implemen
 # a missing reading is visible, a fake one is not.
 #
 # For real readings use a dedicated real-sensor block: drivers/sht4x,
-# drivers/sht3x, drivers/aht21, or drivers/ds18b20. Do NOT hand-write raw I2C
+# drivers/sht3x, drivers/aht21 (AHT20/AHT21), drivers/aht10, or drivers/ds18b20. Do NOT hand-write raw I2C
 # register reads on top of this block — sensor protocols are easy to get wrong
 # under -Werror (compound-literal addresses, packed structs, byte order), and a
 # wrong one fabricates just as convincingly as the old stub did.
