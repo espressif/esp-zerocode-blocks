@@ -1,9 +1,18 @@
-description: RC servo (50 Hz PWM, 1-2 ms pulse) for valves, simple locks, mechanical actuators
+description: RC servo (50 Hz PWM, 544-2400 us pulse by default) for valves, simple locks, mechanical actuators
 
-# Maps a u8 position param (0-180 degrees) to a 50 Hz PWM pulse width:
-#   - 0   degrees → 1.0 ms pulse (819 / 16384 ticks at 14-bit)
-#   - 90  degrees → 1.5 ms pulse
-#   - 180 degrees → 2.0 ms pulse
+# Maps a u8 position param (0-180 degrees) to a 50 Hz PWM pulse width, from
+# min_pulse_us at 0 degrees to max_pulse_us at 180:
+#   - 0   degrees → 544 us  (446 / 16384 ticks at 14-bit)
+#   - 90  degrees → 1472 us
+#   - 180 degrees → 2400 us
+#
+# The defaults are the pair Arduino's Servo library uses. A hobby servo (SG90,
+# MG90S, MG996R) turns its whole 180 degrees over about 0.5-2.5 ms; the 1-2 ms
+# this block sent before moved one through only the middle half, so "0" was
+# 45 degrees and a gate told to close stood half open. 500 and 2500 press some
+# servos against their end stops, so the defaults stay just inside. A servo
+# that wants another range (1000-2000 for a continuous-rotation or an
+# industrial one) sets the two params.
 
 # rest_deg is the position the servo is ENERGIZED AT on boot, before any
 # param arrives. It defaults to 0 (one end of travel) because a servo on this
@@ -18,6 +27,8 @@ params:
   ledc_channel: { type: int, default: 4 }
   ledc_timer:   { type: int, default: 3 }
   rest_deg:     { type: int, default: 0 }
+  min_pulse_us: { type: int, default: 544, description: "Pulse width at 0 degrees, in microseconds" }
+  max_pulse_us: { type: int, default: 2400, description: "Pulse width at 180 degrees, in microseconds (at most 3000)" }
 
 driver_params:
   position_param:
@@ -26,4 +37,4 @@ driver_params:
     description: Servo position 0-180 (uint8)
 
 reacts:
-  driver: "A change of {{cfg.position_param}} moves the servo to that angle (0-180, clamped) by setting its 50 Hz PWM duty; product code writes the param and never drives the LEDC channel itself."
+  driver: "A change of {{cfg.position_param}} moves the servo to that angle (0-180, clamped) by setting its 50 Hz PWM pulse ({{cfg.min_pulse_us}}-{{cfg.max_pulse_us}} us across the travel); product code writes the param and never drives the LEDC channel itself."
