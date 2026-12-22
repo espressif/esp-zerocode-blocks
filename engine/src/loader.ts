@@ -25,6 +25,7 @@ import {
   BLOCK_KIND_DIRS,
 } from './types.js'
 import { LOCAL_BLOCK_PREFIX, assertInside, blockIdProblem, childOf, plainNameProblem } from './ids.js'
+import { SERVICES_DIR, SERVICE_BLOCK_PREFIX, SERVICE_CAPS, SERVICE_FILE, type ServiceFile, serviceBlockOf, serviceIdOf, validateService } from './service.js'
 
 export interface CatalogPaths {
   /** Absolute path to firmware/templates/. */
@@ -32,6 +33,9 @@ export interface CatalogPaths {
   /** Optional dir of product-local blocks, resolved from `local/<name>` refs
    *  as `<localBlocksDir>/<name>/block.yml` (the block declares its own kind). */
   localBlocksDir?: string
+  /** The product's own service documents by id (`services/<id>` refs a
+   *  catalog service does not answer). */
+  services?: ReadonlyMap<string, ServiceFile>
 }
 
 export function blocksDir(paths: CatalogPaths): string {
@@ -64,16 +68,95 @@ export function blockDir(paths: CatalogPaths, blockId: string): string {
 
 /** Load a block by its id (`<kind-plural>/<name>`, or `local/<name>`). */
 export async function loadBlock(paths: CatalogPaths, blockId: string): Promise<Block> {
+  const sid = serviceIdOf(blockId)
+  if (sid !== null) return loadServiceBlock(paths, sid)
   const file = blockFile(paths, blockId)
   if (blockId.startsWith(LOCAL_BLOCK_PREFIX)) return loadLocalBlock(paths.localBlocksDir!, file, blockId)
-  return parseYaml(await fs.readFile(file, 'utf-8')) as Block
+  return parseBlock(await fs.readFile(file, 'utf-8'))
+}
+
+/** A block.yml. It cannot be a service, or carry one: those come from a
+ *  service.yml, through its validator. */
+function parseBlock(text: string): Block {
+  const block = parseYaml(text) as Block
+  for (const k of ['service', 'service_origin', 'service_problems'] as const) {
+    if (block && typeof block === 'object' && k in block) throw new Error(`a block.yml has no '${k}:' key — a service is a service.yml`)
+  }
+  if (block?.kind === 'service') throw new Error('a block.yml is not of kind service — a service is a service.yml')
+  return block
 }
 
 /** A product's own block. Its directory is the product's, so a link out of
  *  it is refused, and its id is where it is, not what its file says. */
 async function loadLocalBlock(root: string, file: string, id: string): Promise<Block> {
   await assertInside(root, file)
-  return { ...(parseYaml(await fs.readFile(file, 'utf-8')) as Block), id }
+  return { ...parseBlock(await fs.readFile(file, 'utf-8')), id }
+}
+
+/* ── services/ ────────────────────────────────────────────────────────────
+ * A service is a service.yml, not a block.yml (service.ts). The catalog's
+ * file wins over a product's document of the same id. */
+
+/** A catalog service file, parsed, with each `fixture.file` read into its
+ *  body; null when the catalog has no such service. */
+export async function loadCatalogServiceDoc(paths: CatalogPaths, id: string): Promise<unknown | null> {
+  if (!/^[a-z][a-z0-9_]*$/.test(id)) return null
+  const dir = path.join(blocksDir(paths), SERVICES_DIR, id)
+  let text: string
+  try {
+    text = await fs.readFile(path.join(dir, SERVICE_FILE), 'utf-8')
+  } catch {
+    return null
+  }
+  const doc = parseYaml(text) as unknown
+  const eps = (doc as { endpoints?: Record<string, { fixture?: { file?: unknown; body?: unknown } }> })?.endpoints
+  for (const ep of Object.values(eps && typeof eps === 'object' ? eps : {})) {
+    const fx = ep?.fixture
+    if (!fx || typeof fx.file !== 'string') continue
+    const rel = path.normalize(fx.file)
+    if (path.isAbsolute(rel) || rel.startsWith('..')) continue
+    const buf = await fs.readFile(path.join(dir, rel)).catch(() => null)
+    if (buf && buf.length <= SERVICE_CAPS.fixtureMax && fx.body === undefined) {
+      fx.body = buf.toString('utf8')
+      delete fx.file
+    }
+  }
+  return doc
+}
+
+async function loadServiceBlock(paths: CatalogPaths, id: string): Promise<Block> {
+  const doc = await loadCatalogServiceDoc(paths, id)
+  if (doc !== null) return serviceBlockOf(doc, { origin: 'catalog', dirName: id }, `services/${id}/${SERVICE_FILE}`)
+  const own = paths.services?.get(id)
+  if (own !== undefined) return serviceBlockOf(own, { origin: 'product' }, `the product's service '${id}'`)
+  throw new Error(`service '${id}' is not in the catalog (code_blocks/${SERVICES_DIR}/) and the product supplies none`)
+}
+
+/** Every catalog service: its id, the document and its problems (the same
+ *  validator a product's own service goes through). */
+export async function listAllServices(
+  paths: CatalogPaths,
+): Promise<Array<{ id: string; doc: unknown; problems: string[]; block?: Block }>> {
+  let names: string[]
+  try {
+    names = (await fs.readdir(path.join(blocksDir(paths), SERVICES_DIR))).sort()
+  } catch {
+    return []
+  }
+  const out: Array<{ id: string; doc: unknown; problems: string[]; block?: Block }> = []
+  for (const id of names) {
+    let doc: unknown
+    try {
+      doc = await loadCatalogServiceDoc(paths, id)
+    } catch (e) {
+      out.push({ id, doc: null, problems: [`${SERVICE_FILE} does not parse: ${(e as Error).message}`] })
+      continue
+    }
+    if (doc === null) continue
+    const problems = validateService(doc, { origin: 'catalog', dirName: id })
+    out.push({ id, doc, problems, ...(problems.length ? {} : { block: serviceBlockOf(doc, { origin: 'catalog', dirName: id }, id) }) })
+  }
+  return out
 }
 
 /** Read raw block.yml text for the given id. */
@@ -212,7 +295,7 @@ export async function listAllBlocks(
   }
   for (const kindDirName of kindDirs) {
     const kind = DIR_TO_BLOCK_KIND[kindDirName]
-    if (!kind) continue
+    if (!kind || kind === 'service') continue
     const kindPath = path.join(root, kindDirName)
     let names: string[]
     try {
@@ -224,7 +307,7 @@ export async function listAllBlocks(
       const file = path.join(kindPath, name, 'block.yml')
       try {
         const text = await fs.readFile(file, 'utf-8')
-        const block = parseYaml(text) as Block
+        const block = parseBlock(text)
         if (kind === 'framework') {
           const profiles = (await fs.readdir(path.join(kindPath, name)))
             .map(f => /^sdkconfig\.defaults\.board\.(.+)$/.exec(f)?.[1])
@@ -236,6 +319,12 @@ export async function listAllBlocks(
         // ignore non-block entries
       }
     }
+  }
+  // The catalog's services, so that a map made from this list knows every id
+  // a product's own service document would lose to.
+  for (const { id, block, problems } of await listAllServices(paths)) {
+    const blockId = `${SERVICE_BLOCK_PREFIX}${id}`
+    out.push({ id: blockId, kind: 'service', block: block ?? { id: blockId, kind: 'service', description: '', slots: {}, service_problems: problems } })
   }
   // Product-local blocks overlay the catalog under `local/<name>` ids. Kind
   // comes from the block itself (the dir name carries none).

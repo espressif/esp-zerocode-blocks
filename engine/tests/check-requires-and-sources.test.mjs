@@ -154,3 +154,35 @@ test('the assembler refuses a link in src/, as check.py and the engine do', (t) 
   assert.notEqual(r.status, 0)
   assert.match(r.stderr, /behaviors\/zz_link: src\/zz_link\.c is a link/)
 })
+
+test('check.py holds net_client_ids to what a block registers, and keeps zc_svc_ for generated code', (t) => {
+  const root = repoCopy(t)
+  const src = (extra = '') => `#include "net_client.h"
+#define ZZ_POLL "zz.poll"
+esp_err_t zz_a_start(void)
+{
+    net_client_dest_cfg_t d = { .id = "zz", .base_url = "https://zz.example.org" };
+    net_client_handler_cfg_t h = { .id = ZZ_POLL };
+    ${extra}
+    net_client_handler_register(&h);
+    return net_client_register(&d, NULL);
+}
+`
+  const requires = 'requires_blocks: [behaviors/net_client]\n'
+  block(root, 'behaviors/zz_a', `singleton: true\n${requires}net_client_ids: [zz, zz.poll]\n`, { 'zz_a.c': src() })
+  let r = check(root)
+  assert.equal(r.status, 0, r.stdout + r.stderr)
+  block(root, 'behaviors/zz_a', `singleton: true\n${requires}net_client_ids: [zz, zz.gone]\n`, { 'zz_a.c': src('int zc_svc_mine = 0; (void)zc_svc_mine;') })
+  block(root, 'behaviors/zz_b', 'net_client_ids: [zz]\n')
+  block(root, 'behaviors/zz_c', 'net_client_ids: [an_id_past_fifteen]\n')
+  r = check(root)
+  assert.notEqual(r.status, 0)
+  const out = r.stdout + r.stderr
+  for (const re of [
+    /behaviors\/zz_a.*registers "zz\.poll" with net_client but does not list it/,
+    /behaviors\/zz_a.*net_client_ids lists "zz\.gone", but no source of the block holds it/,
+    /zz_a\.c.*names something zc_svc_\*/,
+    /behaviors\/zz_b.*registers nothing with net_client/,
+    /behaviors\/zz_c.*ids of 1\.\.15 characters/,
+  ]) assert.match(out, re)
+})

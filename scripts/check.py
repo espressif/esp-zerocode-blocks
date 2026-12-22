@@ -697,6 +697,53 @@ for by in sorted(ROOT.glob('code_blocks/*/*/block.yml')):
         if f'"{name}"' not in sources:
             err(fid, f'console_commands lists "{name}", but the block does not register it')
 
+# NET_CLIENT IDS: a block whose sources register a net_client destination or
+# result handler lists the ids (`net_client_ids:`), so the engine can refuse a
+# service that would take one. Every id a registration names — a string
+# literal, or a macro the block's own sources #define to one — must be listed,
+# and every listed id must be in the sources.
+_NC_REG = re.compile(r'net_client_(?:register|handler_register)\s*\(')
+_NC_ID = re.compile(r'\.id\s*=\s*("(?:[^"\\]|\\.)*"|[A-Z][A-Z0-9_]*)')
+for by in sorted(ROOT.glob('code_blocks/*/*/block.yml')):
+    if by.parent.name == 'net_client':
+        continue
+    try:
+        nids = (yaml.safe_load(by.read_text()) or {}).get('net_client_ids')
+    except yaml.YAMLError:
+        continue
+    fid = by.parent.relative_to(ROOT / 'code_blocks').as_posix()
+    files = [f for f in by.parent.rglob('*') if f.is_file() and f.suffix in ('.c', '.cc', '.cpp', '.h', '.hpp')]
+    sources = '\n'.join(f.read_text(errors='replace') for f in files)
+    if nids is not None and (not isinstance(nids, list) or not all(isinstance(x, str) and 0 < len(x) <= 15 for x in nids)):
+        err(fid, 'net_client_ids must be a list of ids of 1..15 characters')
+        continue
+    if not _NC_REG.search(sources):
+        if nids:
+            err(fid, 'net_client_ids is listed, but the block registers nothing with net_client')
+        continue
+    macros = dict(re.findall(r'#define\s+([A-Z][A-Z0-9_]*)\s+"([^"]*)"', sources))
+    named = set()
+    for m in _NC_ID.finditer(sources):
+        v = m.group(1)
+        if v.startswith('"'):
+            named.add(v[1:-1])
+        elif v in macros:
+            named.add(macros[v])
+    for x in sorted(named - set(nids or [])):
+        err(fid, f'registers "{x}" with net_client but does not list it in net_client_ids')
+    for x in nids or []:
+        if f'"{x}"' not in sources:
+            err(fid, f'net_client_ids lists "{x}", but no source of the block holds it')
+
+# ZC_SVC_: every external name a service generates starts with it, so nothing
+# else may define one — in base_firmware or any block's sources and slots.
+for f in sorted([*ROOT.glob('base_firmware/**/*'), *ROOT.glob('code_blocks/**/*')]):
+    if not f.is_file() or f.suffix not in ('.c', '.cc', '.cpp', '.h', '.hpp') and f.parent.name != 'slots':
+        continue
+    code = re.sub(r'"(?:[^"\\\n]|\\.)*"', '""', f.read_text(errors='replace'))
+    if re.search(r'\b(?:zc_svc_|ZC_SVC_)\w', code):
+        err(f.relative_to(ROOT).as_posix(), 'names something zc_svc_*, which only generated service code may')
+
 # FACTS: what a block gives the owner and cannot do, stated to the owner as
 # fact (a framework's are copied into every product's seed) — a mapping of
 # short snake_case keys to one sentence each.

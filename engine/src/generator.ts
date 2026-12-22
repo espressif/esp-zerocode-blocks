@@ -28,7 +28,7 @@ import {
   missingFrameworksMessage,
   unmetFrameworks,
 } from './types.js'
-import { blockDir, loadBlock, loadBoardFile, loadProductScenes, type CatalogPaths } from './loader.js'
+import { blockDir, loadBlock, loadBoardFile, loadCatalogServiceDoc, loadProductScenes, type CatalogPaths } from './loader.js'
 import { boardProvidesBus, boardsRoot, deviceRequirementMisses, enumByMisses, findBoardDir, networkIssues } from './validator.js'
 import { CHIP_MODULES, normalizeChipTarget, targetMatches } from './hardware.js'
 import { defaultBlockIds, loadBaseDefaults, productKeyLookup } from './defaults.js'
@@ -36,6 +36,7 @@ import { childOf } from './ids.js'
 import { readProduct } from './product.js'
 import { needsInternet, requiredClosure, withDefaultsAndRequired } from './requires.js'
 import { DEVICE_DATA_FILE, type DeviceDataRow, collectDeviceData, deviceDataCsv, deviceDataFor } from './device-data.js'
+import { productServiceProblems, readServiceDocuments, resolveOwnServices, serviceHosts, serviceSources, withServices } from './service.js'
 import {
   collectParamIds,
   collectSlot,
@@ -122,6 +123,11 @@ export interface GenerateInput {
    *  the platform passes those its spec declares. Written to device_data.csv
    *  under PRODUCT_DEVICE_DATA_NAMESPACE. */
   deviceData?: DeviceDataKey[]
+  /** The product's own service documents (zc-service/1), beside the
+   *  catalog's: a `services:` id or `services/<id>` instance the catalog
+   *  does not have is looked up here. Validated as the catalog's are, with
+   *  their device data in `zcp_<id>`. */
+  services?: unknown
 }
 
 export interface GenerateResult {
@@ -140,6 +146,9 @@ export interface GenerateResult {
    *  `reacts:` sentence with the params its slot dispatches on. Present only
    *  when there is one. */
   reactions?: Reaction[]
+  /** The hosts the product's services reach (each service's base_url), in
+   *  composition order. Present only when there is one. */
+  hosts?: string[]
 }
 
 export interface Reaction {
@@ -189,10 +198,18 @@ export function collectReactions(rendered: RenderedInstance[], frameworks: reado
 
 /** Public entry point: compose `product`'s blocks and write a firmware tree
  *  to `outDir`. Overwrites whatever is at `outDir`. */
-export async function generate(paths: GeneratorPaths, input: GenerateInput): Promise<GenerateResult> {
+export async function generate(catalogPaths: GeneratorPaths, input: GenerateInput): Promise<GenerateResult> {
   const { outDir } = input
   const read = readProduct(input.product, input.board)
   if (!read.product) throw new Error(`the product cannot be read: ${read.problems.join('; ')}`)
+  const documents = readServiceDocuments(input.services)
+  const catalogIds = new Set<string>()
+  for (const { id } of documents.docs) if ((await loadCatalogServiceDoc(catalogPaths, id)) !== null) catalogIds.add(id)
+  const ownServices = resolveOwnServices(documents, id => catalogIds.has(id))
+  if (ownServices.problems.length > 0) {
+    throw new Error(`the product's own services are not valid:\n  - ${ownServices.problems.join('\n  - ')}`)
+  }
+  const paths: GeneratorPaths = ownServices.byId.size ? { ...catalogPaths, services: ownServices.byId } : catalogPaths
   // The tree is single-chip: only this chip's sdkconfig block is merged into
   // sdkconfig.defaults (see below). Resolve + validate it up front. A board,
   // when given, is the user's hardware pick and must name the same chip.
@@ -215,9 +232,10 @@ export async function generate(paths: GeneratorPaths, input: GenerateInput): Pro
   // means the bundled table of that name: the path is what a product's author
   // sees in the tree, and resolving it a second time under partition-tables/
   // made every such product fail on a table that exists.
-  const asGiven = read.product.partition_table
-    ? { ...read.product, partition_table: normalizePartitionTableName(read.product.partition_table) }
-    : { ...read.product }
+  const withSvc = withServices(read.product)
+  const asGiven = withSvc.partition_table
+    ? { ...withSvc, partition_table: normalizePartitionTableName(withSvc.partition_table) }
+    : { ...withSvc }
   // What the frameworks say about each other (init order, pairing sdkconfig,
   // their partition table), then the defaults — see framework-rules.ts.
   const frameworkBlocks = await loadFrameworkBlocks(paths, asGiven.frameworks ?? [])
@@ -233,6 +251,8 @@ export async function generate(paths: GeneratorPaths, input: GenerateInput): Pro
     throw new Error(`product '${ruled.id}': ${composed.problems.join('; ')}`)
   }
   const product = composed.product
+  const serviceProblems = productServiceProblems(product, instanceBlocks)
+  if (serviceProblems.length > 0) throw new Error(`product '${product.id}': ${serviceProblems.join('; ')}`)
 
   // The board the user picked, and the bmgr board definition it resolves to.
   // `bmgrBoard` — not the board file — is what every step below keys off: a
@@ -853,7 +873,8 @@ export async function generate(paths: GeneratorPaths, input: GenerateInput): Pro
   )
   await fs.writeFile(path.join(outDir, 'main/idf_component.yml'), mergedYml)
 
-  const warnings = rendered.filter(r => r.bmgrFallback).map(r => r.bmgrFallback!)
+  const warnings = [...rendered.filter(r => r.bmgrFallback).map(r => r.bmgrFallback!), ...ownServices.warnings]
+  const hosts = serviceHosts(rendered.map(r => r.block))
   const reactions = collectReactions(rendered, product.frameworks ?? [])
   return {
     productId: input.productId ?? product.id,
@@ -862,6 +883,7 @@ export async function generate(paths: GeneratorPaths, input: GenerateInput): Pro
     deviceData: deviceData.rows,
     ...(warnings.length > 0 ? { warnings } : {}),
     ...(reactions.length > 0 ? { reactions } : {}),
+    ...(hosts.length > 0 ? { hosts } : {}),
   }
 }
 
@@ -1107,7 +1129,7 @@ export function blockSourceProblem(id: string, name: string, type: 'file' | 'dir
  *  one; scripts/check.py reads this list. */
 export const APP_LOGIC_GENERATED_FILES = [
   'app_logic.cpp', 'zc_behaviors.cpp', 'button_registry.cpp', 'app_button_registry.h',
-  'persist.cpp', 'factory_reset.cpp', 'console.cpp', 'indicator.cpp', 'automation.cpp', 'diagnostics.cpp', 'control.cpp',
+  'persist.cpp', 'factory_reset.cpp', 'console.cpp', 'indicator.cpp', 'automation.cpp', 'diagnostics.cpp', 'control.cpp', 'services.cpp',
 ]
 
 /** Copy the sources of every block `product` composes for `chip` into
@@ -1140,6 +1162,21 @@ async function copyBlockSources(
   for (const id of new Set(product.instances.map(i => i.block))) {
     const block = blocks.get(id)
     if (!block || !targetMatches(block, chip)) continue
+    if (block.service) {
+      const gen = serviceSources(block.service)
+      for (const f of [gen.header, gen.source]) {
+        const owner = taken.get(f.name.toLowerCase())
+        const there = existing.get(f.name.toLowerCase())
+        if (owner !== undefined || there !== undefined) {
+          throw new Error(`${id} generates ${f.name}, which ${owner ?? there} already has — rename that block or service`)
+        }
+        taken.set(f.name.toLowerCase(), id)
+        const dst = f.name.endsWith('.h') ? path.join(logicDir, 'include', f.name) : path.join(logicDir, f.name)
+        await writeFileMk(dst, f.content)
+        if (!f.name.endsWith('.h')) compiled.push(f.name)
+      }
+      continue
+    }
     const srcDir = path.join(blockDir(paths, id), BLOCK_SOURCES_DIR)
     const st = await fs.lstat(srcDir).catch(() => null)
     if (!st) continue
@@ -1550,6 +1587,7 @@ export const LOGIC_CATEGORY_PATTERNS: Array<[RegExp, string]> = [
 ]
 
 function logicCategory(block: Block): string {
+  if (block.kind === 'service') return 'services'
   if (block.kind !== 'behavior') return 'control'
   const name = block.id.split('/').pop() ?? ''
   for (const [re, cat] of LOGIC_CATEGORY_PATTERNS) if (re.test(name)) return cat

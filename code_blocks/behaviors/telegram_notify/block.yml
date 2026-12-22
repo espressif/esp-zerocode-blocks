@@ -49,6 +49,7 @@ description: >-
 requires_blocks: [behaviors/net_client]
 needs_internet: true
 singleton: true
+net_client_ids: [telegram, tg.msg, tg.poll, tg.learn]
 
 params:
   trigger_text:

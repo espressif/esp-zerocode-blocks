@@ -26,6 +26,7 @@ import { productKeyLookup, unknownExcludes } from './defaults.js'
 import { childOf, plainNameProblem } from './ids.js'
 import { readProduct } from './product.js'
 import { needsInternet, withDefaultsAndRequired } from './requires.js'
+import { SERVICE_BLOCK_PREFIX, productServiceProblems, readServiceDocuments, resolveOwnServices, serviceBlock, withServices } from './service.js'
 import { checkDeviceDataDecl, collectDeviceData, deviceDataFor } from './device-data.js'
 import { networkLenders } from './network.js'
 import { checkFrameRoutes } from './frame-routes.js'
@@ -83,6 +84,10 @@ export function validateBlock(block: Block): ValidationResult {
   const warnings: ValidationIssue[] = []
   const ctx = { block: block.id }
 
+  // A service was checked when it was read, by service.ts.
+  if (block.kind === 'service') {
+    return { errors: (block.service_problems ?? []).map((message) => ({ level: 'error', ...ctx, message })), warnings }
+  }
   if (!block.kind) {
     warnings.push({ level: 'warning', ...ctx, message: 'block has no kind' })
   } else if (!VALID_BLOCK_KINDS.includes(block.kind)) {
@@ -280,6 +285,9 @@ export interface BoardCheckOptions {
   /** The base default list (`base_firmware/defaults.yml`). Framework defaults
    *  come from the framework blocks in `blocks`. */
   baseDefaults?: string[]
+  /** The product's own service documents (zc-service/1) — as generate()'s
+   *  `services` input. */
+  services?: unknown
 }
 
 /** Where the packs are looked for when nothing names them: a directory that
@@ -685,7 +693,7 @@ export function redundantNetwork(
 /** The keys a product.yml may carry (the Product interface). Anything else
  *  is ignored by the generator — silently, until now: a product asked for
  *  PSRAM under `sdkconfig:` and built without it. */
-export const PRODUCT_KEYS = ['id', 'name', 'description', 'keywords', 'internal', 'frameworks', 'instances', 'exclude', 'ci_chips', 'partition_table', 'ui', 'sdkconfig_fragments', 'extra_sdkconfig', 'product_metadata', 'params', 'frame_routes'] as const
+export const PRODUCT_KEYS = ['id', 'name', 'description', 'keywords', 'internal', 'frameworks', 'instances', 'exclude', 'ci_chips', 'partition_table', 'ui', 'sdkconfig_fragments', 'extra_sdkconfig', 'product_metadata', 'params', 'frame_routes', 'services'] as const
 
 /** The known key an unknown one most likely meant: a known key that contains
  *  it or that it contains (`sdkconfig` → `extra_sdkconfig`, `sdkconfig_fragment`
@@ -732,15 +740,24 @@ export function unknownProductKeys(given: Product): string[] {
 
 export function validateProduct(
   document: Product,
-  blocks: Map<string, Block>,
+  catalogBlocks: Map<string, Block>,
   boardOpts: BoardCheckOptions = {},
 ): ValidationResult {
   const errors: ValidationIssue[] = []
   const warnings: ValidationIssue[] = []
   const read = readProduct(document, boardOpts.board)
   if (!read.product) return { errors: read.problems.map((message) => ({ level: 'error' as const, message })), warnings }
-  const given = read.product
-  const ctx = { product: given.id }
+  const listed = read.product
+  const ctx = { product: listed.id }
+
+  // Services: the product's own documents join the catalog's (whose id
+  // wins), and each `services:` id becomes an instance — as in generate().
+  const own = resolveOwnServices(readServiceDocuments(boardOpts.services), (id) => catalogBlocks.has(`${SERVICE_BLOCK_PREFIX}${id}`))
+  for (const message of own.problems) errors.push({ level: 'error', ...ctx, message })
+  for (const message of own.warnings) warnings.push({ level: 'warning', ...ctx, message })
+  const blocks = new Map(catalogBlocks)
+  for (const [id, doc] of own.byId) blocks.set(`${SERVICE_BLOCK_PREFIX}${id}`, serviceBlock(doc, 'product'))
+  const given = withServices(listed)
 
   for (const key of unknownProductKeys(given)) {
     const near = nearestProductKey(key)
@@ -797,6 +814,7 @@ export function validateProduct(
   const composed = withDefaultsAndRequired(ruledGiven, frameworkBlocks, baseDefaults, blocks)
   for (const message of composed.problems) errors.push({ level: 'error', ...ctx, message })
   const product = composed.product
+  for (const message of productServiceProblems(product, blocks)) errors.push({ level: 'error', ...ctx, message })
 
   if (!product.instances || product.instances.length === 0) {
     errors.push({ level: 'error', ...ctx, message: 'product has no instances' })
@@ -1094,7 +1112,7 @@ export function validateProduct(
     }
 
     for (const cfgKey of Object.keys(cfg)) {
-      if (!block.params || !(cfgKey in block.params)) {
+      if (block.kind !== 'service' && (!block.params || !(cfgKey in block.params))) {
         errors.push({
           level: 'error',
           ...ctx,
