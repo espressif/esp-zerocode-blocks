@@ -1,0 +1,64 @@
+schema: zc-service/1
+id: github
+name: GitHub
+description: >-
+  A public repository's numbers from the GitHub REST API (stars, forks, open
+  issues) and its latest release, with no sign-in. For a star
+  counter or a "new release" light.
+base_url: https://api.github.com
+auth:
+  type: none
+headers:
+  Accept: application/vnd.github+json
+  X-GitHub-Api-Version: "2022-11-28"
+# Unauthenticated: 60 requests an hour per public IP address, shared by every
+# device and computer behind it.
+rate_limit:
+  per_hour: 60
+responses:
+  # Over the limit GitHub answers 403 or 429 with "API rate limit exceeded"
+  # and the reset time in x-ratelimit-reset; the window is an hour.
+  - status: [403, 403]
+    body: rate limit
+    verdict: retry
+    retry_after: 900
+  - status: 429
+    verdict: retry
+    retry_after: 900
+endpoints:
+  repo:
+    description: A repository's counts. A missing or private repository answers 404 (ESP_FAIL, r->http_status 404); a 301 means the repository moved, and its new owner and name must be entered.
+    method: GET
+    path: /repos/{owner}/{repo}
+    args:
+      owner: { type: string, max: 39 }
+      repo: { type: string, max: 100 }
+    # The counts sit between 4 and 6 KB. A fork's answer is about 17 KB, cut
+    # inside the parent repository that follows them.
+    response_max: 8192
+    test: true
+    extract:
+      stars: { path: stargazers_count, type: u32 }
+      forks: { path: forks_count, type: u32 }
+      open_issues: { path: open_issues_count, type: u32, description: "open issues and pull requests together" }
+      pushed_at: { path: pushed_at, type: string, max: 20, description: "last push, ISO 8601 UTC" }
+    fixture: { status: 200, file: fixtures/repo.json }
+  latest_release:
+    description: The newest published, non-prerelease release. A repository with none answers 404.
+    method: GET
+    path: /repos/{owner}/{repo}/releases/latest
+    args:
+      owner: { type: string, max: 39 }
+      repo: { type: string, max: 100 }
+    # The release notes and assets follow these fields; the answer is cut there.
+    response_max: 4096
+    extract:
+      tag: { path: tag_name, type: string, max: 40 }
+      name: { path: name, type: string, max: 64 }
+      published_at: { path: published_at, type: string, max: 20 }
+      prerelease: { path: prerelease, type: bool }
+    fixture: { status: 200, file: fixtures/latest_release.json }
+facts:
+  rate_limit: "Without a token GitHub allows 60 requests an hour from one public IP address, shared with every other device and computer behind it; poll a repository no more often than every 10 minutes."
+  stars_meaning: "stars is the repository's stargazers_count, which GitHub's watchers field repeats. How many people watch a repository is not read: a fork's answer says it past the size kept."
+  verified: "Every extract path was checked against real answers fetched on 2026-12-21 (repository espressif/esp-idf and its latest release, kept as the fixtures with their opaque ids shortened), and against GitHub's 404 answer for a missing repository."

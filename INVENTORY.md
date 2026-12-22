@@ -608,6 +608,15 @@ Door lock / window covering are state-reporting only until blocks use the
 
 ---
 
+## Services (`code_blocks/services/`, 4)
+
+| service | auth | calls | live-verified |
+|---|---|---|---|
+| `discord` | webhook URL (`url_secret`) | `send` (durable) | no — only a made-up webhook's 404 |
+| `github` | none (60 requests/hour per IP) | `repo`, `latest_release` | yes, 2026-12-21 (fixtures are the answers) |
+| `open_meteo` | none (non-commercial) | `current` | yes, 2026-12-21 (fixture is the answer) |
+| `youtube` | API key (`query`) | `channel`, `channel_by_handle` | no — only the no-key and bad-key answers |
+
 ## Universal baseline behaviors
 
 Every product gets the following blocks via its `product.yml`, on top of
