@@ -1,0 +1,52 @@
+description: >-
+  Runs the endpoint tables the engine generates from service files
+  (code_blocks/services/<id>/service.yml): builds each request from a row and
+  its arguments, sends it through behaviors/net_client with the row's queue
+  policy, and reads a few values out of the answer into the row's typed
+  result. A product never lists it: a service the product names in
+  services: (or a block requires) brings it, and product code calls the
+  functions generated in zc_svc_<id>.h, never this block.
+
+# THE CONTRACT is SERVICE_SPEC.md at the repo root: the service file, what
+# the engine generates from it, and what each call and result mean. The
+# tables this block runs are src/service_client.h.
+#
+# A REQUEST: every argument put into the path or query is percent-encoded
+# (everything but A-Z a-z 0-9 - . _ ~) and one that leaves its segment empty,
+# `.` or `..` is refused, so no value adds or removes a segment, or adds a
+# query, a fragment or a control character to the URL; a body is flat JSON
+# with strings escaped and invalid UTF-8 replaced. A string over its max, a
+# NULL string or a non-finite number is refused before anything is queued.
+#
+# AN ANSWER is classified by the service's rules, first match, then
+# net_client's default; a rule reads nothing but the answer. A 2xx answer is
+# read in one pass with no allocation (a fixed 32-level stack), each value
+# taken the first time its path is seen; reading stops once every value is
+# seen, so a cut answer that held them all is whole.
+#
+# CREDENTIALS are read at send time, a value set with svc-set first, then
+# device data (the service's namespace in fctry), and never logged; one with
+# a control character, a URL secret that is not a plain path (or has an empty,
+# `.` or `..` segment), or one longer than the URL has room for is refused and
+# holds the service's requests until it is set again.
+#
+# Calls that are not kept on flash share one net_client handler ("svc") and
+# carry their callback in the request; a durable endpoint has a handler of
+# its own, so it is found again after a restart by its id alone.
+
+singleton: true
+requires_blocks: [behaviors/net_client]
+net_client_ids: [svc]
+
+cmake_priv_requires:
+  app_logic: [console, nvs_flash]
+
+console_commands:
+  - "svc-set <service> <setting> [value]"
+
+facts:
+  calls: "Product code calls a service through the functions generated in zc_svc_<id>.h; each returns at once, and a read's callback runs later, once, on the net_client task with the values read (a product decision made there goes through app_driver_run_serialized())."
+  results: "A callback gets ESP_OK when the service answered as hoped, ESP_FAIL when it refused (r->http_status), ESP_ERR_TIMEOUT when no answer came in time, ESP_ERR_INVALID_STATE when a newer call of the same kind replaced it, ESP_ERR_INVALID_RESPONSE when the answer was not JSON, ESP_ERR_INVALID_SIZE when the answer was cut before them, and ESP_ERR_NO_MEM when there was no memory for the result."
+  missing_values: "A value the answer does not hold, or holds as null or of another type, is 0, false or empty and its has_<name> flag stays false, so a product can tell 'nothing playing' from 'zero'."
+  settings: "A service's credentials and settings are device data, entered in the flash form; svc-set <service> <setting> <value> at the USB serial console overrides one until a factory reset, without re-flashing."
+  testing: "Every service has <service>-test at the console, which calls its test endpoint once and prints the raw answer and each value read; with net-fixture on, every endpoint answers from the canned answer its service file declares, with no credential set."
