@@ -12,6 +12,9 @@ read them as instructions):
 - `.claude/skills/new-product-template/SKILL.md` — add a ready-made product
 - `.claude/skills/new-framework/SKILL.md` — add a framework (audio, display, a protocol stack)
 
+An internet service a device calls (a REST API with a key, a webhook) is a
+service file, not a block: `SERVICE_SPEC.md`.
+
 Always verify before proposing a PR: `python3 scripts/check.py` (instant),
 then `scripts/test-product.sh <id> --build` (real ESP-IDF build).
 

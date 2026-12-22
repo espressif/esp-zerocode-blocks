@@ -18,7 +18,10 @@ Output shape:
                     params, driver_params, slots,
                     requires_frameworks?, requires_blocks?,
                     idf_components} ],
-    "templates": [ {id, name, description, keywords, frameworks, blocks} ],
+    "templates": [ {id, name, description, keywords, frameworks, blocks,
+                    services?} ],
+    "services":  [ {id, name, description, auth, hosts, endpoints,
+                    device_data?, facts?} ],      # SERVICE_SPEC.md
     "models":    [ {id, description, source, symbol, size_bytes, license,
                     input, output, ops_profile, arena, task_stack_bytes,
                     chips, consumed_by, requires_psram?, blocked_by?} ]
@@ -35,6 +38,7 @@ import argparse
 import json
 import pathlib
 import sys
+import urllib.parse
 
 import yaml
 
@@ -133,6 +137,39 @@ def build() -> dict:
             # Which frame source feeds which sink — part of what the product IS
             # (a camera preview is a route, not a block).
             **({'frame_routes': meta['frame_routes']} if meta.get('frame_routes') else {}),
+            **({'services': meta['services']} if meta.get('services') else {}),
+        })
+
+    # code_blocks/services/<id>/service.yml: what a composer needs to pick and
+    # call one — never the fixtures or the answer rules.
+    services = []
+    for sy in sorted((BLOCKS / 'services').glob('*/service.yml')):
+        meta = yaml.safe_load(sy.read_text()) or {}
+        endpoints = []
+        for name, ep in (meta.get('endpoints') or {}).items():
+            endpoints.append({
+                'name': name,
+                'method': ep.get('method'),
+                'path': ep.get('path'),
+                **({'description': ep['description']} if ep.get('description') else {}),
+                'args': ep.get('args') or {},
+                'extract': {k: {f: v[f] for f in ('type', 'max', 'default', 'description') if f in v}
+                            for k, v in (ep.get('extract') or {}).items()},
+                **({'durable': True} if (ep.get('queue') or {}).get('durable') else {}),
+                **({'test': True} if ep.get('test') else {}),
+            })
+        dd = meta.get('device_data') or {}
+        services.append({
+            'id': sy.parent.name,
+            'name': meta.get('name', humanize(sy.parent.name)),
+            'description': meta.get('description', ''),
+            'auth': (meta.get('auth') or {}).get('type'),
+            'hosts': [urllib.parse.urlsplit(meta.get('base_url', '')).hostname],
+            'endpoints': endpoints,
+            **({'device_data': {'namespace': dd.get('namespace'),
+                                'keys': [{f: k[f] for f in ('key', 'label', 'required') if f in k} for k in dd.get('keys') or []]}}
+               if dd else {}),
+            **({'facts': meta['facts']} if meta.get('facts') else {}),
         })
 
     # models/<id>.yml — what frameworks/ml can actually run. Emitted verbatim
@@ -146,7 +183,7 @@ def build() -> dict:
             meta = yaml.safe_load(my.read_text()) or {}
             models.append({'id': my.stem, **meta})
 
-    return {'blocks': blocks, 'templates': templates, 'models': models}
+    return {'blocks': blocks, 'templates': templates, 'models': models, 'services': services}
 
 
 if __name__ == '__main__':
@@ -158,6 +195,6 @@ if __name__ == '__main__':
     if args.out:
         args.out.write_text(text)
         print(f'{args.out}: {len(index["blocks"])} blocks, {len(index["templates"])} templates, '
-              f'{len(index["models"])} models', file=sys.stderr)
+              f'{len(index["models"])} models, {len(index["services"])} services', file=sys.stderr)
     else:
         print(text)

@@ -42,6 +42,13 @@ function repo(t) {
   write('product_configurations/uses-x/product.yml', 'id: uses-x\ninstances:\n  - block: drivers/x\n    prefix: X\n')
   write('product_configurations/uses-flat/product.yml', 'id: uses-flat\ninstances:\n  - block: behaviors/flat\n    prefix: F\n')
   write('product_configurations/uses-fw/product.yml', 'id: uses-fw\nframeworks: [fw]\ninstances:\n  - block: behaviors/plain\n    prefix: P\n')
+  write('code_blocks/behaviors/net_client/block.yml', 'description: net\nsingleton: true\n')
+  write('code_blocks/behaviors/service_client/block.yml', 'description: svc\nsingleton: true\nrequires_blocks: [behaviors/net_client]\n')
+  write('code_blocks/services/weather/service.yml', 'schema: zc-service/1\n')
+  write('code_blocks/services/stars/service.yml', 'schema: zc-service/1\n')
+  write('code_blocks/services/stars/fixtures/repo.json', '{}\n')
+  write('product_configurations/uses-weather/product.yml', 'id: uses-weather\nservices: [weather]\ninstances:\n  - block: behaviors/plain\n    prefix: P\n')
+  write('product_configurations/uses-stars/product.yml', 'id: uses-stars\nci_chips: [esp32c3]\nservices:\n  - stars   # a list\ninstances:\n  - block: behaviors/plain\n    prefix: P\n')
   git('init', '-q')
   git('add', '.')
   git('commit', '-qm', 'base')
@@ -72,4 +79,12 @@ test('a block no product lists picks a product composing a block that requires i
 test('a requires_blocks list written without indentation is read too', (t) => {
   const change = repo(t)
   assert.deepEqual(change('code_blocks/behaviors/flat_lib/block.yml'), ['uses-flat'])
+})
+
+test('a service file picks a product naming it in services:, and service_client one with any service', (t) => {
+  const change = repo(t)
+  assert.deepEqual(change('code_blocks/services/weather/service.yml'), ['uses-weather'])
+  assert.deepEqual(change('code_blocks/services/stars/fixtures/repo.json'), ['uses-stars'])
+  // One product per changed block, as for any block.
+  assert.deepEqual(change('code_blocks/behaviors/service_client/block.yml'), ['uses-stars'])
 })

@@ -22,6 +22,9 @@ function repoCopy(t) {
   for (const p of ['code_blocks', 'product_configurations', 'base_firmware', 'baselines', 'chips.txt', 'engine/src', 'scripts']) {
     cpSync(join(ROOT, p), join(dir, p), { recursive: true })
   }
+  // check.py runs the service files through the built engine (npm test builds first).
+  cpSync(join(ROOT, 'engine/dist'), join(dir, 'engine/dist'), { recursive: true })
+  symlinkSync(join(ROOT, 'node_modules'), join(dir, 'node_modules'))
   return dir
 }
 
@@ -153,6 +156,32 @@ test('the assembler refuses a link in src/, as check.py and the engine do', (t) 
   const r = spawnSync('python3', [join(root, 'scripts/assemble_blocks.py'), '--out', join(root, 'assembled')], { encoding: 'utf8' })
   assert.notEqual(r.status, 0)
   assert.match(r.stderr, /behaviors\/zz_link: src\/zz_link\.c is a link/)
+})
+
+test('check.py runs service files through the engine and checks every name of one', (t) => {
+  const root = repoCopy(t)
+  GOOD(root)
+  block(root, 'behaviors/zz_wants_svc', 'singleton: true\nrequires_blocks: [services/github, services/zz_ghost]\n')
+  block(root, 'behaviors/zz_ns', 'device_data:\n  namespace: zcs_mine\n  keys:\n    - { key: k, type: data, encoding: string }\n')
+  const svc = join(root, 'code_blocks/services/zz_plain')
+  mkdirSync(svc, { recursive: true })
+  writeFileSync(join(svc, 'service.yml'), 'schema: zc-service/1\nid: zz_plain\nname: Plain\ndescription: d\nbase_url: http://example.com\nauth: { type: none }\nendpoints:\n  get: { method: GET, path: /x, test: true }\n')
+  mkdirSync(join(root, 'code_blocks/services/zz_empty'))
+  const prod = join(root, 'product_configurations/zz-svc-product')
+  mkdirSync(join(prod, 'app_logic'), { recursive: true })
+  writeFileSync(join(prod, 'product.yml'), 'id: zz-svc-product\nname: x\ndescription: x\nframeworks: []\nservices: [github, zz_nope]\ninstances:\n  - block: services/open_meteo\n    prefix: OM\n')
+  writeFileSync(join(prod, 'app_logic', 'notes.md'), 'x\n')
+  const r = check(root)
+  assert.notEqual(r.status, 0)
+  for (const re of [
+    /ERROR behaviors\/zz_wants_svc: requires_blocks: "services\/zz_ghost" is not a service/,
+    /ERROR behaviors\/zz_ns: device_data\.namespace "zcs_mine": zcs_ and zcp_ are kept for service files/,
+    /ERROR services\/zz_plain: base_url must start with https:\/\//,
+    /ERROR services\/zz_empty: no service\.yml/,
+    /ERROR zz-svc-product: services: unknown service "zz_nope"/,
+    /ERROR zz-svc-product: app_logic\/notes\.md: only \.c, \.cpp and \.h files/,
+  ]) assert.match(r.stdout, re)
+  assert.doesNotMatch(r.stdout, /services\/github"|"github"|instance 0: unknown block "services\/open_meteo"/, 'a real service passes')
 })
 
 test('check.py holds net_client_ids to what a block registers, and keeps zc_svc_ for generated code', (t) => {
