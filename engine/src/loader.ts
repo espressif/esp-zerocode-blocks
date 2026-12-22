@@ -56,6 +56,11 @@ function blockFile(paths: CatalogPaths, blockId: string): string {
   return path.join(blocksDir(paths), blockId, 'block.yml')
 }
 
+/** The directory holding a block's block.yml. */
+export function blockDir(paths: CatalogPaths, blockId: string): string {
+  return path.dirname(blockFile(paths, blockId))
+}
+
 /** Load a block by its id (`<kind-plural>/<name>`, or `local/<name>`). */
 export async function loadBlock(paths: CatalogPaths, blockId: string): Promise<Block> {
   const text = await fs.readFile(blockFile(paths, blockId), 'utf-8')

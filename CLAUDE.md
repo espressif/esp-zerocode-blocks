@@ -15,7 +15,8 @@
 > **Authoring format (in esp-zerocode-blocks):** `block.yml` carries
 > description + `params:` (knobs) + `driver_params:` (param-bus
 > connections; replaces `param_refs`) — no `id:`/`kind:` (derived from
-> path). Slot code lives in `slots/<name>.c|.h`; build needs in sidecar
+> path). Slot code lives in `slots/<name>.c|.h`, whole source files in
+> `src/` (see **A block's own source files**); build needs in sidecar
 > files (`requires.cmake`, `sdkconfig.defaults`, `idf_component.yml`).
 > Products may pull shared instance groups from `baselines/` via
 > `- include: <name>` items. `scripts/assemble_blocks.py` expands
@@ -37,6 +38,7 @@ templates/
     behaviors/<id>/block.yml           # runtime patterns (NVS persist,
                                        #   OTA, factory reset, LED
                                        #   patterns, console cmds, …)
+      src/                             # optional: its own source files
     frameworks/<id>/                   # matter, rainmaker, zigbee, ble_mesh, …
       block.yml
       components/app_<id>/             # per-framework component sources
@@ -1168,6 +1170,37 @@ runs them.
 script-mode requirement scan, where the flag is an error). A product adds a
 source file there with no CMakeLists edit, and a new file is picked up on the
 next build; a stray copy of a file in either directory is compiled too.
+
+**A block's own source files** go in `src/` beside its `block.yml`, flat:
+`.c`, `.cpp` and `.h` files only (no links; dotfiles are ignored), each named
+`<block>.<ext>` or `<block>_<name>.<ext>` after the block's own id. For code too large to live as slot text — a
+client library other blocks share through `requires_blocks:` — and copied
+verbatim (no `{{…}}`), once per block however many instances it has, only
+when the product composes the block for the chip being generated (`target:`
+holds). `.c`/`.cpp` land in the generated `components/app_logic/` (compiled
+by its glob; an older base that lists its `SRCS` gets them added), `.h` in
+`components/app_logic/include/`, so a `logic_*` slot, another source or
+`main/` includes one as `#include "<name>.h"` (nothing else requires
+app_logic: a `driver_*` or framework slot cannot), and a header that `.cpp`
+code includes needs its own `extern "C"` guard. They share that directory with
+every other block's and with what the engine writes there
+(`APP_LOGIC_GENERATED_FILES` in `engine/src/generator.ts`), and a header would
+shadow any component's public header of the same name. The naming rule only
+ties a name to the block's id: it does not keep out a component header that
+starts with that id (`drivers/button` shipping `src/button_gpio.h` would shadow
+espressif__button's), and nothing can check managed components, which arrive
+at build time — so pick a `<name>` no component the block may meet ships.
+`check.py` and the generator both refuse a name that breaks the rule, and a
+name another block, the engine, the base or a framework component has (a
+block `app` naming `app_utils.h`).
+Each file is its own translation unit: `check.py` applies to it the slot rules
+that hold per file — the legacy `driver/i2c.h` ban, the FreeRTOS include
+(directly or through one of the block's own headers), a bus call needing
+`requires_bus`/`provides_bus`, the factory-reset rules and `owns_camera` —
+and not the slot-family ones (extern linkage across families, `reacts`). A
+component the sources need beyond app_logic's own list is the block's
+`cmake_priv_requires: { app_logic: [...] }`. A framework ships `components/`
+instead and may not have `src/`.
 
 **A product's own component requirements go in `app_logic/product.cmake`.**
 Product code there that needs a component the generated list lacks

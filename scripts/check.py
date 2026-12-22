@@ -12,6 +12,8 @@ What it verifies:
   - every block.yml parses; has a description; no id:/kind: (path-derived)
   - driver_params entries carry a type; params are well-formed
   - slots/ holds only .c/.h files; block dirs aren't empty
+  - src/ (a block's own sources) holds only .c/.cpp/.h files named after the
+    block, under names no other block ships and the engine does not generate
   - requires_blocks: names blocks that exist and may be required, no cycle
   - product.yml instances reference blocks that exist here
   - `- include: <name>` resolves to baselines/<name>.yml
@@ -58,8 +60,44 @@ block_ids: set[str] = set()
 block_targets: dict[str, str] = {}   # block id -> chip it is scoped to (target:)
 block_docs: dict[str, dict] = {}     # block id -> its parsed block.yml
 block_requires: dict[str, list] = {}  # block id -> its requires_blocks
-# Kinds a product never lists as an instance: no requires_blocks.
+block_sources: dict[str, list[tuple[str, str]]] = {}  # lower-cased src/ name -> [(block id, name)]
+# Kinds a product never lists as an instance: no requires_blocks, no src/.
 NOT_INSTANCE_FOLDERS = {'frameworks', 'partition-tables', 'sdkconfig-fragments'}
+LEGACY_I2C = re.compile(r'^\s*#\s*include\s*[<"]driver/i2c\.h[>"]', re.M)
+
+
+def block_source_problem(bid: str, f: pathlib.Path) -> 'str | None':
+    """engine/src/generator.ts blockSourceProblem: why f cannot be one of the
+    block's sources, or None."""
+    if f.is_symlink():
+        return 'is a link — a source is a file of the block itself'
+    if not f.is_file() or f.suffix not in ('.c', '.cpp', '.h'):
+        return 'is not a .c, .cpp or .h file — src/ holds only those, flat'
+    own = bid.split('/')[-1]
+    if f.stem != own and not f.stem.startswith(own + '_'):
+        return f'is not named after the block — every source is {own}.<ext> or {own}_<name>.<ext>'
+    return None
+
+
+def check_legacy_i2c(bid: str, where: str, text: str) -> None:
+    # THE LEGACY I2C DRIVER IS GONE, and it must not come back.
+    # driver/i2c.h is end-of-life in IDF 6 and REMOVED in 7, but
+    # that is the smaller reason. The bigger one: a bus created by
+    # i2c_new_master_bus() — which is every bus in this catalog now,
+    # and every bus esp_board_manager creates — cannot be opened by
+    # a legacy consumer, so one block written the old way builds,
+    # links, boots and is silent on the device. There is no mixed
+    # state, which is why this is a hard error and not a warning.
+    # See CLAUDE.md → How an I2C block gets its bus.
+    # An INCLUDE, not a mention: several blocks name the old
+    # header in a comment explaining what they no longer do.
+    if LEGACY_I2C.search(text):
+        err(bid, f'{where} includes the legacy <driver/i2c.h>. '
+                 f'Use <driver/i2c_master.h>: resolve the port with '
+                 f'i2c_master_get_bus_handle(), attach a device with '
+                 f'i2c_master_bus_add_device(), and transfer with '
+                 f'i2c_master_transmit/receive/transmit_receive.')
+
 for bj in sorted(ROOT.glob('code_blocks/*/*/block.yml')):
     rel = bj.parent.relative_to(ROOT / 'code_blocks')
     bid = rel.as_posix()
@@ -150,23 +188,30 @@ for bj in sorted(ROOT.glob('code_blocks/*/*/block.yml')):
             else:
                 slot_names.add(f.stem)
                 slot_text[f.stem] = f.read_text()
-                # THE LEGACY I2C DRIVER IS GONE, and it must not come back.
-                # driver/i2c.h is end-of-life in IDF 6 and REMOVED in 7, but
-                # that is the smaller reason. The bigger one: a bus created by
-                # i2c_new_master_bus() — which is every bus in this catalog now,
-                # and every bus esp_board_manager creates — cannot be opened by
-                # a legacy consumer, so one block written the old way builds,
-                # links, boots and is silent on the device. There is no mixed
-                # state, which is why this is a hard error and not a warning.
-                # See CLAUDE.md → How an I2C block gets its bus.
-                # An INCLUDE, not a mention: several blocks name the old
-                # header in a comment explaining what they no longer do.
-                if re.search(r'^\s*#\s*include\s*[<"]driver/i2c\.h[>"]', slot_text[f.stem], re.M):
-                    err(bid, f'slots/{f.name} includes the legacy <driver/i2c.h>. '
-                             f'Use <driver/i2c_master.h>: resolve the port with '
-                             f'i2c_master_get_bus_handle(), attach a device with '
-                             f'i2c_master_bus_add_device(), and transfer with '
-                             f'i2c_master_transmit/receive/transmit_receive.')
+                check_legacy_i2c(bid, f'slots/{f.name}', slot_text[f.stem])
+
+    # A block's own sources (src/): copied into the generated tree's
+    # components/app_logic/ (.c/.cpp) and its include/ (.h) — see the engine's
+    # BLOCK_SOURCES_DIR. Each file is its own translation unit, so the content
+    # rules below hold per file.
+    src_text: dict[str, str] = {}
+    src = bj.parent / 'src'
+    if src.is_symlink() or (src.exists() and not src.is_dir()):
+        err(bid, "src is not a directory — a block's own sources go in a src/ directory")
+    elif src.exists():
+        if rel.parts[0] in NOT_INSTANCE_FOLDERS:
+            err(bid, 'src/: only a block a product lists as an instance ships sources'
+                     + (' (a framework ships components/)' if rel.parts[0] == 'frameworks' else ''))
+        for f in sorted(src.iterdir()):
+            if f.name.startswith('.'):
+                continue
+            problem = block_source_problem(bid, f)
+            if problem:
+                err(bid, f'src/{f.name} {problem}')
+                continue
+            src_text[f.name] = f.read_text()
+            block_sources.setdefault(f.name.lower(), []).append((bid, f.name))
+            check_legacy_i2c(bid, f'src/{f.name}', src_text[f.name])
 
     # ── FreeRTOS IS NOT TRANSITIVE. ────────────────────────────────────────
     # <driver/i2c.h> used to pull FreeRTOS in (its timeouts are TickType_t) and
@@ -200,6 +245,16 @@ for bj in sorted(ROOT.glob('code_blocks/*/*/block.yml')):
                  f'includes <freertos/task.h>. It is not pulled in transitively; '
                  f'add the include to slots/{fam}_includes.h (each slot family is '
                  f'its own translation unit).')
+    # A source file may get the include through one of its block's own headers.
+    for name, text in sorted(src_text.items()):
+        if not RTOS_SYMS.search(text) or RTOS_INCLUDE.search(text):
+            continue
+        own = re.findall(r'^\s*#\s*include\s*"([^"]+)"', text, re.M)
+        if any(RTOS_INCLUDE.search(src_text.get(h, '')) for h in own):
+            continue
+        err(bid, f'src/{name} uses the FreeRTOS task API but does not include '
+                 f'<freertos/task.h>, itself or through one of the block\'s own headers. '
+                 f'It is not pulled in transitively.')
 
     # ── A NAME ANOTHER FAMILY DECLARES extern MUST HAVE EXTERNAL LINKAGE. ──
     # Each slot family is its own translation unit, so a `static` definition in
@@ -239,9 +294,10 @@ for bj in sorted(ROOT.glob('code_blocks/*/*/block.yml')):
     # deliberately outside the bus contract in both directions.
     # See CLAUDE.md → Shared buses ("Two things this deliberately does NOT do").
     BUS_EXEMPT = {'drivers/display_touch_cst9220', 'drivers/display_touch_ft5x06'}
-    bus_users = sorted(n for n in slot_names if BUS_CALLS.search(slot_text[n]))
+    bus_users = [f'slots/{n}' for n in sorted(slot_names) if BUS_CALLS.search(slot_text[n])] + \
+        [f'src/{n}' for n in sorted(src_text) if BUS_CALLS.search(src_text[n])]
     if bus_users and bid not in BUS_EXEMPT and not (d.get('requires_bus') or d.get('provides_bus')):
-        err(bid, f'slots/{bus_users[0]} performs bus transactions but the block declares '
+        err(bid, f'{bus_users[0]} performs bus transactions but the block declares '
                  f'neither requires_bus: nor provides_bus:. Undeclared, "some other '
                  f'instance configured this port" is convention only — the product '
                  f'builds and the device is silent. See CLAUDE.md → Shared buses.')
@@ -281,14 +337,15 @@ for bj in sorted(ROOT.glob('code_blocks/*/*/block.yml')):
     # that erases NVS itself skips the hook, and a second "factory_reset"
     # console command silently replaces the base console's (esp_console keeps
     # the last registration of a name).
-    for n in sorted(slot_names):
-        code = re.sub(r'/\*.*?\*/|//[^\n]*', '', slot_text[n], flags=re.S)
+    for n, text in [*((f'slots/{s}', slot_text[s]) for s in sorted(slot_names)),
+                    *((f'src/{s}', src_text[s]) for s in sorted(src_text))]:
+        code = re.sub(r'/\*.*?\*/|//[^\n]*', '', text, flags=re.S)
         if re.search(r'\bnvs_flash_erase\s*\(\s*\)', code):
-            err(bid, f'slots/{n} calls nvs_flash_erase() directly: a factory reset is '
+            err(bid, f'{n} calls nvs_flash_erase() directly: a factory reset is '
                      f'app_utils_factory_reset() (app_utils.h), which runs the product\'s '
                      f'app_factory_reset_hook() first.')
         if re.search(r'"factory_reset"', code):
-            err(bid, f'slots/{n} names a "factory_reset" command: the base console already '
+            err(bid, f'{n} names a "factory_reset" command: the base console already '
                      f'registers it, and a second registration replaces the first. A product '
                      f'that clears more defines app_factory_reset_hook() instead.')
 
@@ -296,8 +353,8 @@ for bj in sorted(ROOT.glob('code_blocks/*/*/block.yml')):
     # A second esp_camera_init() in one image is a use-after-free in an ISR that
     # builds, links and boots. The validator refuses two `owns_camera` blocks in
     # a product, and this keeps the declaration from being on the honour system.
-    if re.search(r'\b(?:esp_camera_init|esp_video_init)\s*\(', ''.join(slot_text.values())) and not d.get('owns_camera'):
-        err(bid, 'slots call esp_camera_init() or esp_video_init() but the block does not declare '
+    if re.search(r'\b(?:esp_camera_init|esp_video_init)\s*\(', ''.join([*slot_text.values(), *src_text.values()])) and not d.get('owns_camera'):
+        err(bid, 'slots or src/ call esp_camera_init() or esp_video_init() but the block does not declare '
                  '`owns_camera: true` — the validator cannot refuse a second camera '
                  'it cannot see (owns_camera).')
 
@@ -987,6 +1044,35 @@ for bid in sorted(block_requires):
     if cyc and frozenset(cyc) not in _cycles:
         _cycles.add(frozenset(cyc))
         err(bid, f'requires_blocks cycle: {" → ".join(cyc)}')
+
+# BLOCK SOURCES (src/) land side by side in a generated tree's
+# components/app_logic/, beside what the engine writes there itself
+# (generator.ts APP_LOGIC_GENERATED_FILES) and the base's own files: a name
+# taken twice is one file silently replacing another. A header must also not
+# share a name with any component's public header (the base's, a framework's,
+# one the engine writes), which it would shadow inside app_logic.
+_gen = re.search(r'APP_LOGIC_GENERATED_FILES\s*=\s*\[([^\]]*)\]', (ROOT / 'engine' / 'src' / 'generator.ts').read_text())
+if not _gen:
+    err('engine/src/generator.ts', 'APP_LOGIC_GENERATED_FILES not found — block sources cannot be checked against it')
+_gen_names = [x.strip().strip("'\"") for x in (_gen.group(1).split(',') if _gen else []) if x.strip()]
+_reserved = {n.lower(): f'components/app_logic/{n}' for n in _gen_names}
+_base_logic = ROOT / 'base_firmware' / 'components' / 'app_logic'
+for _d in (_base_logic, _base_logic / 'include'):
+    if _d.is_dir():
+        _reserved.update({f.name.lower(): f.relative_to(ROOT).as_posix() for f in _d.iterdir()})
+for _h in [*ROOT.glob('base_firmware/components/*/include/*.h'),
+           *ROOT.glob('code_blocks/frameworks/*/components/*/include/*.h')]:
+    _reserved.setdefault(_h.name.lower(), _h.relative_to(ROOT).as_posix())
+for _ts in sorted((ROOT / 'engine' / 'src').rglob('*.ts')):
+    for _m in re.finditer(r'components/(\w+)/include/(\w+\.h)\b', _ts.read_text()):
+        _reserved.setdefault(_m.group(2).lower(), f'components/{_m.group(1)}/include/{_m.group(2)} (written by the engine)')
+for _key, owners in sorted(block_sources.items()):
+    bid, name = owners[0]
+    if len(owners) > 1:
+        err(bid, f'src/{name} is also shipped by {", ".join(o for o, _ in owners[1:])}: block sources share '
+                 f'components/app_logic/, so one would replace the other — rename one of them')
+    if _key in _reserved:
+        err(bid, f'src/{name} is a name the generated tree already has ({_reserved[_key]}) — rename it after the block')
 
 # DEPRECATED COMPONENTS: base_firmware/deprecated_components.yml is read by the
 # platform's component tools, so its shape is checked here, and no block may

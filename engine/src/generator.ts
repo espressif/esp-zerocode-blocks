@@ -28,7 +28,7 @@ import {
   missingFrameworksMessage,
   unmetFrameworks,
 } from './types.js'
-import { loadBlock, loadBoardFile, loadProductScenes, type CatalogPaths } from './loader.js'
+import { blockDir, loadBlock, loadBoardFile, loadProductScenes, type CatalogPaths } from './loader.js'
 import { boardProvidesBus, boardsRoot, deviceRequirementMisses, enumByMisses, findBoardDir } from './validator.js'
 import { CHIP_MODULES, normalizeChipTarget, targetMatches } from './hardware.js'
 import { defaultBlockIds, loadBaseDefaults, productKeyLookup } from './defaults.js'
@@ -441,17 +441,19 @@ export async function generate(paths: GeneratorPaths, input: GenerateInput): Pro
       appLogic.buttonRegistryHeader,
     )
   }
+  const blockSources = await copyBlockSources(paths, product, instanceBlocks, chip, outDir)
   // app_logic's CMakeLists globs every .c/.cpp in its directory, so the
-  // per-behavior files (and any file the product adds) need no SRCS edit.
-  // An older base lists its sources instead (SRCS "app_logic.cpp"): the
-  // per-behavior files are added to that list, or they are never compiled.
+  // per-behavior files, the blocks' own sources (and any file the product
+  // adds) need no SRCS edit. An older base lists its sources instead (SRCS
+  // "app_logic.cpp"): those files are added to that list, or they are never
+  // compiled.
   // A base without one (minimal test fixtures) gets the same glob.
   const logicCmakePath = path.join(outDir, 'components/app_logic/CMakeLists.txt')
   if (await fileExists(logicCmakePath)) {
     const listed = /SRCS\s+"app_logic\.cpp"/
     const logicCmake = await fs.readFile(logicCmakePath, 'utf-8')
     if (listed.test(logicCmake)) {
-      const srcs = ['app_logic.cpp', ...appLogic.parts.map(p => p.name)].map(s => `"${s}"`).join(' ')
+      const srcs = ['app_logic.cpp', ...appLogic.parts.map(p => p.name), ...blockSources].map(s => `"${s}"`).join(' ')
       await writeFileMk(logicCmakePath, logicCmake.replace(listed, `SRCS ${srcs}`))
     }
   } else {
@@ -1079,6 +1081,89 @@ endif()
 `
 }
 
+/** A block's own source files — CLAUDE.md → A block's own source files. */
+export const BLOCK_SOURCES_DIR = 'src'
+
+/** Why `name` cannot be one of block `id`'s sources, or null. scripts/check.py
+ *  holds the same rules. */
+export function blockSourceProblem(id: string, name: string, type: 'file' | 'dir' | 'link'): string | null {
+  if (type === 'link') return 'is a link — a source is a file of the block itself'
+  if (type !== 'file' || !['.c', '.cpp', '.h'].includes(path.extname(name))) {
+    return `is not a .c, .cpp or .h file — ${BLOCK_SOURCES_DIR}/ holds only those, flat`
+  }
+  const own = id.split('/').pop()!
+  const stem = name.slice(0, -path.extname(name).length)
+  if (stem !== own && !stem.startsWith(`${own}_`)) {
+    return `is not named after the block — every source is ${own}.<ext> or ${own}_<name>.<ext>`
+  }
+  return null
+}
+
+/** Every file name genAppLogic writes into components/app_logic/ (and its
+ *  include/), whichever of them a product gets. A block source may not take
+ *  one; scripts/check.py reads this list. */
+export const APP_LOGIC_GENERATED_FILES = [
+  'app_logic.cpp', 'zc_behaviors.cpp', 'button_registry.cpp', 'app_button_registry.h',
+  'persist.cpp', 'factory_reset.cpp', 'console.cpp', 'indicator.cpp', 'automation.cpp', 'diagnostics.cpp', 'control.cpp',
+]
+
+/** Copy the sources of every block `product` composes for `chip` into
+ *  components/app_logic/ (.c, .cpp) and its include/ (.h), refusing a name
+ *  another block ships or the tree already holds — app_logic's own files, and
+ *  any component's public header, which a same-named block header would
+ *  shadow inside app_logic. Returns the .c/.cpp names. */
+async function copyBlockSources(
+  paths: CatalogPaths,
+  product: Product,
+  blocks: ReadonlyMap<string, Block>,
+  chip: string,
+  outDir: string,
+): Promise<string[]> {
+  const logicDir = path.join(outDir, 'components/app_logic')
+  const existing = new Map<string, string>()
+  for (const dir of [logicDir, path.join(logicDir, 'include')]) {
+    for (const name of await fs.readdir(dir).catch(() => [] as string[])) {
+      existing.set(name.toLowerCase(), path.relative(outDir, path.join(dir, name)))
+    }
+  }
+  for (const component of await fs.readdir(path.join(outDir, 'components')).catch(() => [] as string[])) {
+    const inc = path.join(outDir, 'components', component, 'include')
+    for (const name of await fs.readdir(inc).catch(() => [] as string[])) {
+      if (name.endsWith('.h')) existing.set(name.toLowerCase(), path.relative(outDir, path.join(inc, name)))
+    }
+  }
+  const taken = new Map<string, string>()
+  const compiled: string[] = []
+  for (const id of new Set(product.instances.map(i => i.block))) {
+    const block = blocks.get(id)
+    if (!block || !targetMatches(block, chip)) continue
+    const srcDir = path.join(blockDir(paths, id), BLOCK_SOURCES_DIR)
+    const st = await fs.lstat(srcDir).catch(() => null)
+    if (!st) continue
+    if (!st.isDirectory()) throw new Error(`${id}: ${BLOCK_SOURCES_DIR} is not a directory — a block's own sources go in a ${BLOCK_SOURCES_DIR}/ directory`)
+    const entries = await fs.readdir(srcDir, { withFileTypes: true })
+    for (const ent of entries.filter(e => !e.name.startsWith('.')).sort((a, b) => a.name.localeCompare(b.name))) {
+      const problem = blockSourceProblem(id, ent.name, ent.isSymbolicLink() ? 'link' : ent.isFile() ? 'file' : 'dir')
+      if (problem) throw new Error(`${id}: ${BLOCK_SOURCES_DIR}/${ent.name} ${problem}`)
+      const ext = path.extname(ent.name)
+      const owner = taken.get(ent.name.toLowerCase())
+      if (owner !== undefined) {
+        throw new Error(`${id} and ${owner} both ship ${BLOCK_SOURCES_DIR}/${ent.name}; block sources share components/app_logic/, so rename one of them`)
+      }
+      const there = existing.get(ent.name.toLowerCase())
+      if (there !== undefined) {
+        throw new Error(`${id} ships ${BLOCK_SOURCES_DIR}/${ent.name}, a name the generated tree already has (${there}) — rename it after the block`)
+      }
+      taken.set(ent.name.toLowerCase(), id)
+      const dst = ext === '.h' ? path.join(logicDir, 'include', ent.name) : path.join(logicDir, ent.name)
+      await fs.mkdir(path.dirname(dst), { recursive: true })
+      await fs.copyFile(path.join(srcDir, ent.name), dst)
+      if (ext !== '.h') compiled.push(ent.name)
+    }
+  }
+  return compiled
+}
+
 /** app_logic's product-owned requirements: product.cmake beside its
  *  CMakeLists sets PRODUCT_PRIV_REQUIRES. The engine never writes that file.
  *  The glob re-runs CMake when it appears in a configured tree. */
@@ -1452,7 +1537,7 @@ int app_button_reset_hold_ms(button_handle_t handle)
 
 /** Map a behavior to a logical app_logic file. Product-specific logic
  *  (endpoints/drivers) and anything uncategorized go to `control`. */
-const LOGIC_CATEGORY_PATTERNS: Array<[RegExp, string]> = [
+export const LOGIC_CATEGORY_PATTERNS: Array<[RegExp, string]> = [
   [/^nvs_persist/, 'persist'],
   [/^factory_reset/, 'factory_reset'],
   [/^console_/, 'console'],
