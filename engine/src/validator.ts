@@ -26,7 +26,7 @@ import { productKeyLookup, unknownExcludes } from './defaults.js'
 import { childOf, plainNameProblem } from './ids.js'
 import { readProduct } from './product.js'
 import { needsInternet, withDefaultsAndRequired } from './requires.js'
-import { checkDeviceDataDecl, collectDeviceData } from './device-data.js'
+import { checkDeviceDataDecl, collectDeviceData, deviceDataFor } from './device-data.js'
 import { networkLenders } from './network.js'
 import { checkFrameRoutes } from './frame-routes.js'
 import { applyFrameworkRules } from './framework-rules.js'
@@ -170,7 +170,7 @@ export function validateBlock(block: Block): ValidationResult {
     }
   }
 
-  for (const message of checkDeviceDataDecl(block)) {
+  for (const message of checkDeviceDataDecl(deviceDataFor(block, 'X'))) {
     errors.push({ level: 'error', ...ctx, message })
   }
 
@@ -808,7 +808,7 @@ export function validateProduct(
   const deviceDataBlocks = [
     ...product.instances.flatMap((i) => {
       const block = blocks.get(i.block)
-      return block ? [{ id: i.block, block }] : []
+      return block ? [{ id: i.block, block: deviceDataFor(block, i.prefix ?? '') }] : []
     }),
     ...[...frameworkBlocks].map(([name, block]) => ({ id: `frameworks/${name}`, block })),
   ]

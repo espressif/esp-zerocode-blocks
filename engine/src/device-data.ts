@@ -133,6 +133,23 @@ function keyProblems(k: DeviceDataKey): string[] {
   return out
 }
 
+/** `block` with `{{prefix_lc}}` filled in in its device data keys and labels:
+ *  what lets two instances of one block each have a value of their own. */
+export function deviceDataFor(block: Block, prefix: string): Block {
+  const keys = block.device_data?.keys
+  if (!Array.isArray(keys)) return block
+  const fill = (v: string): string => typeof v === 'string' ? v.replaceAll('{{prefix_lc}}', prefix.toLowerCase()) : v
+  return {
+    ...block,
+    device_data: {
+      ...block.device_data!,
+      keys: keys.map((k) => k && typeof k === 'object'
+        ? { ...k, key: fill(k.key), ...(k.label !== undefined ? { label: fill(k.label) } : {}) }
+        : k),
+    },
+  }
+}
+
 /** What is wrong with one block's `device_data:` declaration; [] when it is
  *  absent or sound. */
 export function checkDeviceDataDecl(block: Block): string[] {

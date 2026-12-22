@@ -35,7 +35,7 @@ import { defaultBlockIds, loadBaseDefaults, productKeyLookup } from './defaults.
 import { childOf } from './ids.js'
 import { readProduct } from './product.js'
 import { needsInternet, requiredClosure, withDefaultsAndRequired } from './requires.js'
-import { DEVICE_DATA_FILE, type DeviceDataRow, collectDeviceData, deviceDataCsv } from './device-data.js'
+import { DEVICE_DATA_FILE, type DeviceDataRow, collectDeviceData, deviceDataCsv, deviceDataFor } from './device-data.js'
 import {
   collectParamIds,
   collectSlot,
@@ -376,7 +376,7 @@ export async function generate(paths: GeneratorPaths, input: GenerateInput): Pro
   const framesStart: RenderedInstance[] = frameCheck.routes.length ? [framesRendered(frameCheck.routes)] : []
   // Per-component Kconfig choice families the composed blocks declare.
   const families = choiceFamilies(rendered.map(r => r.block))
-  const deviceData = collectDeviceData(rendered.map(r => ({ id: r.block.id, block: r.block })), input.deviceData)
+  const deviceData = collectDeviceData(rendered.map(r => ({ id: r.block.id, block: deviceDataFor(r.block, r.prefix) })), input.deviceData)
   if (deviceData.errors.length > 0) {
     throw new Error(`product '${product.id}' has invalid device data declarations:\n  - ${deviceData.errors.join('\n  - ')}`)
   }

@@ -420,7 +420,8 @@ export function missingFrameworksMessage(blockId: string, missing: string[]): st
 
 /** One value a block's firmware reads from the `fctry` partition. */
 export interface DeviceDataKey {
-  /** NVS key, at most 15 bytes. */
+  /** NVS key, at most 15 bytes. `{{prefix_lc}}` in it (and in the label) is
+   *  the instance's prefix, for a block whose instances each have their own. */
   key: string
   /** `data`: the value is typed in. `file`: the value is a file's bytes
    *  (a certificate, a key). Absent = `data`. */
