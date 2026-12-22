@@ -1,0 +1,62 @@
+description: >-
+  POSTs a body to the owner's own web address each time a param fires: a
+  Zapier, Slack, Discord or ntfy hook, or a home-grown server. The address is
+  device data, entered at flash time, never compiled in; the body is fixed
+  text that can carry the fired value. Needs internet: behaviors/wifi_station,
+  or a framework that brings up Wi-Fi. One instance per address. Compose this
+  instead of writing an HTTP client; a service in code_blocks/services/ is
+  the better fit when the message itself has to change.
+
+# {value} in the body becomes the fired param's value as JSON: a number, or
+# true / false. Only the first one is filled in, and nothing else is.
+#
+# Bind trigger_param to an EVENT (a button's position_param, a param product
+# code fires with app_driver_fire_event): each fire is one POST, a repeat of
+# the same value too. A state param sends on each change, both ways for a
+# bool. A value restored at boot sends nothing.
+#
+# ON NET_CLIENT, one destination and handler per instance, wh.<prefix>
+# (service_client_url.h, which behaviors/http_json_poll shares).
+
+requires_blocks: [behaviors/service_client]
+needs_internet: true
+
+params:
+  trigger_param:
+    type: string
+    required: true
+    description: The param whose every fire sends the POST — APP_DRIVER_PARAM_<NAME>
+  value_kind:
+    type: string
+    default: bool
+    enum: [bool, u8, i16, u16, u32]
+    description: trigger_param's value type
+  body:
+    type: string
+    required: true
+    description: 'The body sent, with at most one {value} in it (e.g. {"text": "The level is {value}"} or plain text)'
+  content_type:
+    type: string
+    default: application/json
+    description: The body's Content-Type
+  durable:
+    type: bool
+    default: false
+    description: Keep an unsent POST on flash through a restart (body up to about 1800 bytes)
+
+param_refs:
+  trigger_param: "{{cfg.value_kind}}"
+
+device_data:
+  namespace: zc_webhook
+  keys:
+    - key: "{{prefix_lc}}_url"
+      encoding: string
+      label: "Webhook URL, starting with https:// ({{prefix_lc}})"
+
+facts:
+  setup: "The owner enters the whole webhook URL (https://..., up to 511 characters) in the flash form; the firmware reads it once at start and never prints it. A spec does not declare it again in its own deviceData. The instance's prefix can be at most 11 characters, because the setting is stored as <prefix>_url."
+  test: "<prefix>-test at the USB serial console sends the POST once with the trigger's current value and prints the outcome and the HTTP status; after 30 s without one it says why the request is still queued."
+  delivery: "A POST made while the network is down waits, up to 16 of them, and is sent when it returns; with durable: true it also survives a restart. One the address refuses (HTTP 4xx) is dropped with a warning in the log; after a 401 or 403 the address is tried again every 15 minutes."
+  limits: "Each instance takes one of the four net_client destinations an image has, shared with http_json_poll, telegram_notify and every service; one too many logs an error at start and sends nothing."
+  fixture: "In fixture mode (net-fixture on) every POST is answered 204 without a network, and no URL is needed."
