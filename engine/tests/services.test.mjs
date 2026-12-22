@@ -587,23 +587,26 @@ test("a document the catalog's service shadows is a warning, once, whatever it h
   assert.deepEqual(g.hosts, ['api.github.com'])
 })
 
-test('a product id is never a path', async () => {
+test('a product id is never a path, and its catalog sample code is copied only on request', async () => {
   const dir = tmp('zc-svc-id-')
   mkdirSync(join(dir, 'evil/app_logic'), { recursive: true })
   writeFileSync(join(dir, 'evil/app_logic/app_logic.cpp'), '#error planted\n')
   writeFileSync(join(dir, 'evil/product.yml'), 'id: evil\n')
   const up = `${'../'.repeat(templatesDir.split('/').length + 1)}${dir.slice(1)}/evil`
   assert.ok(existsSync(join(templatesDir, 'product_configurations', up, 'product.yml')))
-  for (const f of [eng.loadProduct, eng.loadProductText]) await assert.rejects(f(paths, up), /not a catalog product id/)
+  for (const f of [eng.loadProduct, eng.loadProductText, eng.loadProductLogic]) await assert.rejects(f(paths, up), /not a catalog product id/)
   assert.equal(await eng.loadBoardFile(paths, up), null)
   assert.deepEqual(await eng.loadProductScenes(paths, up), [])
   const logic = (o) => readFileSync(join(o, 'components/app_logic/app_logic.cpp'), 'utf8')
-  const gen = async (id) => {
+  const gen = async (id, extra) => {
     const outDir = join(tmp('zc-svc-gen-'), 'tree')
-    await eng.generate(genPaths, { product: prod(['github'], { id }), outDir, chip: 'esp32c6', board: null })
+    await eng.generate(genPaths, { product: prod(['github'], { id }), outDir, chip: 'esp32c6', board: null, ...extra })
     return logic(outDir)
   }
   assert.doesNotMatch(await gen(up), /planted/)
+  await assert.rejects(gen(up, { catalogSample: true }), /not a catalog product id/)
+  assert.doesNotMatch(await gen('github-star-counter'), /REPO_OWNER/)
+  assert.match(await gen('github-star-counter', { catalogSample: true }), /REPO_OWNER/)
 })
 
 test("a URL credential gets what base_url and the longest path leave of the URL", () => {

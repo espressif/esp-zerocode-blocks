@@ -51,6 +51,7 @@ templates/
     services/<id>/service.yml          # an internet service as data
       fixtures/                        #   (SERVICE_SPEC.md)
   product_configurations/<id>/product.yml  # composes code_blocks → a product
+    app_logic/                         # optional, samples only: the product code
   _generated/<id>/                     # generator output (gitignored)
   INVENTORY.md                         # catalog of blocks + products
 ```
@@ -276,8 +277,11 @@ URL, auth, a few flat calls and the values read from their answers — and the
 engine generates its typed C API (`zc_svc_<id>.h`), run by
 `behaviors/service_client` on `behaviors/net_client`. It is not a block.yml:
 `engine/src/service.ts` is its one validator and converter, `check.py` calls
-it. Everything about it is in **`SERVICE_SPEC.md`**.
-A product's own service document is untrusted
+it. Everything about it is in **`SERVICE_SPEC.md`**. A sample product may
+carry its product code in `app_logic/` beside product.yml, written into the
+tree (app_logic.cpp in place of the generated empty one) when `generate()` is
+told `catalogSample: true`, as `scripts/generate.mjs` does — never because a
+product's id is a sample's. A product's own service document is untrusted
 input: `validateService` must refuse, and never throw on, anything that could
 make the generated C more than data (`engine/tests/service-injection.test.mjs`
 plants code in every string of one, `service-fuzz.test.mjs` wrong types).

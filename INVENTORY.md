@@ -608,6 +608,20 @@ Door lock / window covering are state-reporting only until blocks use the
 
 ---
 
+### Internet services (3)
+`discord-doorbell`, `github-star-counter`, `webhook-and-json-poll`
+
+The first two are the samples of `services:` (SERVICE_SPEC.md), framework-less
+on `behaviors/wifi_station`, each with its product code in `app_logic/`.
+`discord-doorbell` posts into a Discord channel on every press of the BOOT
+button (an event; `discord`'s send is durable, so a press made
+offline is posted later). `github-star-counter` reads a repository's stars
+every ten minutes into `APP_DRIVER_PARAM_GITHUB_STARS` (state) beside
+`APP_DRIVER_PARAM_GITHUB_OK`, which tells a failed read from an unchanged
+count. `webhook-and-json-poll` has no service file and no product code: a button
+POSTs to the owner's own webhook and a temperature is read from their own JSON
+URL, both entered at flash time.
+
 ## Services (`code_blocks/services/`, 4)
 
 | service | auth | calls | live-verified |

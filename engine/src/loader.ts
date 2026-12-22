@@ -404,3 +404,24 @@ export async function loadProductScenes(paths: CatalogPaths, productId: string):
   }
   return Promise.all(names.map(async name => ({ name, content: await fs.readFile(path.join(dir, name), 'utf8') })))
 }
+
+/* ── app_logic/ ───────────────────────────────────────────────────────────
+ * A catalog sample may carry the product code a host would write into its
+ * tree: `app_logic/<name>.{c,cpp,h}` beside product.yml. The generator writes
+ * them into components/app_logic/ (headers into include/), app_logic.cpp in
+ * place of the empty one it generates — so a sample shows a whole product,
+ * logic included, and CI builds it. A host product never has them. */
+export const PRODUCT_LOGIC_DIR = 'app_logic'
+
+/** The product code beside a catalog product, in name order; empty when it
+ *  carries none. */
+export async function loadProductLogic(paths: CatalogPaths, productId: string): Promise<ProductScene[]> {
+  const dir = path.join(catalogProductDir(paths, productId), PRODUCT_LOGIC_DIR)
+  let names: string[]
+  try {
+    names = (await fs.readdir(dir)).filter(n => /^[A-Za-z0-9_]+\.(c|cpp|h)$/.test(n)).sort()
+  } catch {
+    return []
+  }
+  return Promise.all(names.map(async name => ({ name, content: await fs.readFile(path.join(dir, name), 'utf8') })))
+}

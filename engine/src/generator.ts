@@ -28,7 +28,7 @@ import {
   missingFrameworksMessage,
   unmetFrameworks,
 } from './types.js'
-import { blockDir, loadBlock, loadBoardFile, loadCatalogServiceDoc, loadProductScenes, type CatalogPaths } from './loader.js'
+import { blockDir, loadBlock, loadBoardFile, loadCatalogServiceDoc, loadProductLogic, loadProductScenes, type CatalogPaths } from './loader.js'
 import { boardProvidesBus, boardsRoot, deviceRequirementMisses, enumByMisses, findBoardDir, networkIssues } from './validator.js'
 import { CHIP_MODULES, normalizeChipTarget, targetMatches } from './hardware.js'
 import { defaultBlockIds, loadBaseDefaults, productKeyLookup } from './defaults.js'
@@ -128,6 +128,11 @@ export interface GenerateInput {
    *  does not have is looked up here. Validated as the catalog's are, with
    *  their device data in `zcp_<id>`. */
   services?: unknown
+  /** True only when `product` IS the catalog product of its id, generated as
+   *  the catalog's sample (scripts/generate.mjs, CI): the product code beside
+   *  its product.yml (app_logic/) is written into the tree. A host never
+   *  sets it — a product copied from a sample keeps the sample's id. */
+  catalogSample?: boolean
 }
 
 export interface GenerateResult {
@@ -471,6 +476,16 @@ export async function generate(catalogPaths: GeneratorPaths, input: GenerateInpu
     )
   }
   const blockSources = await copyBlockSources(paths, product, instanceBlocks, chip, outDir)
+  // A sample's own product code (loader.ts, app_logic/). Only app_logic.cpp
+  // may replace a generated file: the rest are the composition's.
+  for (const f of input.catalogSample ? await loadProductLogic(paths, product.id) : []) {
+    const dst = f.name.endsWith('.h') ? path.join(outDir, 'components/app_logic/include', f.name) : path.join(outDir, 'components/app_logic', f.name)
+    if (f.name !== 'app_logic.cpp' && await fileExists(dst)) {
+      throw new Error(`product '${product.id}': app_logic/${f.name} is a file the composition already writes — rename it`)
+    }
+    await writeFileMk(dst, f.content)
+    if (!f.name.endsWith('.h') && f.name !== 'app_logic.cpp') blockSources.push(f.name)
+  }
   // app_logic's CMakeLists globs every .c/.cpp in its directory, so the
   // per-behavior files, the blocks' own sources (and any file the product
   // adds) need no SRCS edit. An older base lists its sources instead (SRCS
