@@ -27,17 +27,19 @@
 #    remaining third is caught before a release rather than before a merge.
 stages: [validate, build, image]
 
-# Runner selection. `build` is the tag the runners advertise — a job with no
-# tag sits pending forever against a fleet where every runner is tagged, which
-# looks like a hung pipeline rather than a misconfiguration.
+# Runner selection, by what a job needs: pn_light (small and short) and
+# pn_firmware_build (the IDF builds). A job with no tag sits pending forever
+# against a fleet where every runner is tagged, which looks like a hung
+# pipeline rather than a misconfiguration.
 #
 # Set as a DEFAULT rather than per job so a job added later inherits it: the
 # failure mode of the per-job form is that someone adds a job, it never picks up
-# a runner, and nothing says why. image:idf-worker overrides it — building a
-# container needs the docker-in-docker fleet.
+# a runner, and nothing says why. The build jobs override it with
+# pn_firmware_build; image:idf-worker overrides it too — building a container
+# needs the docker-in-docker fleet.
 default:
   tags:
-    - build
+    - pn_light
 
 # ── Tier 1: fast and gating ──────────────────────────────────────────────
 validate:blocks:
@@ -134,6 +136,8 @@ validate:blocks:
 
 build:affected:
   stage: build
+  tags:
+    - pn_firmware_build
   needs: [validate:blocks]
   <<: *build-common
   # An engine/scaffold change runs the FULL framework sweep (~10 real IDF
@@ -204,6 +208,8 @@ build:affected:
 
 build:firmware:
   stage: build
+  tags:
+    - pn_firmware_build
   needs: [validate:blocks]
   <<: *build-common
   script:
