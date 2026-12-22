@@ -30,8 +30,9 @@ import {
 } from './types.js'
 import { loadBlock, loadBoardFile, loadProductScenes, type CatalogPaths } from './loader.js'
 import { boardProvidesBus, boardsRoot, deviceRequirementMisses, enumByMisses, findBoardDir } from './validator.js'
-import { CHIP_MODULES, normalizeChipTarget } from './hardware.js'
-import { loadBaseDefaults, productKeyLookup, withDefaults } from './defaults.js'
+import { CHIP_MODULES, normalizeChipTarget, targetMatches } from './hardware.js'
+import { defaultBlockIds, loadBaseDefaults, productKeyLookup } from './defaults.js'
+import { needsInternet, requiredClosure, withDefaultsAndRequired } from './requires.js'
 import { DEVICE_DATA_FILE, type DeviceDataRow, collectDeviceData, deviceDataCsv } from './device-data.js'
 import {
   collectParamIds,
@@ -184,44 +185,10 @@ export function collectReactions(rendered: RenderedInstance[], frameworks: reado
   return out
 }
 
-/** A block with `target: <chip>` applies ONLY when generating for that chip; a
- *  block with no `target` is chip-agnostic and always applies. Any block kind
- *  may carry it — a driver, behavior, framework or sdkconfig fragment that is
- *  meaningful on one chip only. The chip base blocks
- *  (`sdkconfig-fragments/<chip>`) are the built-in users of this. */
-function targetMatches(block: { target?: string }, chip: string): boolean {
-  return !block.target || normalizeChipTarget(block.target) === chip
-}
-
 /** Public entry point: compose `product`'s blocks and write a firmware tree
  *  to `outDir`. Overwrites whatever is at `outDir`. */
 export async function generate(paths: GeneratorPaths, input: GenerateInput): Promise<GenerateResult> {
   const { outDir } = input
-  // A table named by its path (`partition-tables/2mb`, `.../2mb/partitions.csv`)
-  // means the bundled table of that name: the path is what a product's author
-  // sees in the tree, and resolving it a second time under partition-tables/
-  // made every such product fail on a table that exists.
-  const asGiven = input.product.partition_table
-    ? { ...input.product, partition_table: normalizePartitionTableName(input.product.partition_table) }
-    : { ...input.product }
-  // What the frameworks say about each other (init order, pairing sdkconfig,
-  // their partition table), then the defaults — see framework-rules.ts.
-  const frameworkBlocks = await loadFrameworkBlocks(paths, asGiven.frameworks ?? [])
-  const partitionTables = await loadPartitionTables(paths)
-  const ruled = applyFrameworkRules(asGiven, frameworkBlocks, partitionTables)
-  const baseDefaults = await loadBaseDefaults(paths.baseFirmwareDir)
-  const product = withDefaults(ruled, frameworkBlocks, baseDefaults)
-
-  // The board the user picked, and the bmgr board definition it resolves to.
-  // `bmgrBoard` — not the board file — is what every step below keys off: a
-  // board file whose `bmgr.board` is null (no definition for that hardware
-  // yet) generates the chip-agnostic tree, unchanged.
-  const board = input.board === undefined ? await loadBoardFile(paths, product.id) : input.board
-  // A scene sample's own screens (scenes/*.json beside product.yml); a host
-  // product never has them (its scenes are written into the tree directly).
-  const productScenes = product.ui === 'scene' ? await loadProductScenes(paths, product.id) : []
-  const bmgrBoard = bmgrBoardOf(board)
-
   // The tree is single-chip: only this chip's sdkconfig block is merged into
   // sdkconfig.defaults (see below). Resolve + validate it up front. A board,
   // when given, is the user's hardware pick and must name the same chip.
@@ -240,6 +207,39 @@ export async function generate(paths: GeneratorPaths, input: GenerateInput): Pro
       `unknown chip '${input.chip}' — expected one of [${Object.keys(CHIP_MODULES).join(', ')}]`,
     )
   }
+  // A table named by its path (`partition-tables/2mb`, `.../2mb/partitions.csv`)
+  // means the bundled table of that name: the path is what a product's author
+  // sees in the tree, and resolving it a second time under partition-tables/
+  // made every such product fail on a table that exists.
+  const asGiven = input.product.partition_table
+    ? { ...input.product, partition_table: normalizePartitionTableName(input.product.partition_table) }
+    : { ...input.product }
+  // What the frameworks say about each other (init order, pairing sdkconfig,
+  // their partition table), then the defaults — see framework-rules.ts.
+  const frameworkBlocks = await loadFrameworkBlocks(paths, asGiven.frameworks ?? [])
+  const partitionTables = await loadPartitionTables(paths)
+  const ruled = applyFrameworkRules(asGiven, frameworkBlocks, partitionTables)
+  const baseDefaults = await loadBaseDefaults(paths.baseFirmwareDir)
+  const instanceBlocks = await requiredClosure(
+    [...(ruled.instances ?? []).map(i => i.block), ...defaultBlockIds(ruled, frameworkBlocks, baseDefaults)],
+    id => loadBlock(paths, id).catch(() => undefined),
+  )
+  const composed = withDefaultsAndRequired(ruled, frameworkBlocks, baseDefaults, instanceBlocks, chip)
+  if (composed.problems.length > 0) {
+    throw new Error(`product '${ruled.id}': ${composed.problems.join('; ')}`)
+  }
+  const product = composed.product
+
+  // The board the user picked, and the bmgr board definition it resolves to.
+  // `bmgrBoard` — not the board file — is what every step below keys off: a
+  // board file whose `bmgr.board` is null (no definition for that hardware
+  // yet) generates the chip-agnostic tree, unchanged.
+  const board = input.board === undefined ? await loadBoardFile(paths, product.id) : input.board
+  // A scene sample's own screens (scenes/*.json beside product.yml); a host
+  // product never has them (its scenes are written into the tree directly).
+  const productScenes = product.ui === 'scene' ? await loadProductScenes(paths, product.id) : []
+  const bmgrBoard = bmgrBoardOf(board)
+
   if (board && normalizeChipTarget(board.chip) !== chip) {
     throw new Error(
       `chip mismatch: generate() was asked for '${chip}' but board.yaml selects '${board.chip}'`,
@@ -270,7 +270,7 @@ export async function generate(paths: GeneratorPaths, input: GenerateInput): Pro
   // nothing reaches an internet service from this product.
   const chipFeatures = CHIP_MODULES[chip]?.features ?? []
   if (chipFeatures.includes('thread') && !chipFeatures.includes('wifi')) {
-    const needers = [...new Set(rendered.filter(r => r.block.needs_internet).map(r => r.block.id))]
+    const needers = [...new Set(rendered.filter(r => needsInternet(r.block, instanceBlocks)).map(r => r.block.id))]
     if (needers.length > 0) {
       throw new Error(`product '${product.id}': ${needers.join(', ')} needs internet over Wi-Fi, and ${chip} has no Wi-Fi (Matter on it runs over Thread) — pick a chip with Wi-Fi`)
     }

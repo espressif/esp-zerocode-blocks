@@ -225,3 +225,12 @@ export function chipCapabilities(chip?: string | null): ChipCapabilities | undef
     ...(mod.features.length === 0 && hosted.length > 0 ? { radioVia: 'hosted' as const } : {}),
   }
 }
+
+/** A block with `target: <chip>` applies ONLY when generating for that chip; a
+ *  block with no `target` is chip-agnostic and always applies. Any block kind
+ *  may carry it — a driver, behavior, framework or sdkconfig fragment that is
+ *  meaningful on one chip only. The chip base blocks
+ *  (`sdkconfig-fragments/<chip>`) are the built-in users of this. */
+export function targetMatches(block: { target?: string }, chip: string): boolean {
+  return !block.target || normalizeChipTarget(block.target) === chip
+}

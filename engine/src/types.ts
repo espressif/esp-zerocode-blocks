@@ -341,7 +341,8 @@ export interface Block {
   device_data?: DeviceDataDecl
   /** The block reaches the internet (an HTTPS API) and brings no network of
    *  its own: a product composing it needs a block or framework that
-   *  `provides_internet`. */
+   *  `provides_internet`. A block that requires such a block (requires_blocks,
+   *  transitively) is a needer too, without saying so — needsInternet(). */
   needs_internet?: boolean
   /** The block (or framework) brings up an internet-capable station. */
   provides_internet?: boolean
@@ -359,6 +360,10 @@ export interface Block {
    *  [mqtt]) would otherwise generate nothing. Checked by unmetFrameworks().
    *  A framework inits after the frameworks it requires (applyFrameworkRules). */
   requires_frameworks?: string[]
+  /** Blocks this block cannot work without, by id. The engine adds each one a
+   *  product does not list, before the first instance that needs it — see
+   *  requires.ts. Instance blocks only (not frameworks, tables or fragments). */
+  requires_blocks?: string[]
   /** FRAMEWORK blocks only: frameworks that cannot share a product with this
    *  one (two stacks for one radio, two owners of the microphone). Either side
    *  may declare a pair. Checked by incompatibleFrameworkPairs(), which the

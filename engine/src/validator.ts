@@ -22,7 +22,8 @@ import * as path from 'node:path'
 import { parse as parseYaml } from 'yaml'
 import { chipCapabilities } from './hardware.js'
 import { minTableFlashMb, neededPartitions, normalizePartitionTableName, partitionTableProblem, tableFlashMb, VOICE_BIG_TRANSPORTS, voiceTable16 } from './partitions.js'
-import { productKeyLookup, unknownExcludes, withDefaults } from './defaults.js'
+import { productKeyLookup, unknownExcludes } from './defaults.js'
+import { needsInternet, withDefaultsAndRequired } from './requires.js'
 import { checkDeviceDataDecl, collectDeviceData } from './device-data.js'
 import { networkLenders } from './network.js'
 import { checkFrameRoutes } from './frame-routes.js'
@@ -72,6 +73,9 @@ const VALID_BLOCK_KINDS = [
   'sdkconfig_fragment',
 ]
 
+/** Kinds a product never lists under `instances:`. */
+const NOT_INSTANCE_KINDS: string[] = ['framework', 'partition_table', 'sdkconfig_fragment']
+
 export function validateBlock(block: Block): ValidationResult {
   const errors: ValidationIssue[] = []
   const warnings: ValidationIssue[] = []
@@ -81,6 +85,17 @@ export function validateBlock(block: Block): ValidationResult {
     warnings.push({ level: 'warning', ...ctx, message: 'block has no kind' })
   } else if (!VALID_BLOCK_KINDS.includes(block.kind)) {
     errors.push({ level: 'error', ...ctx, message: `unknown kind '${block.kind}'` })
+  }
+
+  if (block.requires_blocks !== undefined) {
+    const rb = block.requires_blocks as unknown
+    if (!Array.isArray(rb) || rb.length === 0 || rb.some((d) => typeof d !== 'string')) {
+      errors.push({ level: 'error', ...ctx, message: '`requires_blocks:` must be a non-empty list of block ids' })
+    } else if (NOT_INSTANCE_KINDS.includes(block.kind)) {
+      errors.push({ level: 'error', ...ctx, message: `\`requires_blocks:\` is for blocks a product lists as instances, not a ${block.kind}${block.kind === 'framework' ? ' (a framework adds behaviors with `defaults:`)' : ''}` })
+    } else if (rb.includes(block.id)) {
+      errors.push({ level: 'error', ...ctx, message: '`requires_blocks:` names the block itself' })
+    }
   }
 
   if (block.defaults !== undefined) {
@@ -536,7 +551,10 @@ export function networkIssues(
     ...instances.filter((i) => i.block && blocks.get(i.block)?.provides_internet).map((i) => i.block as string),
     ...[...frameworkBlocks].filter(([, b]) => b.provides_internet).map(([n]) => `frameworks/${n}`),
   ]
-  const needers = instances.filter((i) => i.block && blocks.get(i.block)?.needs_internet)
+  const needers = instances.filter((i) => {
+    const block = i.block ? blocks.get(i.block) : undefined
+    return block !== undefined && needsInternet(block, blocks)
+  })
   if (needers.length > 0 && providers.length === 0) {
     const fws = [...blocks.values()].filter((b) => b.kind === 'framework' && b.provides_internet).map((b) => b.id.split('/').pop())
     out.push(
@@ -762,7 +780,9 @@ export function validateProduct(
   }
   // The same normalization the generator applies — see framework-rules.ts.
   const ruledGiven = applyFrameworkRules(given, frameworkBlocks, partitionTablesOf(blocks))
-  const product = withDefaults(ruledGiven, frameworkBlocks, baseDefaults)
+  const composed = withDefaultsAndRequired(ruledGiven, frameworkBlocks, baseDefaults, blocks)
+  for (const message of composed.problems) errors.push({ level: 'error', ...ctx, message })
+  const product = composed.product
 
   if (!product.id) {
     errors.push({ level: 'error', message: 'product is missing required `id:` field' })

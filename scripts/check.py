@@ -12,6 +12,7 @@ What it verifies:
   - every block.yml parses; has a description; no id:/kind: (path-derived)
   - driver_params entries carry a type; params are well-formed
   - slots/ holds only .c/.h files; block dirs aren't empty
+  - requires_blocks: names blocks that exist and may be required, no cycle
   - product.yml instances reference blocks that exist here
   - `- include: <name>` resolves to baselines/<name>.yml
   - ids/dirs line up; assembly (scripts/assemble_blocks.py) succeeds
@@ -55,6 +56,10 @@ def err(where: str, msg: str) -> None:
 
 block_ids: set[str] = set()
 block_targets: dict[str, str] = {}   # block id -> chip it is scoped to (target:)
+block_docs: dict[str, dict] = {}     # block id -> its parsed block.yml
+block_requires: dict[str, list] = {}  # block id -> its requires_blocks
+# Kinds a product never lists as an instance: no requires_blocks.
+NOT_INSTANCE_FOLDERS = {'frameworks', 'partition-tables', 'sdkconfig-fragments'}
 for bj in sorted(ROOT.glob('code_blocks/*/*/block.yml')):
     rel = bj.parent.relative_to(ROOT / 'code_blocks')
     bid = rel.as_posix()
@@ -64,6 +69,7 @@ for bj in sorted(ROOT.glob('code_blocks/*/*/block.yml')):
     except yaml.YAMLError as e:
         err(bid, f'block.yml does not parse: {e}')
         continue
+    block_docs[bid] = d
     if rel.parts[0] not in KINDS:
         err(bid, f'unknown kind folder "{rel.parts[0]}"')
     if 'id' in d or 'kind' in d:
@@ -104,6 +110,17 @@ for bj in sorted(ROOT.glob('code_blocks/*/*/block.yml')):
             err(bid, f'params.{name}.enum_by must be {{ param: <another param>, values: {{ <its value>: [<allowed>, …] }} }}')
         elif other.get('enum') and set(by['values']) - set(other['enum']):
             err(bid, f'params.{name}.enum_by names {sorted(set(by["values"]) - set(other["enum"]))}, which {by["param"]} cannot be')
+    # `requires_blocks: [<kind>/<id>, …]` — blocks the engine adds for this
+    # one; what each may be is checked once every block is read (below).
+    rb = d.get('requires_blocks')
+    if rb is not None:
+        if not (isinstance(rb, list) and rb and all(isinstance(r, str) for r in rb)):
+            err(bid, 'requires_blocks: must be a non-empty list of block ids')
+        elif rel.parts[0] in NOT_INSTANCE_FOLDERS:
+            err(bid, 'requires_blocks: is for blocks a product lists as instances'
+                     + (' (a framework adds behaviors with `defaults:`)' if rel.parts[0] == 'frameworks' else ''))
+        else:
+            block_requires[bid] = rb
     for name, spec in (d.get('driver_params') or {}).items():
         if not isinstance(spec, dict) or 'type' not in spec:
             err(bid, f'driver_param "{name}" needs a type')
@@ -854,22 +871,28 @@ for by in sorted((ROOT / 'code_blocks' / 'frameworks').glob('*/block.yml')):
 # DEFAULTS: base_firmware/defaults.yml and a framework's `defaults:` name
 # blocks every product gets, so each must be a chip-agnostic behavior (or, for a
 # framework, a device type) that needs no cfg.
+def auto_add_problems(bid: str) -> list[str]:
+    """Why the engine cannot add `bid` to a product with no cfg of its own:
+    it must exist, apply on every chip and need no cfg (engine autoAddProblems).
+    What kind it must be is the caller's rule."""
+    if bid not in block_ids:
+        return [f'"{bid}" is not a block']
+    if bid in block_targets:
+        return [f'"{bid}" is for {block_targets[bid]} only']
+    return [f'"{bid}" needs cfg.{name}' for name, spec in (block_docs[bid].get('params') or {}).items()
+            if isinstance(spec, dict) and spec.get('required') and 'default' not in spec]
+
+
 def check_defaults(owner: str, ids) -> None:
     if not isinstance(ids, list) or not all(isinstance(i, str) for i in ids):
         err(owner, 'defaults: must be a list of block ids')
         return
     for bid in ids:
-        if bid not in block_ids:
-            err(owner, f'default "{bid}" is not a block')
-        elif not (bid.startswith('behaviors/') or (owner.startswith('frameworks/') and bid.startswith('device_types/'))):
+        if bid in block_ids and not (bid.startswith('behaviors/') or (owner.startswith('frameworks/') and bid.startswith('device_types/'))):
             err(owner, f'default "{bid}" is not a behavior' + (' or device type' if owner.startswith('frameworks/') else ''))
-        elif bid in block_targets:
-            err(owner, f'default "{bid}" is for {block_targets[bid]} only')
         else:
-            params = (yaml.safe_load((ROOT / 'code_blocks' / bid / 'block.yml').read_text()) or {}).get('params') or {}
-            for name, spec in params.items():
-                if isinstance(spec, dict) and spec.get('required') and 'default' not in spec:
-                    err(owner, f'default "{bid}" needs cfg.{name}')
+            for p in auto_add_problems(bid):
+                err(owner, f'default {p}')
 
 
 base_defaults = ROOT / 'base_firmware' / 'defaults.yml'
@@ -926,6 +949,44 @@ for bd in sorted((ROOT / 'code_blocks' / 'frameworks').iterdir()):
     for pfx in fd.get('board_choice_prefixes') or []:
         if not (isinstance(pfx, str) and pfx.startswith('CONFIG_') and pfx.endswith('_')):
             err(f'frameworks/{bd.name}', f'board_choice_prefixes: "{pfx}" must start with CONFIG_ and end with _ (a choice prefix; * for the varying part)')
+
+# REQUIRES_BLOCKS: the engine adds a required block to every product that
+# composes the block naming it, so a target must be one it can add on its own —
+# the defaults rule (above) plus a kind's own (engine requires.ts REQUIRABLE) —
+# and the requirements must not loop.
+REQUIRABLE = {'behaviors': lambda d: None if d.get('singleton') else 'is not a singleton'}
+for bid, reqs in sorted(block_requires.items()):
+    for r in reqs:
+        kind = r.split('/', 1)[0]
+        if r in block_ids and kind not in REQUIRABLE:
+            err(bid, f'requires_blocks: "{r}" cannot be required ({", ".join(REQUIRABLE)} only)')
+            continue
+        problems = auto_add_problems(r)
+        if not problems:
+            own = REQUIRABLE[kind](block_docs[r])
+            problems = [f'"{r}" {own}'] if own else []
+        for p in problems:
+            err(bid, f'requires_blocks: {p}')
+
+
+def _requires_cycle(start: str):
+    stack = [(start, [start])]
+    while stack:
+        node, path = stack.pop()
+        for nxt in block_requires.get(node, []):
+            if nxt == start:
+                return [*path, nxt]
+            if nxt not in path:
+                stack.append((nxt, [*path, nxt]))
+    return None
+
+
+_cycles: set[frozenset] = set()
+for bid in sorted(block_requires):
+    cyc = _requires_cycle(bid)
+    if cyc and frozenset(cyc) not in _cycles:
+        _cycles.add(frozenset(cyc))
+        err(bid, f'requires_blocks cycle: {" → ".join(cyc)}')
 
 # DEPRECATED COMPONENTS: base_firmware/deprecated_components.yml is read by the
 # platform's component tools, so its shape is checked here, and no block may
