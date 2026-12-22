@@ -369,7 +369,8 @@ that is not a block, a target that cannot be required, and a cycle;
 (`requires_blocks: [behaviors/net_client]`), never its own `esp_http_client`
 task: one task and one TLS session for every service, so two services cost one
 stack, and the queueing, retry, flash and fixture rules hold everywhere. The
-rules are in its `block.yml`, the API in `src/net_client.h`.
+rules are in its `block.yml`, the API in `src/net_client.h`;
+`behaviors/telegram_notify` is the worked example.
 
 ## Shared buses (`provides_bus:` / `requires_bus:`)
 
