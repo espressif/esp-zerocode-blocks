@@ -365,6 +365,12 @@ internet a requirer on another chip would need. `check.py` fails a name
 that is not a block, a target that cannot be required, and a cycle;
 `library.json` carries the field.
 
+**A block that talks to an internet service goes through `behaviors/net_client`**
+(`requires_blocks: [behaviors/net_client]`), never its own `esp_http_client`
+task: one task and one TLS session for every service, so two services cost one
+stack, and the queueing, retry, flash and fixture rules hold everywhere. The
+rules are in its `block.yml`, the API in `src/net_client.h`.
+
 ## Shared buses (`provides_bus:` / `requires_bus:`)
 
 A block that performs I2C (or SPI) transactions against a port it takes as a

@@ -53,9 +53,9 @@ board manager replaces. See CLAUDE.md → Boards (`board.yaml` + `bmgr:`).
 | `driver_statics` | components/app_driver | 33× drivers · 3× peripherals |
 | `espnow_driver_cb_cases` | components/app_espnow (only with espnow) | 2× device_types |
 | `espnow_recv_cases` | components/app_espnow (only with espnow) | 3× device_types |
-| `logic_includes` | components/app_logic | 34× behaviors · 34× drivers |
-| `logic_init` | components/app_logic | 38× behaviors · 34× drivers |
-| `logic_start` | components/app_logic | 1× drivers |
+| `logic_includes` | components/app_logic | 35× behaviors · 34× drivers |
+| `logic_init` | components/app_logic | 39× behaviors · 34× drivers |
+| `logic_start` | components/app_logic | 1× behaviors · 1× drivers |
 | `logic_statics` | components/app_logic | 34× behaviors · 34× drivers |
 | `main_includes` | main/app_main.cpp | 16× frameworks |
 | `main_init` | main/app_main.cpp | 16× frameworks |
