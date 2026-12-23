@@ -143,9 +143,11 @@ function run(cfg, body, board = '') {
   const dir = mkdtempSync(join(tmpdir(), 'zc-imu-'))
   try {
     writeFileSync(join(dir, 'main.cpp'), HARNESS(fill('config_defines.h', cfg), fill('driver_statics.c', cfg), fill('driver_init.c', cfg), body, board))
-    /* An undefined weak function is null on ELF; Mach-O's linker must be told. */
+    /* An undefined weak function is null on ELF; Mach-O's linker must be told.
+     * -Wno-address: the board cases define the function in this file, and GCC
+     * (not clang) then calls the block's null test an error under -Werror. */
     const weak = process.platform === 'darwin' ? ['-Wl,-U,_esp_board_manager_init_device_by_name'] : []
-    execFileSync(CXX, ['-std=c++20', '-Wall', '-Werror', '-Wno-unused-function', '-Wno-unused-but-set-variable', ...weak, '-o', join(dir, 'a.out'), join(dir, 'main.cpp')], { stdio: 'pipe' })
+    execFileSync(CXX, ['-std=c++20', '-Wall', '-Werror', '-Wno-unused-function', '-Wno-unused-but-set-variable', '-Wno-address', ...weak, '-o', join(dir, 'a.out'), join(dir, 'main.cpp')], { stdio: 'pipe' })
     return execFileSync(join(dir, 'a.out'), { encoding: 'utf8' }).trim()
   } finally {
     rmSync(dir, { recursive: true, force: true })
