@@ -13,7 +13,10 @@
     p->publish = {{prefix_lc}}_poll_publish;
     http_json_poll_init(p);
     const uint32_t interval_s = {{cfg.interval_s}};
-    esp_err_t err = app_driver_poll_every({{prefix_lc}}_poll_now, NULL, (interval_s < 10 ? 10 : interval_s) * 1000);
+    /* 10 s at least; and no more than fits in 32 bits of milliseconds, or the
+     * period wraps to a short one and the address is read without a pause. */
+    esp_err_t err = app_driver_poll_every({{prefix_lc}}_poll_now, NULL,
+                                          (interval_s < 10 ? 10 : interval_s > 4000000 ? 4000000 : interval_s) * 1000);
     if (err != ESP_OK) ESP_LOGE(TAG, "{{prefix_lc}}: no timer (%s) - nothing is read", esp_err_to_name(err));
     service_client_add_command("{{prefix_lc}}-test", "Fetch the JSON value once, now", {{prefix_lc}}_poll_test);
 }

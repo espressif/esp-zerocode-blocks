@@ -35,7 +35,7 @@ params:
   interval_s:
     type: int
     default: 300
-    description: Seconds between reads, at least 10 (a smaller value is taken as 10)
+    description: Seconds between reads, 10 to 4000000 (a value outside is taken as the nearer end)
   scale:
     type: float
     default: 1
