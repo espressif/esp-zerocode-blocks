@@ -24,7 +24,7 @@ const SLOTS = join(ROOT, 'code_blocks/behaviors/zc_params_console/slots')
 const fill = (f) => eng.__substituteForTest(readFileSync(join(SLOTS, f), 'utf8'), { prefix: 'ZC', prefix_lc: 'zc', cfg: {} })
 
 const HARNESS = (defines, statics) => String.raw`
-#include <cmath>
+#include <math.h>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>

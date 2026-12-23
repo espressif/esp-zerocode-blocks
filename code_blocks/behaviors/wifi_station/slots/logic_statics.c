@@ -6,12 +6,12 @@ static char s_{{prefix_lc}}_pass[65] = {0};
 static uint32_t s_{{prefix_lc}}_backoff_s = 1;
 static esp_timer_handle_t s_{{prefix_lc}}_retry = NULL;
 
-static void {{prefix_lc}}_apply_config(void)
+static esp_err_t {{prefix_lc}}_apply_config(void)
 {
     wifi_config_t wc = {};
     strlcpy((char *)wc.sta.ssid, s_{{prefix_lc}}_ssid, sizeof(wc.sta.ssid));
     strlcpy((char *)wc.sta.password, s_{{prefix_lc}}_pass, sizeof(wc.sta.password));
-    esp_wifi_set_config(WIFI_IF_STA, &wc);
+    return esp_wifi_set_config(WIFI_IF_STA, &wc);
 }
 
 static void {{prefix_lc}}_retry_cb(void *arg)
@@ -65,9 +65,19 @@ static int {{prefix_lc}}_save(const char *ssid, const char *pass)
     }
     s_{{prefix_lc}}_backoff_s = 1;
     esp_timer_stop(s_{{prefix_lc}}_retry);
-    {{prefix_lc}}_apply_config();
+    /* First: the driver refuses a new config while it is still connecting. */
     esp_wifi_disconnect();
-    esp_wifi_connect();
+    err = {{prefix_lc}}_apply_config();
+    /* An empty name clears the network: there is nothing to join. */
+    if (err == ESP_OK && s_{{prefix_lc}}_ssid[0] != 0) err = esp_wifi_connect();
+    if (err != ESP_OK) {
+        printf("saved, but could not connect now: %s - restart the device to use it\n", esp_err_to_name(err));
+        return 1;
+    }
+    if (s_{{prefix_lc}}_ssid[0] == 0) {
+        printf("saved - no network is set now; the device stays offline until wifi-setup gives it one\n");
+        return 0;
+    }
     printf("saved - connecting to '%s'\n", s_{{prefix_lc}}_ssid);
     return 0;
 }

@@ -105,8 +105,15 @@ test('the washer product generates with the API declared and every source globbe
   assert.match(read('main/idf_component.yml'), /espressif\/json_parser/)
   assert.match(read('sdkconfig.defaults'), /CONFIG_MBEDTLS_GCM_C=y/)
   const control = read('components/app_logic/control.cpp')
-  assert.match(control, /xTaskCreate\(tg_task, "telegram", 10240/)
+  // net_client comes in with it, initialised before it and started once every
+  // service has registered.
+  const init = (name) => control.indexOf(name)
+  assert.ok(init('net_client_init()') >= 0 && init('net_client_init()') < init('telegram_notify_init(&cfg)'), control)
+  assert.match(control, /net_client_start\(\)/)
   assert.match(control, /app_driver_register_solution\("tg_telegram", tg_trigger_cb, NULL\)/)
+  for (const f of ['net_client.c', 'telegram_notify.c', 'include/net_client.h', 'include/telegram_notify.h']) {
+    assert.ok(read(`components/app_logic/${f}`).length > 0, f)
+  }
 })
 
 test('on a chip with Thread and no Wi-Fi, Matter brings no internet: a block that needs it is refused', async (t) => {

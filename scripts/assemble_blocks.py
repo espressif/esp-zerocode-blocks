@@ -140,8 +140,18 @@ def assemble_block(block_dir: pathlib.Path, out_dir: pathlib.Path) -> None:
     # component-level idf_component.yml (components/app_agents/ carries a real
     # IDF manifest with a git dependency; stripping it broke the build with
     # "Failed to resolve component 'agent'").
+    # src/ is copied as check.py and the engine read it: dotfiles skipped, a
+    # link refused (copytree would publish what it points at).
     _root = str(block_dir)
+    _src = block_dir / 'src'
+    if _src.is_symlink() or (_src.exists() and not _src.is_dir()):
+        raise SystemExit(f'{block_dir}: src is not a directory')
+    for f in sorted(_src.iterdir()) if _src.is_dir() else []:
+        if f.is_symlink() and not f.name.startswith('.'):
+            raise SystemExit(f'{block_dir}: src/{f.name} is a link — a source is a file of the block itself')
     def _ignore(src, names):
+        if src == str(_src):
+            return {n for n in names if n.startswith('.')}
         if src != _root:
             return set()
         return {n for n in names if n in ('slots', 'requires.cmake', 'sdkconfig.defaults', 'idf_component.yml')}
@@ -178,6 +188,8 @@ def expand_product(text: str) -> str:
     """Replace `- include: <name>` items with the baseline's instances."""
     def splice(m: re.Match) -> str:
         name = m.group(1).strip()
+        if not re.fullmatch(r'[a-z0-9][a-z0-9_-]*', name):
+            raise SystemExit(f'include: {name!r} is not a baseline name (baselines/<name>.yml)')
         blines = (ROOT / 'baselines' / f'{name}.yml').read_text().split('\n')
         start = blines.index('instances:')
         body = [l for l in blines[start + 1:] if l.strip()]

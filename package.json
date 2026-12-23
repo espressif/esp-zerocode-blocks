@@ -19,7 +19,7 @@
   ],
   "scripts": {
     "build": "tsc -p engine/tsconfig.json",
-    "test": "tsc -p engine/tsconfig.json && node --test engine/tests/",
+    "test": "tsc -p engine/tsconfig.json && node --test engine/tests/*.test.mjs",
     "prepare": "tsc -p engine/tsconfig.json && (git rev-parse --git-dir >/dev/null 2>&1 && git config core.hooksPath scripts/git-hooks || true)"
   },
   "dependencies": {

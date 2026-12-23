@@ -142,6 +142,39 @@ pick_for_block() {
   [ -n "$best" ] && echo "$best"
 }
 
+# The blocks whose requires_blocks names $1, in either YAML list form (a
+# block list indented or not).
+direct_requirers() {
+  local f
+  for f in code_blocks/*/*/block.yml; do
+    awk -v want="$1" '
+      function hit(v) { gsub(/["\047 ]/, "", v); sub(/#.*/, "", v); if (v == want) found = 1 }
+      /^requires_blocks:/ {
+        v = $0; sub(/^requires_blocks:[ ]*/, "", v)
+        if (v ~ /^\[/) { gsub(/[][]/, "", v); n = split(v, a, ","); for (i = 1; i <= n; i++) hit(a[i]); next }
+        inlist = 1; next
+      }
+      inlist && /^[ ]*- / { v = $0; sub(/^[ ]*- */, "", v); hit(v); next }
+      inlist && !/^[ ]*(#.*)?$/ { inlist = 0 }
+      END { exit !found }' "$f" && { f="${f#code_blocks/}"; echo "${f%/block.yml}"; }
+  done
+}
+
+# A block reached only through requires_blocks is in no product.yml: fall back
+# to a product composing a block that requires it, at any depth, nearest first.
+pick_for_block_or_requirer() {
+  local seen=" $1 " queue="$1" blk rep r
+  while [ -n "$queue" ]; do
+    set -- $queue; blk="$1"; shift; queue="$*"
+    rep="$(pick_for_block "$blk")"
+    if [ -n "$rep" ]; then echo "$rep"; return; fi
+    for r in $(direct_requirers "$blk"); do
+      case "$seen" in *" $r "*) continue ;; esac
+      seen="$seen$r "; queue="$queue $r"
+    done
+  done
+}
+
 # A changed product builds itself — its composition is what changed.
 while read -r d; do
   [ -n "$d" ] && [ -d "product_configurations/$d" ] && PICKED="$PICKED $d"
@@ -151,7 +184,7 @@ done < <(echo "$CHANGED" | sed -n 's|^product_configurations/\([^/]*\)/.*|\1|p' 
 # framework's components/<component>/...) is a change to that block.
 while read -r blk; do
   [ -z "$blk" ] && continue
-  rep="$(pick_for_block "$blk")"
+  rep="$(pick_for_block_or_requirer "$blk")"
   [ -n "$rep" ] && PICKED="$PICKED $rep"
 done < <(echo "$CHANGED" | sed -n 's|^code_blocks/\([^/]*/[^/]*\)/.*|\1|p' | sort -u)
 

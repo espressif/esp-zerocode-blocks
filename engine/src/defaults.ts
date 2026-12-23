@@ -64,11 +64,24 @@ export function productKeyLookup(product: Product, fragments: Map<string, Block>
   }
 }
 
-function defaultPrefix(blockId: string, used: Set<string>): string {
+/** The prefix of an instance the engine adds itself (a default, a required
+ *  block): the block's name in upper case, `_2`, `_3`… when taken. */
+export function autoPrefix(blockId: string, used: Set<string>): string {
   const base = (blockId.split('/').pop() ?? blockId).toUpperCase().replace(/[^A-Z0-9_]/g, '_')
   let prefix = base
   for (let n = 2; used.has(prefix); n++) prefix = `${base}_${n}`
   return prefix
+}
+
+/** Why `block` cannot be added to a product with no cfg of its own, or [] —
+ *  it must exist, apply on every chip and need no cfg. What KIND it must be
+ *  is the caller's rule (defaults and requires_blocks differ). */
+export function autoAddProblems(id: string, block: Block | undefined): string[] {
+  if (!block) return [`'${id}' is not a block`]
+  if (block.target) return [`'${id}' is for ${block.target} only`]
+  return Object.entries(block.params ?? {})
+    .filter(([, p]) => p.required && p.default === undefined)
+    .map(([name]) => `'${id}' needs cfg.${name}`)
 }
 
 /** `product` with its defaults appended as ordinary instances (default cfg).
@@ -85,7 +98,7 @@ export function withDefaults(
   const added: Instance[] = []
   for (const id of defaultBlockIds(product, frameworkBlocks, baseDefaults)) {
     if (listed.has(id) || excluded.has(id)) continue
-    const prefix = defaultPrefix(id, used)
+    const prefix = autoPrefix(id, used)
     used.add(prefix)
     added.push({ block: id, prefix, cfg: {} })
   }
@@ -109,15 +122,10 @@ export function validateDefaults(ids: string[], blocks: Map<string, Block>, owne
   const problems: string[] = []
   for (const id of ids) {
     const block = blocks.get(id)
-    if (!block) problems.push(`${owner}: default '${id}' is not a block`)
-    else if (block.kind !== 'behavior' && !(block.kind === 'device_type' && owner.startsWith('frameworks/'))) {
+    if (block && block.kind !== 'behavior' && !(block.kind === 'device_type' && owner.startsWith('frameworks/'))) {
       problems.push(`${owner}: default '${id}' is a ${block.kind}, not a behavior`)
-    }
-    else if (block.target) problems.push(`${owner}: default '${id}' is for ${block.target} only`)
-    else {
-      for (const [name, p] of Object.entries(block.params ?? {})) {
-        if (p.required && p.default === undefined) problems.push(`${owner}: default '${id}' needs cfg.${name}`)
-      }
+    } else {
+      problems.push(...autoAddProblems(id, block).map((p) => `${owner}: default ${p}`))
     }
   }
   return problems

@@ -27,9 +27,9 @@ Catalog of all code_blocks and product_configurations under
 
 | Kind | Count | Contributes |
 |---|---|---|
-| `driver` | 63 | Hardware peripherals — relay, PWM LED, fan, button, I2C sensors, encoder, I2S mic/speaker, etc. |
+| `driver` | 75 | Hardware peripherals — relay, PWM LED, fan, button, I2C sensors, encoder, I2S mic/speaker, etc. |
 | `device_type` | 60 | Cross-framework device types — light, dimmable_light, fan, thermostat, occupancy_sensor, … (per-framework bindings via matter_* slots; rainmaker_* planned) |
-| `behavior` | 44 | Runtime patterns — NVS persistence, OTA, factory reset, LED patterns, console commands, watchdogs, … |
+| `behavior` | 45 | Runtime patterns — NVS persistence, OTA, factory reset, LED patterns, console commands, watchdogs, … |
 | `peripheral` | 7 | Shared bus/unit init — I2C, SPI, OneWire, UART, ADC, GPIO ISR service, PCNT |
 | `framework` | 16 | matter / rainmaker / zigbee / ble_mesh / audio / mqtt / aws_iot / display / vision / ble_hid / espnow / webui / agents / sound / ml / lm — each owns its `app_<framework>/` component |
 | `partition_table` | 5 | 2mb / 4mb / 8mb / 8mb-voice / 16mb-voice partition CSVs |
@@ -87,6 +87,11 @@ is a real archetype, and it is in the CATALOG because those eight sensor
 blocks were in no product at all, so CI compiled none of them. A block nothing
 builds keeps passing every gate right up to the day somebody's product is the
 first to instantiate it.
+
+`aht10-sample` (internal) is where `drivers/aht10` is built: the AHT10 alone
+on its I2C bus, as its manual asks, with its readings logged. The AHT10 has a
+block of its own because `drivers/aht21` (AHT20/AHT21) fails every reading on
+one: another init command, and no CRC byte.
 
 `thread-contact-sensor` is `contact-sensor` carried over **Thread** instead of
 Wi-Fi — same driver and device type, plus `sdkconfig_fragments:
@@ -619,7 +624,8 @@ its product-specific drivers/device types:
 - `behaviors/wifi_disconnect_recovery` — log a Wi-Fi outage; reboot after N seconds offline only when `reboot_after_seconds > 0` (opt-in)
 - `behaviors/wifi_station` — Wi-Fi station for a product with no networking framework: credentials from the console (`wifi-setup` guided, or `wifi-set`) kept in NVS, reconnect with backoff; stands aside when a framework owns Wi-Fi
 - `behaviors/mqtt_republish` — MQTT only: re-sends every entity's current retained state (device types and product entities) every `republish_s` seconds, from the framework's own task; `only_on_schedule: true` holds changes for that schedule (first value and reconnects still at once) — "report every N minutes"; `app_mqtt_set_republish_s()` / `app_mqtt_set_republish_only_on_schedule()` underneath
-- `behaviors/telegram_notify` — Telegram bot messages: `telegram_notify_send()` queues and returns, a TLS task sends, undelivered messages persist in NVS and retry (backoff capped by `max_retry_s`); `telegram_notify_send_keyed()` replaces a waiting message with the same key, and a full queue drops keyed messages first; optional replies (`telegram_notify_on_reply`) with the backlog skipped at boot; chat id learnt with `tg-learn`
+- `behaviors/net_client` — the HTTPS client service blocks share (added by `requires_blocks`; a product lists it only when its own code calls a service no block covers): one task, one TLS session at a time; per-destination queue with keyed coalescing, waiting caps and a rate limit; backoff with jitter and Retry-After; retry / drop / hold / stop by answer; durable requests in NVS (bounded, re-attached at boot); `net-status`; `net-fixture on` for a boot of canned answers
+- `behaviors/telegram_notify` — Telegram bot messages on `net_client`: `telegram_notify_send()` queues and returns, undelivered messages persist in NVS and retry (backoff capped by `max_retry_s`); `telegram_notify_send_keyed()` replaces a waiting message with the same key, and a full queue drops keyed messages first; optional replies (`telegram_notify_on_reply`) with the backlog skipped at boot; chat id learnt with `tg-learn`; an earlier firmware's waiting messages are converted at boot, each once it is on flash
 
 **Status LED + identify**
 - `drivers/status_led` — LED hardware (default GPIO 15)
@@ -785,7 +791,7 @@ npm run build && node scripts/validate.mjs --strict
 
 ## Known gaps
 
-- **More real I2C sensor drivers** (already have sht4x/scd4x/aht21/bh1750/ina219/ds18b20).
+- **More real I2C sensor drivers** (already have sht4x/sht3x/scd4x/aht21/aht10/bh1750/ina219/ds18b20).
   Still missing: bme280 (temp+humidity+pressure), tsl2591 (extended lux),
   mlx90614 (IR thermometer), scd30 (older NDIR CO2).
 - **Capacitive touch button** — needs chip-conditional code (touch_pad

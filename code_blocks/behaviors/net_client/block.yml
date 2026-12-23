@@ -1,0 +1,91 @@
+description: >-
+  The HTTPS client every internet-service block shares
+  (behaviors/telegram_notify): one task that sends one request at a time, a
+  queue per service with keyed replacement and requests kept on flash across
+  restarts, backoff with Retry-After, a rate limit, and a fixture mode
+  for tests. A service block requires it (requires_blocks) and the engine adds
+  it for that block. Product code that must call a service no block covers
+  lists behaviors/net_client among its instances and submits through
+  net_client.h instead of using esp_http_client.
+
+# The rules, here and nowhere else (src/net_client.h says what each field
+# and call means; the facts below say it to the owner).
+#
+# A DESTINATION is registered once at init with a stable id, an https base URL
+# (never a secret), a rate limit (min_interval_ms between two requests' starts,
+# after coalescing), a cap on waiting requests, fixed headers and an auth
+# callback that adds the credential just before each attempt (a header, a path
+# prefix such as /bot<token>, a query value). With no credential, or one that
+# cannot be sent as it is, the destination waits for net_client_kick().
+#
+# A HANDLER is registered by id, not by pointer, so a request kept on flash
+# finds its handler again after a restart; a request whose destination or
+# handler is not registered again by start is erased with a log line.
+#
+# A REQUEST names its destination, method, path, body, handler and its queue
+# policy: key (per destination and handler at most one in flight and one
+# waiting, the newer replacing the waiting one), durable, long_poll (delay_ms),
+# once. Its path starts with '/' or, where the base URL plus the
+# auth prefix is the whole resource (a webhook), is a query alone
+# ("?wait=true"). The finished URL is checked just before it is sent: over
+# NET_CLIENT_TARGET_MAX bytes after the host, or not printable ASCII, it is
+# dropped (or held, when the credential is at fault), never retried. Submit
+# never blocks on the network or on flash; it fails at once (ESP_ERR_NO_MEM)
+# when the destination already has max_waiting requests, or the handler's own
+# cap (the request in flight counts) is reached and it does not evict.
+#
+# CALLBACKS (auth, classify, prepare, on_result) run on the task with no
+# net_client lock held, so they may submit, kick and ask pending; every
+# service waits while one runs, so none may block.
+#
+# AN ANSWER is classified per destination (default: 2xx done; 408, 429, 5xx
+# retry; 401/403 stop; any other 4xx drop). RETRY backs the destination off (5
+# s doubling to backoff_max_s, up to a fifth less at random, or exactly the
+# Retry-After asked for, a day at most); a long poll backs off on its own and
+# never holds the sends back. HOLD holds that handler's requests and STOP the
+# whole destination, the ones waiting and any queued later, in order, for
+# stop_retry_s or until net_client_kick(). A kick that lands during an attempt
+# wins over the hold that attempt ends in: it is tried again a second later. A
+# request answered with a retry 8 times (429 excluded) is dropped, and a
+# `once` request's first failure is its last. A network failure is retried and
+# never counts. The handler sees every failed attempt (final = false) and the
+# final outcome, with the HTTP status, and NET_CLIENT_NETWORK apart from
+# NET_CLIENT_REJECTED.
+#
+# A LONG POLL is sent only when no other request is ready. One that becomes
+# ready while it waits for its answer waits behind it, up to its timeout_ms.
+# A request's timeout is for connecting, sending and the start of its answer
+# each, and for the whole of the answer once it has started.
+#
+# DURABLE requests are written to the default NVS partition by the task before
+# they are sent: at most 32, 16 KB together, and never into the last quarter
+# of the partition's entries (64 at least), which are left to the rest of the
+# firmware. Each is written once: one that cannot be is sent all the same,
+# from RAM. A record this firmware cannot read (damaged, a
+# later version) is erased; one that cannot be read for a moment is tried
+# again. A factory reset erases them with everything else.
+#
+# FIXTURE MODE covers one whole boot: net-fixture on restarts the device, and
+# until the next restart each request is answered by the first of its
+# destination's fixtures that matches, with no network. The records on flash
+# are not read, written or erased meanwhile, and are sent after. A handler
+# stores nothing it learns while net_client_fixture_mode() is true.
+
+singleton: true
+needs_internet: true
+wraps: [esp_http_client_init, esp_http_client_open, esp_http_client_perform]
+
+cmake_priv_requires:
+  app_logic: [esp_http_client, esp-tls, mbedtls, esp_netif, esp_event, esp_timer, nvs_flash, console]
+
+console_commands:
+  - "net-status"
+  - "net-fixture on"
+
+facts:
+  task: "All network work runs on one net_client task, one request and one TLS session at a time; a service's handler and its callbacks run on that task, so a product decision made there goes through app_driver_run_serialized()."
+  delivery: "Requests wait while the network is down and are retried after it returns: 5 s, then twice as long up to a minute, or as long as the service asks (a day at most). A refused credential holds that service until it is set again, trying it every 15 minutes unless the service says otherwise."
+  restarts: "Requests a service keeps across restarts (a notification) are stored on flash: at most 32 and 16 KB together, never in the last quarter of the partition; one there is no room for is sent all the same, and lost if the device restarts first. An interactive one (a button press) is never kept."
+  status: "net-status at the console shows each service the device talks to: requests waiting, the last answer (HTTP status, or no answer), and when the next try is."
+  testing: "net-fixture on at the console restarts the device with canned answers in place of the network, until the next restart: a request its service has a canned answer for gets it, any other fails as with no network, and no rate limit applies. Requests kept on flash are left alone, and are sent after; nothing a canned answer says is saved."
+  privacy: "Credentials are added to each request just before it is sent; they never appear in the log, at the console or in requests kept on flash. ESP-IDF's HTTP client, which can print a URL and headers, is silenced."
