@@ -29,3 +29,22 @@ test('telegram_notify: every read and write of s_tg_last holds the lock', () => 
   })
   assert.deepEqual(bare, [])
 })
+
+// Update ids are per bot, and Telegram restarts them at random after a quiet
+// week: the newest update's id can be BELOW the stored offset. The two reads
+// of the newest update (the skip at boot, tg-learn) must take it anyway, or
+// the device asks for an offset the bot never reaches and reads no reply
+// again. Structural, as above.
+test('telegram_notify: the newest update moves the reply offset down as well as up', () => {
+  const body = (name) => {
+    const at = src.indexOf(`static ${name}`)
+    assert.ok(at >= 0, name)
+    return src.slice(at, src.indexOf('\n}\n', at))
+  }
+  assert.match(body('void tg_put_offset(int64_t next)'), /if \(next == s_offset\) return;/)
+  assert.doesNotMatch(body('void tg_set_offset_newest(int64_t next)'), /[<>]/)
+  const poll = body('bool tg_read_poll(')
+  assert.match(poll, /u\.found && \(s_is_skip \|\| u\.update_id >= s_offset\)/)
+  assert.equal(poll.match(/if \(s_is_skip\) tg_set_offset_newest\(/g)?.length, 2)
+  assert.match(src, /tg_set_chat\(u\.chat\);[\s\S]{0,120}tg_set_offset_newest\(u\.update_id \+ 1\);/)
+})

@@ -195,11 +195,26 @@ static esp_err_t tg_set_token(const char *token)
     return ESP_OK;
 }
 
-static void tg_set_offset(int64_t next)
+static void tg_put_offset(int64_t next)
 {
-    if (next <= s_offset) return;
+    if (next == s_offset) return;
     s_offset = next;
     if (!net_client_fixture_mode()) tg_save_i64("offset", next);
+}
+
+/* Past an update read in order: never back. */
+static void tg_set_offset(int64_t next)
+{
+    if (next > s_offset) tg_put_offset(next);
+}
+
+/* Past the NEWEST update the bot has (the skip at boot, tg-learn): down as
+ * well as up. Update ids are per bot and Telegram restarts them at random
+ * after a quiet week, so the stored offset can be above every id the bot will
+ * give again; kept there, no reply would ever be read. */
+static void tg_set_offset_newest(int64_t next)
+{
+    tg_put_offset(next);
 }
 
 /* The last outcome, for tg-status: written on the net_client task, read by
@@ -555,14 +570,16 @@ static bool tg_read_poll(const net_client_result_t *r)
     int64_t id = 0;
     if (r->truncated) {
         if (!tg_scan_update_id(r->body, &id)) return false;
-        tg_set_offset(id + 1);
+        if (s_is_skip) tg_set_offset_newest(id + 1);
+        else tg_set_offset(id + 1);
         if (!s_is_skip) ESP_LOGW(TAG, "telegram: a reply too long to read was skipped");
         return true;
     }
     tg_update_t u;
     if (!tg_parse_update(r->body, r->body_len, &u)) return false;
-    if (u.found && u.update_id >= s_offset) {
-        tg_set_offset(u.update_id + 1);
+    if (u.found && (s_is_skip || u.update_id >= s_offset)) {
+        if (s_is_skip) tg_set_offset_newest(u.update_id + 1);
+        else tg_set_offset(u.update_id + 1);
         int64_t chat = 0;
         tg_lock();
         telegram_notify_reply_cb_t cb = s_tg_reply_cb;
@@ -645,7 +662,7 @@ static void tg_learn_result(const net_client_result_t *r, void *ctx)
         } else {
             tg_set_chat(u.chat);
             /* That message (a /start, a hello) is setup, never a reply. */
-            tg_set_offset(u.update_id + 1);
+            tg_set_offset_newest(u.update_id + 1);
             s_skipped = true;
             snprintf(line, sizeof(line), "tg-learn: chat %s saved - messages now go there", chat_s);
         }
