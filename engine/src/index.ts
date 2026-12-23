@@ -7,11 +7,15 @@
 // deps (chipCapabilities is vendored) so it runs standalone in this repo AND is
 // consumed by the ZeroCode platform via a pinned git dependency.
 export * from './types.js'
+export * from './ids.js'
+export * from './plain.js'
+export * from './product.js'
 export * from './loader.js'
 export * from './validator.js'
 export * from './generator.js'
 export * from './early-build.js'
 export * from './defaults.js'
+export * from './requires.js'
 export * from './device-data.js'
 export * from './frame-routes.js'
 export * from './network.js'

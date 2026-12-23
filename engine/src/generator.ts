@@ -28,10 +28,13 @@ import {
   missingFrameworksMessage,
   unmetFrameworks,
 } from './types.js'
-import { loadBlock, loadBoardFile, loadProductScenes, type CatalogPaths } from './loader.js'
-import { boardProvidesBus, boardsRoot, deviceRequirementMisses, enumByMisses, findBoardDir } from './validator.js'
-import { CHIP_MODULES, normalizeChipTarget } from './hardware.js'
-import { loadBaseDefaults, productKeyLookup, withDefaults } from './defaults.js'
+import { blockDir, loadBlock, loadBoardFile, loadProductScenes, type CatalogPaths } from './loader.js'
+import { boardProvidesBus, boardsRoot, deviceRequirementMisses, enumByMisses, findBoardDir, networkIssues } from './validator.js'
+import { CHIP_MODULES, normalizeChipTarget, targetMatches } from './hardware.js'
+import { defaultBlockIds, loadBaseDefaults, productKeyLookup } from './defaults.js'
+import { childOf } from './ids.js'
+import { readProduct } from './product.js'
+import { needsInternet, requiredClosure, withDefaultsAndRequired } from './requires.js'
 import { DEVICE_DATA_FILE, type DeviceDataRow, collectDeviceData, deviceDataCsv } from './device-data.js'
 import {
   collectParamIds,
@@ -184,44 +187,12 @@ export function collectReactions(rendered: RenderedInstance[], frameworks: reado
   return out
 }
 
-/** A block with `target: <chip>` applies ONLY when generating for that chip; a
- *  block with no `target` is chip-agnostic and always applies. Any block kind
- *  may carry it — a driver, behavior, framework or sdkconfig fragment that is
- *  meaningful on one chip only. The chip base blocks
- *  (`sdkconfig-fragments/<chip>`) are the built-in users of this. */
-function targetMatches(block: { target?: string }, chip: string): boolean {
-  return !block.target || normalizeChipTarget(block.target) === chip
-}
-
 /** Public entry point: compose `product`'s blocks and write a firmware tree
  *  to `outDir`. Overwrites whatever is at `outDir`. */
 export async function generate(paths: GeneratorPaths, input: GenerateInput): Promise<GenerateResult> {
   const { outDir } = input
-  // A table named by its path (`partition-tables/2mb`, `.../2mb/partitions.csv`)
-  // means the bundled table of that name: the path is what a product's author
-  // sees in the tree, and resolving it a second time under partition-tables/
-  // made every such product fail on a table that exists.
-  const asGiven = input.product.partition_table
-    ? { ...input.product, partition_table: normalizePartitionTableName(input.product.partition_table) }
-    : { ...input.product }
-  // What the frameworks say about each other (init order, pairing sdkconfig,
-  // their partition table), then the defaults — see framework-rules.ts.
-  const frameworkBlocks = await loadFrameworkBlocks(paths, asGiven.frameworks ?? [])
-  const partitionTables = await loadPartitionTables(paths)
-  const ruled = applyFrameworkRules(asGiven, frameworkBlocks, partitionTables)
-  const baseDefaults = await loadBaseDefaults(paths.baseFirmwareDir)
-  const product = withDefaults(ruled, frameworkBlocks, baseDefaults)
-
-  // The board the user picked, and the bmgr board definition it resolves to.
-  // `bmgrBoard` — not the board file — is what every step below keys off: a
-  // board file whose `bmgr.board` is null (no definition for that hardware
-  // yet) generates the chip-agnostic tree, unchanged.
-  const board = input.board === undefined ? await loadBoardFile(paths, product.id) : input.board
-  // A scene sample's own screens (scenes/*.json beside product.yml); a host
-  // product never has them (its scenes are written into the tree directly).
-  const productScenes = product.ui === 'scene' ? await loadProductScenes(paths, product.id) : []
-  const bmgrBoard = bmgrBoardOf(board)
-
+  const read = readProduct(input.product, input.board)
+  if (!read.product) throw new Error(`the product cannot be read: ${read.problems.join('; ')}`)
   // The tree is single-chip: only this chip's sdkconfig block is merged into
   // sdkconfig.defaults (see below). Resolve + validate it up front. A board,
   // when given, is the user's hardware pick and must name the same chip.
@@ -240,6 +211,39 @@ export async function generate(paths: GeneratorPaths, input: GenerateInput): Pro
       `unknown chip '${input.chip}' — expected one of [${Object.keys(CHIP_MODULES).join(', ')}]`,
     )
   }
+  // A table named by its path (`partition-tables/2mb`, `.../2mb/partitions.csv`)
+  // means the bundled table of that name: the path is what a product's author
+  // sees in the tree, and resolving it a second time under partition-tables/
+  // made every such product fail on a table that exists.
+  const asGiven = read.product.partition_table
+    ? { ...read.product, partition_table: normalizePartitionTableName(read.product.partition_table) }
+    : { ...read.product }
+  // What the frameworks say about each other (init order, pairing sdkconfig,
+  // their partition table), then the defaults — see framework-rules.ts.
+  const frameworkBlocks = await loadFrameworkBlocks(paths, asGiven.frameworks ?? [])
+  const partitionTables = await loadPartitionTables(paths)
+  const ruled = applyFrameworkRules(asGiven, frameworkBlocks, partitionTables)
+  const baseDefaults = await loadBaseDefaults(paths.baseFirmwareDir)
+  const instanceBlocks = await requiredClosure(
+    [...(ruled.instances ?? []).map(i => i.block), ...defaultBlockIds(ruled, frameworkBlocks, baseDefaults)],
+    id => loadBlock(paths, id).catch(() => undefined),
+  )
+  const composed = withDefaultsAndRequired(ruled, frameworkBlocks, baseDefaults, instanceBlocks, chip)
+  if (composed.problems.length > 0) {
+    throw new Error(`product '${ruled.id}': ${composed.problems.join('; ')}`)
+  }
+  const product = composed.product
+
+  // The board the user picked, and the bmgr board definition it resolves to.
+  // `bmgrBoard` — not the board file — is what every step below keys off: a
+  // board file whose `bmgr.board` is null (no definition for that hardware
+  // yet) generates the chip-agnostic tree, unchanged.
+  const board = input.board === undefined ? await loadBoardFile(paths, product.id) : input.board
+  // A scene sample's own screens (scenes/*.json beside product.yml); a host
+  // product never has them (its scenes are written into the tree directly).
+  const productScenes = product.ui === 'scene' ? await loadProductScenes(paths, product.id) : []
+  const bmgrBoard = bmgrBoardOf(board)
+
   if (board && normalizeChipTarget(board.chip) !== chip) {
     throw new Error(
       `chip mismatch: generate() was asked for '${chip}' but board.yaml selects '${board.chip}'`,
@@ -270,11 +274,16 @@ export async function generate(paths: GeneratorPaths, input: GenerateInput): Pro
   // nothing reaches an internet service from this product.
   const chipFeatures = CHIP_MODULES[chip]?.features ?? []
   if (chipFeatures.includes('thread') && !chipFeatures.includes('wifi')) {
-    const needers = [...new Set(rendered.filter(r => r.block.needs_internet).map(r => r.block.id))]
+    const needers = [...new Set(rendered.filter(r => needsInternet(r.block, instanceBlocks)).map(r => r.block.id))]
     if (needers.length > 0) {
       throw new Error(`product '${product.id}': ${needers.join(', ')} needs internet over Wi-Fi, and ${chip} has no Wi-Fi (Matter on it runs over Thread) — pick a chip with Wi-Fi`)
     }
   }
+  // No network, or a singleton twice: as the validator refuses them, for a
+  // host that generates without it, over what applies on this chip.
+  const applied = (product.instances ?? []).filter(i => targetMatches(instanceBlocks.get(i.block) ?? {}, chip))
+  const offline = networkIssues(applied, instanceBlocks, frameworkBlocks)
+  if (offline.length > 0) throw new Error(`product '${product.id}': ${offline.join('; ')}`)
   // A block's declared framework requirements, checked here as well as in the
   // validator because a host may generate without validating — and unchecked,
   // the first sign is CMake's "Failed to resolve component", or a camera
@@ -377,7 +386,7 @@ export async function generate(paths: GeneratorPaths, input: GenerateInput): Pro
   const features = await detectCatalogFeatures(paths.baseFirmwareDir, paths.templatesDir)
 
   for (const r of frameworkRendered) {
-    const blockComponentsDir = path.join(paths.templatesDir, 'code_blocks', r.block.id, 'components')
+    const blockComponentsDir = path.join(blockDir(paths, r.block.id), 'components')
     if (await fileExists(blockComponentsDir)) {
       await copyTree(blockComponentsDir, path.join(outDir, 'components'))
     }
@@ -395,7 +404,7 @@ export async function generate(paths: GeneratorPaths, input: GenerateInput): Pro
   for (const r of frameworkRendered) {
     const name = r.block.id.split('/').pop() as string
     for (const hook of FRAMEWORK_CMAKE_HOOKS) {
-      const src = path.join(paths.templatesDir, 'code_blocks', r.block.id, 'cmake', hook)
+      const src = path.join(blockDir(paths, r.block.id), 'cmake', hook)
       if (await fileExists(src)) {
         await writeFileMk(path.join(outDir, 'cmake', 'frameworks', name, hook), await fs.readFile(src, 'utf8'))
       }
@@ -404,7 +413,7 @@ export async function generate(paths: GeneratorPaths, input: GenerateInput): Pro
 
   await writeFileMk(
     path.join(outDir, 'components/app_driver/include/app_driver_types.h'),
-    genAppDriverTypesH(rendered, input.product.params ?? {}),
+    genAppDriverTypesH(rendered, read.product.params ?? {}),
   )
   await writeFileMk(
     path.join(outDir, 'components/app_config/include/app_config.h'),
@@ -417,7 +426,7 @@ export async function generate(paths: GeneratorPaths, input: GenerateInput): Pro
   const hasDeviceTypes = rendered.some(r => r.block.kind === 'device_type')
   const glueCtx: FrameworkContext = {
     rendered, features, hasDeviceTypes, product, chip,
-    productParams: input.product.params ?? {},
+    productParams: read.product.params ?? {},
     boardExtras, bmgrBoard, boardFacts, productScenes,
   }
   for (const fw of FRAMEWORK_GLUE) {
@@ -441,17 +450,19 @@ export async function generate(paths: GeneratorPaths, input: GenerateInput): Pro
       appLogic.buttonRegistryHeader,
     )
   }
+  const blockSources = await copyBlockSources(paths, product, instanceBlocks, chip, outDir)
   // app_logic's CMakeLists globs every .c/.cpp in its directory, so the
-  // per-behavior files (and any file the product adds) need no SRCS edit.
-  // An older base lists its sources instead (SRCS "app_logic.cpp"): the
-  // per-behavior files are added to that list, or they are never compiled.
+  // per-behavior files, the blocks' own sources (and any file the product
+  // adds) need no SRCS edit. An older base lists its sources instead (SRCS
+  // "app_logic.cpp"): those files are added to that list, or they are never
+  // compiled.
   // A base without one (minimal test fixtures) gets the same glob.
   const logicCmakePath = path.join(outDir, 'components/app_logic/CMakeLists.txt')
   if (await fileExists(logicCmakePath)) {
     const listed = /SRCS\s+"app_logic\.cpp"/
     const logicCmake = await fs.readFile(logicCmakePath, 'utf-8')
     if (listed.test(logicCmake)) {
-      const srcs = ['app_logic.cpp', ...appLogic.parts.map(p => p.name)].map(s => `"${s}"`).join(' ')
+      const srcs = ['app_logic.cpp', ...appLogic.parts.map(p => p.name), ...blockSources].map(s => `"${s}"`).join(' ')
       await writeFileMk(logicCmakePath, logicCmake.replace(listed, `SRCS ${srcs}`))
     }
   } else {
@@ -591,7 +602,7 @@ export async function generate(paths: GeneratorPaths, input: GenerateInput): Pro
   // once instead of twice with a load-order tiebreak.
   if (boardFacts?.flashBytes) {
     const csvPath = product.partition_table
-      ? path.join(paths.templatesDir, 'code_blocks', 'partition-tables', product.partition_table, 'partitions.csv')
+      ? partitionTableFile(paths, product.partition_table)
       : path.join(paths.baseFirmwareDir, 'partitions.csv')
     let csv = ''
     try { csv = await fs.readFile(csvPath, 'utf-8') } catch { /* copy below reports a missing table */ }
@@ -621,13 +632,7 @@ export async function generate(paths: GeneratorPaths, input: GenerateInput): Pro
   // framework keys below (and per-chip, where choice symbols are decided).
   const partitionSdkconfig: Record<string, string> = {}
   if (product.partition_table) {
-    const ptSrc = path.join(
-      paths.templatesDir,
-      'code_blocks',
-      'partition-tables',
-      product.partition_table,
-      'partitions.csv',
-    )
+    const ptSrc = partitionTableFile(paths, product.partition_table)
     const ptDst = path.join(outDir, 'partitions.csv')
     try {
       await fs.copyFile(ptSrc, ptDst)
@@ -1079,6 +1084,89 @@ endif()
 `
 }
 
+/** A block's own source files — CLAUDE.md → A block's own source files. */
+export const BLOCK_SOURCES_DIR = 'src'
+
+/** Why `name` cannot be one of block `id`'s sources, or null. scripts/check.py
+ *  holds the same rules. */
+export function blockSourceProblem(id: string, name: string, type: 'file' | 'dir' | 'link'): string | null {
+  if (type === 'link') return 'is a link — a source is a file of the block itself'
+  if (type !== 'file' || !['.c', '.cpp', '.h'].includes(path.extname(name))) {
+    return `is not a .c, .cpp or .h file — ${BLOCK_SOURCES_DIR}/ holds only those, flat`
+  }
+  const own = id.split('/').pop()!
+  const stem = name.slice(0, -path.extname(name).length)
+  if (stem !== own && !stem.startsWith(`${own}_`)) {
+    return `is not named after the block — every source is ${own}.<ext> or ${own}_<name>.<ext>`
+  }
+  return null
+}
+
+/** Every file name genAppLogic writes into components/app_logic/ (and its
+ *  include/), whichever of them a product gets. A block source may not take
+ *  one; scripts/check.py reads this list. */
+export const APP_LOGIC_GENERATED_FILES = [
+  'app_logic.cpp', 'zc_behaviors.cpp', 'button_registry.cpp', 'app_button_registry.h',
+  'persist.cpp', 'factory_reset.cpp', 'console.cpp', 'indicator.cpp', 'automation.cpp', 'diagnostics.cpp', 'control.cpp',
+]
+
+/** Copy the sources of every block `product` composes for `chip` into
+ *  components/app_logic/ (.c, .cpp) and its include/ (.h), refusing a name
+ *  another block ships or the tree already holds — app_logic's own files, and
+ *  any component's public header, which a same-named block header would
+ *  shadow inside app_logic. Returns the .c/.cpp names. */
+async function copyBlockSources(
+  paths: CatalogPaths,
+  product: Product,
+  blocks: ReadonlyMap<string, Block>,
+  chip: string,
+  outDir: string,
+): Promise<string[]> {
+  const logicDir = path.join(outDir, 'components/app_logic')
+  const existing = new Map<string, string>()
+  for (const dir of [logicDir, path.join(logicDir, 'include')]) {
+    for (const name of await fs.readdir(dir).catch(() => [] as string[])) {
+      existing.set(name.toLowerCase(), path.relative(outDir, path.join(dir, name)))
+    }
+  }
+  for (const component of await fs.readdir(path.join(outDir, 'components')).catch(() => [] as string[])) {
+    const inc = path.join(outDir, 'components', component, 'include')
+    for (const name of await fs.readdir(inc).catch(() => [] as string[])) {
+      if (name.endsWith('.h')) existing.set(name.toLowerCase(), path.relative(outDir, path.join(inc, name)))
+    }
+  }
+  const taken = new Map<string, string>()
+  const compiled: string[] = []
+  for (const id of new Set(product.instances.map(i => i.block))) {
+    const block = blocks.get(id)
+    if (!block || !targetMatches(block, chip)) continue
+    const srcDir = path.join(blockDir(paths, id), BLOCK_SOURCES_DIR)
+    const st = await fs.lstat(srcDir).catch(() => null)
+    if (!st) continue
+    if (!st.isDirectory()) throw new Error(`${id}: ${BLOCK_SOURCES_DIR} is not a directory — a block's own sources go in a ${BLOCK_SOURCES_DIR}/ directory`)
+    const entries = await fs.readdir(srcDir, { withFileTypes: true })
+    for (const ent of entries.filter(e => !e.name.startsWith('.')).sort((a, b) => a.name.localeCompare(b.name))) {
+      const problem = blockSourceProblem(id, ent.name, ent.isSymbolicLink() ? 'link' : ent.isFile() ? 'file' : 'dir')
+      if (problem) throw new Error(`${id}: ${BLOCK_SOURCES_DIR}/${ent.name} ${problem}`)
+      const ext = path.extname(ent.name)
+      const owner = taken.get(ent.name.toLowerCase())
+      if (owner !== undefined) {
+        throw new Error(`${id} and ${owner} both ship ${BLOCK_SOURCES_DIR}/${ent.name}; block sources share components/app_logic/, so rename one of them`)
+      }
+      const there = existing.get(ent.name.toLowerCase())
+      if (there !== undefined) {
+        throw new Error(`${id} ships ${BLOCK_SOURCES_DIR}/${ent.name}, a name the generated tree already has (${there}) — rename it after the block`)
+      }
+      taken.set(ent.name.toLowerCase(), id)
+      const dst = ext === '.h' ? path.join(logicDir, 'include', ent.name) : path.join(logicDir, ent.name)
+      await fs.mkdir(path.dirname(dst), { recursive: true })
+      await fs.copyFile(path.join(srcDir, ent.name), dst)
+      if (ext !== '.h') compiled.push(ent.name)
+    }
+  }
+  return compiled
+}
+
 /** app_logic's product-owned requirements: product.cmake beside its
  *  CMakeLists sets PRODUCT_PRIV_REQUIRES. The engine never writes that file.
  *  The glob re-runs CMake when it appears in a configured tree. */
@@ -1452,7 +1540,7 @@ int app_button_reset_hold_ms(button_handle_t handle)
 
 /** Map a behavior to a logical app_logic file. Product-specific logic
  *  (endpoints/drivers) and anything uncategorized go to `control`. */
-const LOGIC_CATEGORY_PATTERNS: Array<[RegExp, string]> = [
+export const LOGIC_CATEGORY_PATTERNS: Array<[RegExp, string]> = [
   [/^nvs_persist/, 'persist'],
   [/^factory_reset/, 'factory_reset'],
   [/^console_/, 'console'],
@@ -2106,6 +2194,10 @@ export function partitionTableEnd(csv: string): number {
   return end
 }
 
+function partitionTableFile(paths: CatalogPaths, name: string): string {
+  return path.join(childOf(path.join(paths.templatesDir, 'code_blocks', 'partition-tables'), 'partition table', name), 'partitions.csv')
+}
+
 /** The bundled partition-table blocks by name — what partitions.ts matches
  *  framework needs against. */
 export async function loadPartitionTables(paths: GeneratorPaths): Promise<Map<string, Block>> {
@@ -2133,7 +2225,7 @@ async function largestFittingTable(paths: GeneratorPaths, flashBytes: number): P
   let best: { name: string; end: number } | null = null
   for (const name of await bundledPartitionTables(paths)) {
     let csv = ''
-    try { csv = await fs.readFile(path.join(paths.templatesDir, 'code_blocks', 'partition-tables', name, 'partitions.csv'), 'utf-8') } catch { continue }
+    try { csv = await fs.readFile(partitionTableFile(paths, name), 'utf-8') } catch { continue }
     const end = partitionTableEnd(csv)
     if (end > 0 && end <= flashBytes && (!best || end > best.end)) best = { name, end }
   }

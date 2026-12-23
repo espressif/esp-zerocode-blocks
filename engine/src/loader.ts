@@ -24,6 +24,7 @@ import {
   DIR_TO_BLOCK_KIND,
   BLOCK_KIND_DIRS,
 } from './types.js'
+import { LOCAL_BLOCK_PREFIX, assertInside, blockIdProblem, childOf, plainNameProblem } from './ids.js'
 
 export interface CatalogPaths {
   /** Absolute path to firmware/templates/. */
@@ -32,9 +33,6 @@ export interface CatalogPaths {
    *  as `<localBlocksDir>/<name>/block.yml` (the block declares its own kind). */
   localBlocksDir?: string
 }
-
-/** Prefix marking a block ref as product-local rather than catalog. */
-export const LOCAL_BLOCK_PREFIX = 'local/'
 
 export function blocksDir(paths: CatalogPaths): string {
   return path.join(paths.templatesDir, 'code_blocks')
@@ -45,21 +43,37 @@ export function productsDir(paths: CatalogPaths): string {
 }
 
 function blockFile(paths: CatalogPaths, blockId: string): string {
-  if (blockId.startsWith(LOCAL_BLOCK_PREFIX)) {
+  const bad = blockIdProblem(blockId)
+  if (bad) throw new Error(bad)
+  const [dir, name] = blockId.split('/') as [string, string]
+  if (`${dir}/` === LOCAL_BLOCK_PREFIX) {
     if (!paths.localBlocksDir) {
       throw new Error(
         `block '${blockId}' is product-local but no localBlocksDir is configured`,
       )
     }
-    return path.join(paths.localBlocksDir, blockId.slice(LOCAL_BLOCK_PREFIX.length), 'block.yml')
+    return path.join(childOf(paths.localBlocksDir, 'block', name), 'block.yml')
   }
-  return path.join(blocksDir(paths), blockId, 'block.yml')
+  return path.join(childOf(path.join(blocksDir(paths), dir), 'block', name), 'block.yml')
+}
+
+/** The directory holding a block's block.yml. */
+export function blockDir(paths: CatalogPaths, blockId: string): string {
+  return path.dirname(blockFile(paths, blockId))
 }
 
 /** Load a block by its id (`<kind-plural>/<name>`, or `local/<name>`). */
 export async function loadBlock(paths: CatalogPaths, blockId: string): Promise<Block> {
-  const text = await fs.readFile(blockFile(paths, blockId), 'utf-8')
-  return parseYaml(text) as Block
+  const file = blockFile(paths, blockId)
+  if (blockId.startsWith(LOCAL_BLOCK_PREFIX)) return loadLocalBlock(paths.localBlocksDir!, file, blockId)
+  return parseYaml(await fs.readFile(file, 'utf-8')) as Block
+}
+
+/** A product's own block. Its directory is the product's, so a link out of
+ *  it is refused, and its id is where it is, not what its file says. */
+async function loadLocalBlock(root: string, file: string, id: string): Promise<Block> {
+  await assertInside(root, file)
+  return { ...(parseYaml(await fs.readFile(file, 'utf-8')) as Block), id }
 }
 
 /** Read raw block.yml text for the given id. */
@@ -67,16 +81,32 @@ export async function loadBlockText(paths: CatalogPaths, blockId: string): Promi
   return fs.readFile(blockFile(paths, blockId), 'utf-8')
 }
 
+/** What a catalog product's id is, and so its directory's name. An id of
+ *  any other shape never becomes a path. */
+export const CATALOG_PRODUCT_ID = /^[a-z0-9][a-z0-9_-]{0,63}$/
+
+/** The catalog directory of product `productId`, or null for an id that
+ *  cannot be one. */
+function productDir(paths: CatalogPaths, productId: unknown): string | null {
+  return typeof productId === 'string' && CATALOG_PRODUCT_ID.test(productId) ? childOf(productsDir(paths), 'product', productId) : null
+}
+
+function catalogProductDir(paths: CatalogPaths, productId: unknown): string {
+  const dir = productDir(paths, productId)
+  if (dir === null) throw new Error(`'${String(productId)}' is not a catalog product id (lowercase letters, digits, - and _)`)
+  return dir
+}
+
 /** Load a product_configuration by id. */
 export async function loadProduct(paths: CatalogPaths, productId: string): Promise<Product> {
-  const file = path.join(productsDir(paths), productId, 'product.yml')
+  const file = path.join(catalogProductDir(paths, productId), 'product.yml')
   const text = await fs.readFile(file, 'utf-8')
   return parseYaml(text) as Product
 }
 
 /** Read raw product.yml text. */
 export async function loadProductText(paths: CatalogPaths, productId: string): Promise<string> {
-  const file = path.join(productsDir(paths), productId, 'product.yml')
+  const file = path.join(catalogProductDir(paths, productId), 'product.yml')
   return fs.readFile(file, 'utf-8')
 }
 
@@ -140,6 +170,8 @@ export function parseBoardYaml(text: string, where = 'board.yaml'): BoardFile {
         `(got ${JSON.stringify(b.resolved_from)})`,
       )
     }
+    const bad = b.board ? plainNameProblem('board', b.board) : null
+    if (bad) throw new Error(`${where}: bmgr.board ${bad}`)
     board.bmgr = {
       board: (b.board as string | null) || null,
       resolved_from: b.resolved_from as BoardResolution,
@@ -154,7 +186,9 @@ export async function loadBoardFile(
   paths: CatalogPaths,
   productId: string,
 ): Promise<BoardFile | null> {
-  const file = path.join(productsDir(paths), productId, BOARD_FILE)
+  const dir = productDir(paths, productId)
+  if (dir === null) return null
+  const file = path.join(dir, BOARD_FILE)
   let text: string
   try {
     text = await fs.readFile(file, 'utf-8')
@@ -213,13 +247,12 @@ export async function listAllBlocks(
       // no local blocks — fine
     }
     for (const name of names) {
-      const file = path.join(paths.localBlocksDir, name, 'block.yml')
+      const id = `${LOCAL_BLOCK_PREFIX}${name}`
       try {
-        const text = await fs.readFile(file, 'utf-8')
-        const block = parseYaml(text) as Block
+        const block = await loadLocalBlock(paths.localBlocksDir, blockFile(paths, id), id)
         // Skip entries whose declared kind isn't a known block kind.
         if (!block.kind || !(block.kind in BLOCK_KIND_DIRS)) continue
-        out.push({ id: `${LOCAL_BLOCK_PREFIX}${name}`, kind: block.kind, block })
+        out.push({ id, kind: block.kind, block })
       } catch {
         // ignore non-block entries
       }
@@ -271,7 +304,9 @@ export interface ProductScene {
 /** The scene files beside a catalog product's product.yml, in name order;
  *  empty when the product carries none. */
 export async function loadProductScenes(paths: CatalogPaths, productId: string): Promise<ProductScene[]> {
-  const dir = path.join(productsDir(paths), productId, SCENES_DIR)
+  const pdir = productDir(paths, productId)
+  if (pdir === null) return []
+  const dir = path.join(pdir, SCENES_DIR)
   let names: string[]
   try {
     names = (await fs.readdir(dir)).filter(n => n.endsWith('.json')).sort()

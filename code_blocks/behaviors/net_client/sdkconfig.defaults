@@ -1,0 +1,6 @@
+# Service hosts negotiate AES-GCM (api.telegram.org among them); a framework
+# trimming mbedTLS must not remove it.
+CONFIG_MBEDTLS_GCM_C="y"
+CONFIG_MBEDTLS_CERTIFICATE_BUNDLE="y"
+# Google's roots arrive signed by a GlobalSign root the bundle has dropped.
+CONFIG_MBEDTLS_CERTIFICATE_BUNDLE_CROSS_SIGNED_VERIFY="y"

@@ -22,7 +22,10 @@ import * as path from 'node:path'
 import { parse as parseYaml } from 'yaml'
 import { chipCapabilities } from './hardware.js'
 import { minTableFlashMb, neededPartitions, normalizePartitionTableName, partitionTableProblem, tableFlashMb, VOICE_BIG_TRANSPORTS, voiceTable16 } from './partitions.js'
-import { productKeyLookup, unknownExcludes, withDefaults } from './defaults.js'
+import { productKeyLookup, unknownExcludes } from './defaults.js'
+import { childOf, plainNameProblem } from './ids.js'
+import { readProduct } from './product.js'
+import { needsInternet, withDefaultsAndRequired } from './requires.js'
 import { checkDeviceDataDecl, collectDeviceData } from './device-data.js'
 import { networkLenders } from './network.js'
 import { checkFrameRoutes } from './frame-routes.js'
@@ -72,6 +75,9 @@ const VALID_BLOCK_KINDS = [
   'sdkconfig_fragment',
 ]
 
+/** Kinds a product never lists under `instances:`. */
+const NOT_INSTANCE_KINDS: string[] = ['framework', 'partition_table', 'sdkconfig_fragment']
+
 export function validateBlock(block: Block): ValidationResult {
   const errors: ValidationIssue[] = []
   const warnings: ValidationIssue[] = []
@@ -81,6 +87,17 @@ export function validateBlock(block: Block): ValidationResult {
     warnings.push({ level: 'warning', ...ctx, message: 'block has no kind' })
   } else if (!VALID_BLOCK_KINDS.includes(block.kind)) {
     errors.push({ level: 'error', ...ctx, message: `unknown kind '${block.kind}'` })
+  }
+
+  if (block.requires_blocks !== undefined) {
+    const rb = block.requires_blocks as unknown
+    if (!Array.isArray(rb) || rb.length === 0 || rb.some((d) => typeof d !== 'string')) {
+      errors.push({ level: 'error', ...ctx, message: '`requires_blocks:` must be a non-empty list of block ids' })
+    } else if (NOT_INSTANCE_KINDS.includes(block.kind)) {
+      errors.push({ level: 'error', ...ctx, message: `\`requires_blocks:\` is for blocks a product lists as instances, not a ${block.kind}${block.kind === 'framework' ? ' (a framework adds behaviors with `defaults:`)' : ''}` })
+    } else if (rb.includes(block.id)) {
+      errors.push({ level: 'error', ...ctx, message: '`requires_blocks:` names the block itself' })
+    }
   }
 
   if (block.defaults !== undefined) {
@@ -276,8 +293,9 @@ export function boardsRoot(opts: BoardCheckOptions = {}): string {
 
 /** Absolute path of <board>'s directory inside the packs under `root`, or null. */
 export function findBoardDir(root: string, board: string): string | null {
-  const direct = path.join(root, board, 'board_info.yaml')
-  if (fs.existsSync(direct)) return path.join(root, board)
+  if (plainNameProblem('board', board) !== null) return null
+  const own = childOf(root, 'board', board)
+  if (fs.existsSync(path.join(own, 'board_info.yaml'))) return own
   let packs: string[]
   try {
     // statSync, not the Dirent's isDirectory(): a pack root is commonly a
@@ -292,7 +310,7 @@ export function findBoardDir(root: string, board: string): string | null {
     return null
   }
   for (const pack of packs) {
-    const cand = path.join(root, pack, board)
+    const cand = childOf(path.join(root, pack), 'board', board)
     if (fs.existsSync(path.join(cand, 'board_info.yaml'))) return cand
   }
   return null
@@ -536,7 +554,10 @@ export function networkIssues(
     ...instances.filter((i) => i.block && blocks.get(i.block)?.provides_internet).map((i) => i.block as string),
     ...[...frameworkBlocks].filter(([, b]) => b.provides_internet).map(([n]) => `frameworks/${n}`),
   ]
-  const needers = instances.filter((i) => i.block && blocks.get(i.block)?.needs_internet)
+  const needers = instances.filter((i) => {
+    const block = i.block ? blocks.get(i.block) : undefined
+    return block !== undefined && needsInternet(block, blocks)
+  })
   if (needers.length > 0 && providers.length === 0) {
     const fws = [...blocks.values()].filter((b) => b.kind === 'framework' && b.provides_internet).map((b) => b.id.split('/').pop())
     out.push(
@@ -710,12 +731,15 @@ export function unknownProductKeys(given: Product): string[] {
 }
 
 export function validateProduct(
-  given: Product,
+  document: Product,
   blocks: Map<string, Block>,
   boardOpts: BoardCheckOptions = {},
 ): ValidationResult {
   const errors: ValidationIssue[] = []
   const warnings: ValidationIssue[] = []
+  const read = readProduct(document, boardOpts.board)
+  if (!read.product) return { errors: read.problems.map((message) => ({ level: 'error' as const, message })), warnings }
+  const given = read.product
   const ctx = { product: given.id }
 
   for (const key of unknownProductKeys(given)) {
@@ -755,6 +779,14 @@ export function validateProduct(
   for (const name of given.frameworks ?? []) {
     const fw = blocks.get(`frameworks/${name}`)
     if (fw) frameworkBlocks.set(name, fw)
+    else errors.push({ level: 'error', ...ctx, message: `frameworks: '${name}' is not a framework in the catalog` })
+  }
+  for (const name of given.sdkconfig_fragments ?? []) {
+    if (!blocks.has(`sdkconfig-fragments/${name}`)) errors.push({ level: 'error', ...ctx, message: `sdkconfig_fragments: '${name}' is not a fragment in the catalog` })
+  }
+  const table = given.partition_table === undefined ? undefined : normalizePartitionTableName(given.partition_table)
+  if (table !== undefined && !blocks.has(`partition-tables/${table}`)) {
+    errors.push({ level: 'error', ...ctx, message: `partition_table: '${table}' is not a table in the catalog` })
   }
   const baseDefaults = boardOpts.baseDefaults ?? []
   for (const id of unknownExcludes(given, frameworkBlocks, baseDefaults)) {
@@ -762,11 +794,10 @@ export function validateProduct(
   }
   // The same normalization the generator applies — see framework-rules.ts.
   const ruledGiven = applyFrameworkRules(given, frameworkBlocks, partitionTablesOf(blocks))
-  const product = withDefaults(ruledGiven, frameworkBlocks, baseDefaults)
+  const composed = withDefaultsAndRequired(ruledGiven, frameworkBlocks, baseDefaults, blocks)
+  for (const message of composed.problems) errors.push({ level: 'error', ...ctx, message })
+  const product = composed.product
 
-  if (!product.id) {
-    errors.push({ level: 'error', message: 'product is missing required `id:` field' })
-  }
   if (!product.instances || product.instances.length === 0) {
     errors.push({ level: 'error', ...ctx, message: 'product has no instances' })
     return { errors, warnings }

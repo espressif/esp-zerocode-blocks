@@ -16,7 +16,7 @@ Output shape:
   {
     "blocks":    [ {id, name, category, description,      # id = "<category>/<name>"
                     params, driver_params, slots,
-                    requires_frameworks?,
+                    requires_frameworks?, requires_blocks?,
                     idf_components} ],
     "templates": [ {id, name, description, keywords, frameworks, blocks} ],
     "models":    [ {id, description, source, symbol, size_bytes, license,
@@ -99,6 +99,8 @@ def build() -> dict:
             # Frameworks a product must compose for this block to work at all —
             # the one composition rule an agent cannot infer from the slot names.
             **({'requires_frameworks': meta['requires_frameworks']} if meta.get('requires_frameworks') else {}),
+            # Blocks the engine adds for this one: a composer need not list them.
+            **({'requires_blocks': meta['requires_blocks']} if meta.get('requires_blocks') else {}),
             # An image has one camera; an agent must not compose two owners.
             **({'owns_camera': True} if meta.get('owns_camera') else {}),
         })

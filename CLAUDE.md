@@ -15,7 +15,8 @@
 > **Authoring format (in esp-zerocode-blocks):** `block.yml` carries
 > description + `params:` (knobs) + `driver_params:` (param-bus
 > connections; replaces `param_refs`) — no `id:`/`kind:` (derived from
-> path). Slot code lives in `slots/<name>.c|.h`; build needs in sidecar
+> path). Slot code lives in `slots/<name>.c|.h`, whole source files in
+> `src/` (see **A block's own source files**); build needs in sidecar
 > files (`requires.cmake`, `sdkconfig.defaults`, `idf_component.yml`).
 > Products may pull shared instance groups from `baselines/` via
 > `- include: <name>` items. `scripts/assemble_blocks.py` expands
@@ -37,6 +38,7 @@ templates/
     behaviors/<id>/block.yml           # runtime patterns (NVS persist,
                                        #   OTA, factory reset, LED
                                        #   patterns, console cmds, …)
+      src/                             # optional: its own source files
     frameworks/<id>/                   # matter, rainmaker, zigbee, ble_mesh, …
       block.yml
       components/app_<id>/             # per-framework component sources
@@ -91,6 +93,10 @@ Other product.yml fields:
 
 **Before writing a product component, look for a block.** Most "glue" is
 composition now: a button toggling a mode is `board_button.target_param`.
+
+Every id in product.yml and board.yaml (a block, framework, fragment, table,
+board) becomes a directory name, so the validator and the generator refuse one
+that is not a plain name before anything is loaded (`engine/src/ids.ts`).
 
 **A product.yml NEVER names a board.** The catalog says what a product DOES;
 what hardware it runs on is a property of a user's product, and lives in a
@@ -303,10 +309,11 @@ Beyond slots, a block can also contribute:
 | `facts` | Any block: what it gives the owner and cannot do, as `key: "one sentence"` (snake_case keys, 400 characters at most — `check.py`). A framework's are copied into every product's seed; any block's ride its `get_template` answer, so a spec states them instead of guessing (a sleeping sensor's battery life, a framework's offline behaviour). |
 | `device_data` | Any block: the per-device values its firmware reads from the `fctry` NVS partition — `{ namespace, keys: [{ key, type: data\|file, encoding, default?, label?, required?, source?, generate? }] }` (`engine/src/device-data.ts`). A key with `source: generated` is the flash form's to MINT rather than ask for (`generate: hex4 | hex8 | hex16 | hex32`; data/string, required, no default): the pairing code `behaviors/zc_identity` declares. The CSV carries `source,generate` columns for it. A declaration, never a value: `default` is only a non-secret pre-fill and a `file` key has none. The generator merges every block's keys, then the product's own (`generate()`'s `deviceData` input — the platform passes the keys its spec declares, under the namespace `zc_app`, which no block may use), into `device_data.csv` at the tree root: an `nvs_partition_gen` CSV with blank values, written only when there are keys. The platform builds its flash form from it and writes the entered values to `fctry` in the browser. Two blocks may share a key only by declaring it identically — anything else fails validation. |
 | `interface` | Any block whose firmware creates something a PHONE drives: what it looks like to the phone, declared (never parsed from the slots) — `rainmaker: { device: "{{cfg.label}}" \| "*" (or `device_of: "{{cfg.device}}"`, the prefix of the earlier instance whose device the params go on), params: [{ id, label, type, access, ui?, min?, max?, unit?, suggest?, param (the RainMaker param id the slot creates), rmaker_type?, section? }], events: [{ id, label, on_param }] }`, and on a framework block `services: [{ name, params }]`. The platform derives every build's `artifacts/interface.json` (zc-interface/1) from these; the contract is esp-zerocode-ai `docs/contracts/device-app-contract.md`. `check.py` checks the shape and that an event names a param the same block declares. |
-| `needs_internet` / `provides_internet` | A block that talks to an internet service and brings no network (`behaviors/telegram_notify`) says `needs_internet: true`; a block or framework that brings up a station says `provides_internet: true` (`behaviors/wifi_station`, matter, rainmaker, mqtt, agents, aws_iot). The validator refuses a product with a needer and no provider, and warns on a provider behavior beside a framework that brings up its station in its own init (matter, rainmaker, mqtt, agents: it stands aside at run time). It refuses a provider behavior beside aws_iot alone (aws_iot defers to a station already up, so its own network setup would configure nothing), beside espnow, and beside webui alone (its own access point). `generate()` refuses a needer on a chip with Thread and no Wi-Fi (esp32h2). |
+| `needs_internet` / `provides_internet` | A block that talks to an internet service and brings no network (`behaviors/telegram_notify`) says `needs_internet: true`; a block or framework that brings up a station says `provides_internet: true` (`behaviors/wifi_station`, matter, rainmaker, mqtt, agents, aws_iot). The validator refuses a product with a needer and no provider, and warns on a provider behavior beside a framework that brings up its station in its own init (matter, rainmaker, mqtt, agents: it stands aside at run time). It refuses a provider behavior beside aws_iot alone (aws_iot defers to a station already up, so its own network setup would configure nothing), beside espnow, and beside webui alone (its own access point). `generate()` refuses a needer on a chip with Thread and no Wi-Fi (esp32h2). A block that requires a needer (`requires_blocks`, transitively) counts as one too, so these errors name the block the product lists and not only the one the engine added for it. |
 | `singleton` | At most one instance per product (the block owns fixed C symbols or the radio). Checked by the validator. |
 | `replaces` / `replaces_note` | Block ids this block took over when they were removed. A product still listing one is refused with this block named instead of a bare "unknown block", and told `replaces_note` (a migration note) or else this block's description; `check.py` fails a name that is still a block. |
 | `requires_frameworks` | Every framework the block cannot work without, on any kind of block — a block whose code lives entirely in a framework's slots (`behaviors/mqtt_republish`: `[mqtt]`), or a framework that links another's component (`frameworks/webrtc`: `[vision]`). The validator and the generator refuse a product missing one, naming what to add; `check.py` checks each name is a framework — see below |
+| `requires_blocks` | Blocks the engine adds for this one, by id (`[behaviors/<id>, …]`), before the first instance that needs it — see below |
 | `incompatible_frameworks` / `incompatible_reasons` | Framework blocks only: frameworks that cannot share a product with this one, and optionally why (`{ <framework>: <sentence> }`, said in the refusal). Either side may declare a pair. The lists must match esp-zerocode-ai `profiles.ts` `incompatibleWith`; nothing compares them yet. If they disagree, the platform's picker refuses a pair early and the engine refuses it late, at `apply_template`. |
 | `partitions` / `provides_partitions` | A framework lists the partitions it needs (`audio`: `[model]`); a partition table lists the ones its `partitions.csv` has (`check.py` holds the two together, and `BASE_PARTITIONS` in `engine/src/partitions.ts` to `base_firmware/partitions.csv`). The validator and the generator refuse a product whose table, or the base layout when it names none, lacks a needed partition, and name the smallest bundled table that has them. |
 | `reacts` | What the block DOES when a param it dispatches on changes, per slot family: `driver` (`driver_apply_cases`), `ble_hid`, `espnow`, `ble_mesh`, `zigbee_action` (their `*_cases` slot) → one sentence, `{{cfg.<param>}}` placeholders allowed (an unset optional one reads as its key name). `generate()` returns it as `reactions` with the params the slot dispatches on (its `case` labels or `param_id ==` tests), for the families the product consumes, so whoever writes the product code knows that writing the param is the whole action and never sends, drives or plays it a second time. `check.py` requires it for every such slot that dispatches (`case` labels, `param_id ==` or `callback_id ==`), refuses a family with no slot and a placeholder that is not a declared param. |
@@ -332,6 +339,38 @@ states WHICH frameworks, not their order; a block whose order matters says so in
 its description; the engine orders frameworks itself (framework rules, and
 `network:` — a framework riding another's network inits after it). `check.py` fails a name that is not a framework, and
 `library.json` carries the field so a composing agent sees it.
+
+**`requires_blocks:` is a block another block cannot work without, added for
+it.** A product composing the requirer gets each required block it does not
+list placed right BEFORE the first instance that needs it (instance order is
+init order), the required block's own requirements before it, once however
+many instances need it — under the prefix a default gets (the block name
+uppercased, `_2` when taken) and with no cfg, so it shows up in
+`GenerateResult.blocks` like any instance. Only a block the engine can add on
+its own may be required: the defaults rule (exists, no `target:`, no required
+cfg) plus a kind rule — today a `singleton` behavior and nothing else
+(`REQUIRABLE` in `engine/src/requires.ts`, mirrored in `check.py`; a future
+kind is one entry there). Only a block a product lists as an instance may
+declare it, not a framework, table or fragment. A product may list the
+required block itself, with its own prefix and cfg, ABOVE the requirer; listed
+below it, the validator and the generator refuse it (move it up,
+or drop it and the engine places it) rather than move it, the same choice as a bus provider placed after its
+consumer — moving it would silently reorder a chosen init. Excluding a
+required block (`exclude:`) is an error naming both. A default's requirements
+are added the same way, before the default; a default an instance requires
+moves up to that instance. `generate()` follows only the instances that apply
+on its chip (a requirer whose `target:` is another chip adds nothing there);
+the validator, which has no chip, follows every instance, so it may ask for
+internet a requirer on another chip would need. `check.py` fails a name
+that is not a block, a target that cannot be required, and a cycle;
+`library.json` carries the field.
+
+**A block that talks to an internet service goes through `behaviors/net_client`**
+(`requires_blocks: [behaviors/net_client]`), never its own `esp_http_client`
+task: one task and one TLS session for every service, so two services cost one
+stack, and the queueing, retry, flash and fixture rules hold everywhere. The
+rules are in its `block.yml`, the API in `src/net_client.h`;
+`behaviors/telegram_notify` is the worked example.
 
 ## Shared buses (`provides_bus:` / `requires_bus:`)
 
@@ -1142,6 +1181,37 @@ runs them.
 script-mode requirement scan, where the flag is an error). A product adds a
 source file there with no CMakeLists edit, and a new file is picked up on the
 next build; a stray copy of a file in either directory is compiled too.
+
+**A block's own source files** go in `src/` beside its `block.yml`, flat:
+`.c`, `.cpp` and `.h` files only (no links; dotfiles are ignored), each named
+`<block>.<ext>` or `<block>_<name>.<ext>` after the block's own id. For code too large to live as slot text — a
+client library other blocks share through `requires_blocks:` — and copied
+verbatim (no `{{…}}`), once per block however many instances it has, only
+when the product composes the block for the chip being generated (`target:`
+holds). `.c`/`.cpp` land in the generated `components/app_logic/` (compiled
+by its glob; an older base that lists its `SRCS` gets them added), `.h` in
+`components/app_logic/include/`, so a `logic_*` slot, another source or
+`main/` includes one as `#include "<name>.h"` (nothing else requires
+app_logic: a `driver_*` or framework slot cannot), and a header that `.cpp`
+code includes needs its own `extern "C"` guard. They share that directory with
+every other block's and with what the engine writes there
+(`APP_LOGIC_GENERATED_FILES` in `engine/src/generator.ts`), and a header would
+shadow any component's public header of the same name. The naming rule only
+ties a name to the block's id: it does not keep out a component header that
+starts with that id (`drivers/button` shipping `src/button_gpio.h` would shadow
+espressif__button's), and nothing can check managed components, which arrive
+at build time — so pick a `<name>` no component the block may meet ships.
+`check.py` and the generator both refuse a name that breaks the rule, and a
+name another block, the engine, the base or a framework component has (a
+block `app` naming `app_utils.h`).
+Each file is its own translation unit: `check.py` applies to it the slot rules
+that hold per file — the legacy `driver/i2c.h` ban, the FreeRTOS include
+(directly or through one of the block's own headers), a bus call needing
+`requires_bus`/`provides_bus`, the factory-reset rules and `owns_camera` —
+and not the slot-family ones (extern linkage across families, `reacts`). A
+component the sources need beyond app_logic's own list is the block's
+`cmake_priv_requires: { app_logic: [...] }`. A framework ships `components/`
+instead and may not have `src/`.
 
 **A product's own component requirements go in `app_logic/product.cmake`.**
 Product code there that needs a component the generated list lacks

@@ -23,6 +23,9 @@ code_blocks/
     requires.cmake                      (optional) extra PRIV_REQUIRES (real CMake syntax)
     sdkconfig.defaults                  (optional) Kconfig the block needs
     idf_component.yml                   (optional) managed component deps
+    src/*.c|.cpp|.h                     (optional) whole source files, copied
+                                        into app_logic (CLAUDE.md → A block's
+                                        own source files)
   device_types/<id>/                  device types with per-framework bindings
   behaviors/<id>/                     runtime patterns (NVS persist, OTA, reset, …)
   frameworks/<id>/                    matter, rainmaker, zigbee, ble_mesh, …
