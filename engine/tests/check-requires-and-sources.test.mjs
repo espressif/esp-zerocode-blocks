@@ -24,6 +24,9 @@ function repoCopy(t) {
   }
   // check.py runs the service files through the built engine (npm test builds first).
   cpSync(join(ROOT, 'engine/dist'), join(dir, 'engine/dist'), { recursive: true })
+  // package.json says the built engine is an ES module; without it a Node
+  // before 20.19 loads engine/dist as CommonJS and check-services.mjs fails.
+  cpSync(join(ROOT, 'package.json'), join(dir, 'package.json'))
   symlinkSync(join(ROOT, 'node_modules'), join(dir, 'node_modules'))
   return dir
 }
