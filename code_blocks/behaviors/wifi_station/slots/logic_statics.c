@@ -68,10 +68,15 @@ static int {{prefix_lc}}_save(const char *ssid, const char *pass)
     /* First: the driver refuses a new config while it is still connecting. */
     esp_wifi_disconnect();
     err = {{prefix_lc}}_apply_config();
-    if (err == ESP_OK) err = esp_wifi_connect();
+    /* An empty name clears the network: there is nothing to join. */
+    if (err == ESP_OK && s_{{prefix_lc}}_ssid[0] != 0) err = esp_wifi_connect();
     if (err != ESP_OK) {
         printf("saved, but could not connect now: %s - restart the device to use it\n", esp_err_to_name(err));
         return 1;
+    }
+    if (s_{{prefix_lc}}_ssid[0] == 0) {
+        printf("saved - no network is set now; the device stays offline until wifi-setup gives it one\n");
+        return 0;
     }
     printf("saved - connecting to '%s'\n", s_{{prefix_lc}}_ssid);
     return 0;
