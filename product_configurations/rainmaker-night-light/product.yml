@@ -1,0 +1,49 @@
+id: rainmaker-night-light
+name: Night light
+description: >-
+  A colour night light on an ESP32-C6-DevKitC-1's own hardware, on ESP
+  RainMaker, controlled from the phone app.
+  The on-board RGB LED is the light (drivers/board_led_strip in colour mode),
+  the BOOT button toggles it (drivers/board_button) and reports its last press
+  to the app (behaviors/button_last_press), and the product's identity and
+  pairing code ride with every RainMaker product (behaviors/zc_identity, a
+  framework default). Nothing is wired.
+keywords: [night light, rainmaker, phone app, devkit, board-manager, rgb, boot-button, pilot]
+
+frameworks: [rainmaker]
+
+# The board.yaml beside this file is the C6 devkit; a build on any other chip
+# would prove nothing about the board it names.
+ci_chips: [esp32c6]
+
+instances:
+  - block: drivers/board_led_strip
+    prefix: LED
+    cfg:
+      device: led_strip
+      param_id: APP_DRIVER_PARAM_POWER
+      hue_param: APP_DRIVER_PARAM_HUE
+      saturation_param: APP_DRIVER_PARAM_SATURATION
+      brightness_param: APP_DRIVER_PARAM_BRIGHTNESS
+
+  - block: device_types/color_light
+    prefix: LIGHT
+    cfg:
+      label: Night light
+
+  - block: drivers/board_button
+    prefix: BTN
+    cfg:
+      device: boot_button
+      target_param: APP_DRIVER_PARAM_POWER
+      double_click_ms: 350
+
+  - block: behaviors/button_last_press
+    prefix: PRESS
+    cfg:
+      device: light
+      trigger_param: APP_DRIVER_PARAM_POWER
+
+product_metadata:
+  vendor_name: ZeroCode AI
+  product_name: ZeroCode Night light

@@ -50,9 +50,9 @@ esp32p4 that rides ESP-Hosted for both Wi-Fi and BLE, which brings an
 esp_hosted version pin and a one-line esp_matter patch with it (CLAUDE.md →
 Chips).
 
-### Outlets / on-off (7)
+### Outlets / on-off (8)
 `smart-plug` (full-featured), `smart-plug-metered`, `usb-multi-plug`,
-`wall-switch-1gang`, `wall-switch-2gang`, `wall-switch-3gang`,
+`night-light`, `wall-switch-1gang`, `wall-switch-2gang`, `wall-switch-3gang`,
 `wall-switch-dimmer-combo`
 
 ### Lighting (8)
@@ -187,14 +187,17 @@ after reset, and a reason to reassign per board.
 humidity, read-only telemetry reference), `rainmaker-color-bulb` (PWM RGB,
 multi-param actuator reference). These four are `frameworks: [rainmaker]` on
 no particular board: 4mb partition table (fctry for self-claiming), status LED
-on GPIO 10 (15 is a flash pin on esp32c3). `night-light` is the phone-app
-pilot's product and differs: it carries `board.yaml` (an ESP32-C6-DevKitC-1,
+on GPIO 10 (15 is a flash pin on esp32c3). `rainmaker-night-light` is the
+phone-app pilot's product and differs: it carries `board.yaml` (an ESP32-C6-DevKitC-1,
 built on esp32c6 only), has no status LED, and is a colour light on the
 board's own RGB LED with its BOOT button, the last press reported to the app.
 All five get the identity every RainMaker product gets
 (`behaviors/zc_identity`) and answer `zc params` on the console for the
-studio's phone page (`behaviors/zc_params_console`). `night-light` was a Matter on/off light until the pilot took
-the id.
+studio's phone page (`behaviors/zc_params_console`). The plain id
+`night-light` is the Matter on/off light under Outlets, a different product: a
+product applied by its id must keep its framework, so a product on RainMaker
+alone is named `rainmaker-*` and a `rainmaker-*` id is always a RainMaker
+product (`engine/tests/rainmaker-identity.test.mjs` holds both).
 
 47 of 53 device_type blocks carry `rainmaker_*` bindings (same-block
 multi-framework slots). The 6 controller-side / event-emitting types
