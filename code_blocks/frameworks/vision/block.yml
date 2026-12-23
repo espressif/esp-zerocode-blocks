@@ -1,4 +1,4 @@
-description: "Vision framework — the camera. Owns the one camera (media_stream's capture pump) and makes every consumer a sink on it: a streaming transport takes encoded H.264, a detector or preview takes hardware-scaled frames. Detectors are frame sinks that report on the param bus. Needs KVS_SDK_PATH."
+description: "Vision framework — the camera. Owns the one camera (media_stream's capture pump) and makes every consumer a sink on it: a streaming transport takes encoded H.264, a detector or preview takes hardware-scaled frames. Detectors read its video by name and report on the param bus. Needs KVS_SDK_PATH."
 # Chips this framework has been BUILT for (a real ESP-IDF build of a product
 # using it). CI skips the framework on any other chip; the platform's
 # registry must agree — see CLAUDE.md § Chips.
@@ -112,7 +112,7 @@ early_build:
 # There is exactly one: media_stream's capture pump, driven by
 # components/app_vision/zc_camera.cpp. Every consumer is a SINK on it, through
 # the zc_camera_* API in components/app_vision/include/app_vision.h, or through
-# a frame route (frame_routes:) to any frame-sink block.
+# the named video stream a block reads (cfg.input_video: CAMERA).
 #
 # What a detector sees is not this framework's business: it sets a driver param
 # (behaviors/motion_frame_diff's motion_param, drivers/ml_person_detect's
@@ -179,9 +179,9 @@ early_build:
 #
 # ── DETECTORS ARE BEHAVIOR BLOCKS ────────────────────────────────────────
 # Framework blocks carry no cfg, so a detector's thresholds and rates live in an
-# instance block: see behaviors/motion_frame_diff, a frame SINK that owns no
-# camera at all — the product routes the camera to it (frame_routes: - {from:
-# CAMERA, to: MOTION}) — and is therefore composable with a live stream off the
+# instance block: see behaviors/motion_frame_diff, which owns no
+# camera at all — it reads the camera's video stream by name (input_video:
+# CAMERA) — and is therefore composable with a live stream off the
 # same sensor.
 #
 # WHY FRAME-DIFF FIRST, NOT esp-who: motion needs no model files, no model
@@ -194,7 +194,7 @@ early_build:
 # promise. Copied into every product's seed.
 facts:
   camera: "One camera per device: the board's own, or one the owner wires to an ESP32-S3 (DVP) or ESP32-P4 (MIPI-CSI) board that has none, through its camera block (drivers/camera_dvp, drivers/camera_mipi_csi) naming the sensor and its pins."
-  product_code: "Product code takes camera frames from a frame_routes: entry (the camera's prefix to a frame-sink block) or zc_camera_raw_sink_open(), and the encoded H.264 from zc_camera_encoded_if() (app_vision.h); it never edits components/app_vision, which generating the tree rewrites, and never opens the sensor, esp_video or a second encoder itself."
+  product_code: "Product code takes camera frames from a block that reads the camera's video (input_video: CAMERA) or zc_camera_raw_sink_open(), and the encoded H.264 from zc_camera_encoded_if() (app_vision.h); it never edits components/app_vision, which generating the tree rewrites, and never opens the sensor, esp_video or a second encoder itself."
   privacy: "The camera on its own stores and sends nothing; pictures leave the device only through a streaming framework such as WebRTC, and nothing on the device keeps them."
   detects: "Movement or a person is noticed only by a detector block, which reports it as a sensor reading; the camera itself recognises nothing."
   no_camera: "If the camera is missing or fails to start, the device still boots and runs everything else, without the camera."

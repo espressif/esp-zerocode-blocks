@@ -26,7 +26,7 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
-/* The motion detector's frame sink — fed by frame_routes. */
+/* The motion detector's side of the video stream it reads. */
 esp_err_t {{prefix_lc}}_show(const app_frame_t *frame);
 /* False while disarmed (enable_param false): the route then pulls nothing. */
 bool {{prefix_lc}}_active(void);

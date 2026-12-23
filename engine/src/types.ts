@@ -375,12 +375,14 @@ export interface Block {
    *  refusal. Either side may give it; check.py refuses a key that is not in
    *  this block's incompatible_frameworks. */
   incompatible_reasons?: Record<string, string>
-  /** This block PRODUCES frames: it exports an app_frame_source_t (see
-   *  base_firmware/components/app_config/include/app_frame.h). A product routes
-   *  its frames to any sink with `frame_routes:`. Strings are slot templates. */
-  frame_source?: FrameSourceDecl
-  /** This block CONSUMES frames: it exports `esp_err_t <show>(const app_frame_t *)`. */
-  frame_sink?: FrameSinkDecl
+  /** This block PROVIDES a named video stream: it exports an
+   *  app_frame_source_t (see base_firmware/components/app_config/include/
+   *  app_frame.h) that any number of blocks read by name. Strings are slot
+   *  templates. */
+  provides_video?: ProvidesVideoDecl
+  /** This block READS the video stream its cfg names: it exports
+   *  `esp_err_t <show>(const app_frame_t *)`. */
+  reads_video?: ReadsVideoDecl
   slots?: Record<string, string>
 }
 
@@ -492,32 +494,37 @@ export interface DeviceDataDecl {
 export const FRAME_FORMATS = ['rgb565', 'rgb565_be', 'rgb888', 'gray8', 'h264', 'h265', 'mjpeg'] as const
 export type FrameFormat = typeof FRAME_FORMATS[number]
 
-export interface FrameSourceDecl {
+export interface ProvidesVideoDecl {
+  /** The stream's name, from this block's cfg: `"{{cfg.output_video}}"`. */
+  name: string
   /** The exported `const app_frame_source_t` (its address is taken). */
   symbol: string
   /** The header declaring it. */
   header: string
   /** The IDF component that defines it — the generated pump links it. */
   component: string
-  /** What it can deliver. Absent = whatever a sink asks for. */
+  /** What it can deliver. Absent = whatever a reader asks for. */
   formats?: FrameFormat[]
-  /** How many RAW routes (any format but h264/h265/mjpeg) it can feed at once,
+  /** How many RAW readers (any format but h264/h265/mjpeg) it can feed at once,
    *  when that is limited: the product's value of `sdkconfig` (else `default`)
    *  minus `minus`. `minus` is a number, or a Kconfig value of its own plus a
    *  constant (`{ sdkconfig, default, plus }`), so a reserve the firmware reads
    *  from Kconfig is counted the same way here. Absent = no limit. See
-   *  checkFrameRoutes. */
+   *  checkVideo. */
   max_raw?: { sdkconfig?: string; default: number; minus?: number | RawRouteMinus }
 }
 
-/** The part of a source's frame buffers kept from raw routes, read from Kconfig. */
+/** The part of a provider's frame buffers kept from raw readers, read from Kconfig. */
 export interface RawRouteMinus {
   sdkconfig: string
   default: number
   plus?: number
 }
 
-export interface FrameSinkDecl {
+export interface ReadsVideoDecl {
+  /** The stream to read, from this block's cfg: `"{{cfg.input_video}}"`. Empty
+   *  = product code hands this block its frames. */
+  name: string
   /** `esp_err_t <show>(const app_frame_t *)`. */
   show: string
   header: string
@@ -525,27 +532,14 @@ export interface FrameSinkDecl {
   /** What it accepts, preferred first. Absent = anything. */
   formats?: FrameFormat[]
   /** C expressions (templates rendered with the instance) — what the pump asks
-   *  the source for. Absent = no preference. */
+   *  the provider for. Absent = no preference. */
   width?: number | string
   height?: number | string
-  /** The rate it wants when the route does not say. */
+  /** The rate it wants. Absent or 0 = every frame. */
   fps?: number | string
   /** `bool <active>(void)`: false while it wants no frames — the pump stops
-   *  pulling and tells the source (a camera stream then gives the camera back). */
+   *  pulling and tells the provider (a camera stream then gives the camera back). */
   active?: string
-  /** It has no other input: a product composing it without a route is refused. */
-  needs_route?: boolean
-}
-
-/** One `frame_routes:` entry: a source instance's frames into a sink instance,
- *  both named by prefix. */
-export interface FrameRoute {
-  from: string
-  to: string
-  fps?: number
-  /** What flows, when both sides offer several. Absent = the sink's first
-   *  preference the source delivers. */
-  format?: FrameFormat
 }
 
 export interface Instance {
@@ -616,8 +610,6 @@ export interface Product {
    *  derive (framework-rules.ts), applied below sdkconfig_fragments and
    *  extra_sdkconfig, so a key the product sets wins wherever it sits. */
   derived_sdkconfig?: Record<string, string>
-  /** Frame sources connected to frame sinks — see FrameRoute. */
-  frame_routes?: FrameRoute[]
   product_metadata?: { vendor_name?: string; product_name?: string }
   /** The product's own params, name → value type (`APP_DRIVER_PARAM_SETPOINT_F: i16`):
    *  state the product's code keeps on the bus with no block declaring it. They

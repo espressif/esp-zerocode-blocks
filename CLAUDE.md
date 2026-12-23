@@ -88,8 +88,6 @@ Other product.yml fields:
 - `sdkconfig_fragments: [coredump]` — picks sdkconfig-fragment blocks
 - `extra_sdkconfig: { CONFIG_X: y }` — final per-product overrides
 - `ci_chips: [esp32c6]` — chips CI builds this product on (absent = CI picks)
-- `frame_routes: [{ from: CAMERA, to: VIEW }]` — frames from a source instance
-  into a sink instance (see **Frames and frame routes**)
 
 **Before writing a product component, look for a block.** Most "glue" is
 composition now: a button toggling a mode is `board_button.target_param`.
@@ -289,7 +287,7 @@ not). Conditionals do not nest — inside one, use the C preprocessor.
 | `logic_includes` / `logic_statics` / `logic_init` | `app_logic/<concern>.cpp` — grouped by concern (persist / indicator / console / diagnostics / factory_reset / control / …); each behavior's `logic_init` becomes a `static <name>_init()`, run by the slim `app_logic.cpp` orchestrator | sensor poll tasks, button handlers, console cmd registration, NVS persist |
 | `logic_start` | the same concern file, as a `static <name>_start()` run by `zc_behaviors_start()`, which `app_main` calls right AFTER `app_logic_init()` | what must happen once the product's listeners are registered and every saved value is restored: the button press that woke the device from deep sleep |
 | `main_includes` / `main_init` | `app_main.cpp` | per-framework `#include` + init call (framework blocks only) |
-| `vision_includes` / `vision_statics` / `vision_camera_cfg` / `vision_node_init` | `components/app_vision/app_vision.cpp` (only with `vision`) | the CAMERA. `camera_cfg` states the requested capture profile (a camera device type fills it); `node_init` is where a consumer opens a raw sink and starts its task — it runs BEFORE the camera, so a sink is guaranteed the first frame. A detector is a frame sink in `app_logic` that sets a driver param (`motion_param`), not a vision slot |
+| `vision_includes` / `vision_statics` / `vision_camera_cfg` / `vision_node_init` | `components/app_vision/app_vision.cpp` (only with `vision`) | the CAMERA. `camera_cfg` states the requested capture profile (a camera device type fills it); `node_init` is where a consumer opens a raw sink and starts its task — it runs BEFORE the camera, so a sink is guaranteed the first frame. A detector is a block that reads the camera's video (`reads_video`) in `app_logic` and sets a driver param (`motion_param`), not a vision slot |
 
 ## Block top-level fields
 
@@ -304,6 +302,7 @@ Beyond slots, a block can also contribute:
 | `params` | Schema for `cfg` (with `type`, `required`, `default`, `enum`, `pattern` — a regex a string value must match, for values pasted into C — and `description`). `enum_by: { param, values: { <its value>: [...] } }` makes the allowed values depend on another param (a camera's modes on its sensor); the validator and the generator refuse a value that one does not offer |
 | `owned_params` | Params the block itself writes under a fixed name, no cfg behind them: `APP_DRIVER_PARAM_<NAME>: <type>`. Every product composing the block gets them in its param enum. `frameworks/matter` publishes `APP_DRIVER_PARAM_MATTER_COMMISSIONED` (on any fabric, from the fabric table at boot and on each fabric event) and `APP_DRIVER_PARAM_MATTER_PAIRING_OPEN` (advertising for pairing); the generator emits each write only for a name the block declares. |
 | `provides_bus` / `requires_bus` | Which shared bus this block configures, or only talks on — see **Shared buses** |
+| `provides_video` / `reads_video` | A named video stream this block produces, or consumes — see **Video streams** |
 | `bmgr` | esp-board-manager mapping, read only when a board file is supplied — see **Boards**. A board-device adapter (`device_param`) may add `device_facts: { <param>: <config key> }` (dotted for nested keys): the bound device's `config:` value is copied into that param at generation unless the product set it — `drivers/board_sdcard` gets the card's `mount_point` and `vfs_config.max_files` this way, as constants instead of a boot-time lookup |
 | `onboarding` | A framework, or a behavior that brings up the network (`behaviors/wifi_station`): what the firmware ALREADY ships for first-run onboarding — today `console: { setup?, commands, api?, note? }`. A consumer of the catalog can show it beside a product's description, so a spec names the flow the framework already has instead of asking for a new one (a setup wizard the framework already ships). `check.py` fails a listed command that neither the block's sources nor the engine registers. It is data in the catalog, so a framework's onboarding changes here, with no engine release. |
 | `facts` | Any block: what it gives the owner and cannot do, as `key: "one sentence"` (snake_case keys, 400 characters at most — `check.py`). A framework's are copied into every product's seed; any block's ride its `get_template` answer, so a spec states them instead of guessing (a sleeping sensor's battery life, a framework's offline behaviour). |
@@ -513,49 +512,68 @@ in and breaks the day it is the only one in its file. Two blocks still carried
 it when the rule was written — `drivers/ds18b20` and
 `behaviors/identify_relay_click` — and the rule found exactly those two.
 
-## Frames and frame routes
+## Video streams
 
 The contract is `base_firmware/components/app_config/include/app_frame.h`.
 A frame says what it is: raw pixels (`rgb565`, `rgb565_be`, `rgb888`, `gray8`,
 with size and stride) or one encoded unit (`h264`, `h265`, `mjpeg`), plus
 `APP_FRAME_SYNC` where a reader can start (an encoded unit that decodes on its
-own; every raw frame). A block that PRODUCES frames declares `frame_source:
-{symbol, header, component, formats}` and exports a `const app_frame_source_t`
-(open/acquire/release, optional set_active); one that CONSUMES them declares
-`frame_sink: {show, header, component, formats, width, height, fps, active,
-needs_route}` (strings are templates rendered with its cfg; width/height/fps are
-C expressions) and exports `esp_err_t <show>(const app_frame_t *)`. A product
-connects them by prefix and nothing else:
+own; every raw frame).
+
+A block that PRODUCES frames provides a named video stream, and blocks READ it
+by that name, the way driver params join blocks:
 
 ```yaml
-frame_routes:
-  - { from: CAMERA, to: MOTION }                 # instance prefixes
-  - { from: CAMERA, to: VIEW, fps: 10, format: rgb565 }   # format: when both sides offer several
+- block: device_types/camera           # output_video: CAMERA by default
+- block: behaviors/motion_frame_diff
+  prefix: MOTION
+  cfg: { input_video: CAMERA, motion_param: APP_DRIVER_PARAM_OCCUPANCY }
+- block: behaviors/display_frame
+  prefix: VIEW
+  cfg: { input_video: CAMERA, fps: 10 }
 ```
 
-The generator writes `components/app_frames` (one pump task per route: open the
-source with the negotiated format at the sink's size and rate, acquire → show →
-release) and starts the pumps from a `logic_start` contribution
-(`app_frames_start()`, run by `zc_behaviors_start()` after every block's and the
-product's init, so each source and sink is up first); app_main is untouched. A
-source that refuses to open is retried every second, logged once. A product
-without routes is byte-identical. The format is the route's own, else
-the sink's first that the source delivers. A sink with `active` is asked before
-every pull: while it answers false the pump pulls nothing and calls the source's
-`set_active(false)`, and the source stops delivering to that route.
-`checkFrameRoutes` (engine/src/frame-routes.ts) is the one resolver for the
-validator and the generator: an unknown prefix, the wrong side, a malformed
-route, a sink fed twice, no format in common, or a `needs_route` sink left
-unrouted is an error naming the product's sources and sinks. So is more raw
-routes than a source has room for: `frame_source.max_raw: { sdkconfig, default,
-minus }` is the product's value of `sdkconfig` (else `default`) minus `minus`,
-and `minus` may itself be a Kconfig value plus a constant
+Two things differ from a param. A stream has exactly ONE provider. And the name
+is the picture, not its bytes: each reader says what format, size and rate it
+wants, and the provider converts.
+
+Each side is declared in `block.yml` (strings are templates rendered with the
+instance's cfg; `name` is always one cfg param):
+- `provides_video: {name, symbol, header, component, formats, max_raw}`; the
+  block exports a `const app_frame_source_t` (open/acquire/release, optional
+  set_active).
+- `reads_video: {name, show, header, component, formats, width, height, fps,
+  active}` (width/height/fps are C expressions); the block exports
+  `esp_err_t <show>(const app_frame_t *)`. Make the param behind `name`
+  `required: true` when the block has no other input, or `default: ""` when
+  product code may hand it frames instead.
+
+A block may declare both: it reads one stream and provides another under its own
+name (`CAMERA` → `CAMERA_BOXES`).
+
+The generator writes `components/app_frames` (one route, a pump task, per
+reader: open the provider with the negotiated format at the reader's size and
+rate, acquire → show → release) and starts the pumps from a `logic_start`
+contribution (`app_frames_start()`, run by `zc_behaviors_start()` after every
+block's and the product's init, so each side is up first); app_main is
+untouched. A provider that refuses to open is retried every second, logged once.
+A product where nothing reads video gets none of it. The format is the reader's
+first that the provider delivers. A reader with `active` is asked before every
+pull: while it answers false the pump pulls nothing and calls the provider's
+`set_active(false)`, and it stops delivering to that route.
+
+`checkVideo` (engine/src/video.ts) is the one resolver for the validator and the
+generator. A name nothing provides, two providers of one name, or no format in
+common is an error naming the product's streams. So is one raw reader more than
+a provider has room for: `provides_video.max_raw: { sdkconfig, default, minus }`
+is the product's value of `sdkconfig` (else `default`) minus `minus`, and
+`minus` may itself be a Kconfig value plus a constant
 (`{ sdkconfig, default, plus }`), so a reserve the firmware reads from Kconfig
-is counted the same way here (encoded routes do not count). `check.py` checks
-every declared `frame_source:` / `frame_sink:` (keys, formats, `max_raw`), and
-fails a block or framework sidecar that sets a `max_raw` key to anything but
-its `default`, since the validator cannot see a framework's sidecar values.
-A sink's `show` and `active` run on the route's pump task.
+is counted the same way here (encoded readers do not count). `check.py` checks
+every declaration (keys, `name`, formats, `max_raw`), and fails a block or
+framework sidecar that sets a `max_raw` key to anything but its `default`, since
+the validator cannot see a framework's sidecar values. A reader's `show` and
+`active` run on its route's pump task.
 
 ## The camera: one camera, every consumer a sink
 
@@ -574,15 +592,16 @@ video_pump_task ──► raw-frame bus (video_raw_sink)
 |---|---|---|
 | `frameworks/vision` | THE camera (`zc_camera_*`: lifecycle, raw sinks, the encoded interface); detectors report on the param bus, not through it | it is the subsystem, and only a framework block can ship a `components/` subtree — hence the `${KVS_SDK_PATH}` media_stream dependency |
 | `device_types/camera` | "this product HAS a camera": the capture geometry as instance `params`; on a RainMaker node that streams, also the `esp.device.camera` binding (per-node channel, credentials from the node certificate) | a device_type is an INSTANCE block, so geometry stops being target-agnostic Kconfig |
-| `behaviors/display_frame` | ANY picture on the screen: a display card (or `full_screen`) showing whatever frame `<prefix>_show()` is handed, converted and scaled to fit. A frame SINK — it knows no source and no status | a camera preview is `frame_routes: - {from: CAMERA, to: VIEW}`, not a camera block; it never cleans the display framework's screen |
+| `behaviors/display_frame` | ANY picture on the screen: a display card (or `full_screen`) showing whatever frame `<prefix>_show()` is handed, converted and scaled to fit. It reads any video stream (`input_video`) and knows no provider and no status | a camera preview is `input_video: CAMERA`, not a camera block; it never cleans the display framework's screen |
 
-**Frame routes** (see **Frames and frame routes**): `device_types/camera` is the source (`zc_camera_frames`: every route is
-a CONVERTED raw sink — media_stream's hardware converter, counted against the
-camera-buffer budget; the encoded stream goes to a streaming transport, not a
-route). Sinks: `behaviors/display_frame` (any raw frame on the screen) and
-`behaviors/motion_frame_diff` (grey/RGB565 at its own size and rate;
-`needs_route`). A new producer (a thermal array, a decoder) or consumer is a block with the
-declaration — no engine change.
+**Reading the camera** (see **Video streams**): `device_types/camera` provides
+`CAMERA` (`zc_camera_frames`: every reader is a CONVERTED raw sink —
+media_stream's hardware converter, counted against the camera-buffer budget; the
+encoded stream goes to a streaming transport, not here). Readers:
+`behaviors/display_frame` (any raw frame on the screen) and
+`behaviors/motion_frame_diff` (grey/RGB565 at its own size and rate). A new
+provider (a thermal array, a decoder) or reader is a block with the declaration
+— no engine change.
 
 **Consumer APIs, so product code never needs an SDK header.**
 - RAW frames (detectors, previews, inference): `zc_camera_raw_sink_open/acquire/release` — converted to the size and fourcc asked for.

@@ -16,11 +16,8 @@ frameworks: [vision, mqtt]
 # The chips vision claims.
 ci_chips: [esp32s3]
 
-# The detector is a frame sink: the camera's frames reach it by route (it asks
-# for its own size and rate — a hardware-converted raw sink off the camera).
-frame_routes:
-  - { from: CAM, to: MOTION }
-
+# The detector reads the camera's video by name (input_video: CAMERA) and asks
+# for its own size and rate — a hardware-converted raw sink off the camera.
 instances:
   - block: device_types/camera
     prefix: CAM
@@ -33,6 +30,7 @@ instances:
   - block: behaviors/motion_frame_diff
     prefix: MOTION
     cfg:
+      input_video: CAMERA
       motion_param: APP_DRIVER_PARAM_OCCUPANCY
       width: 160
       height: 120
