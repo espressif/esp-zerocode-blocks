@@ -63,4 +63,4 @@ driver_params:
 
 facts:
   sensor_health: "Every poll writes the readings, but an unchanged one is not notified, so a steady temperature looks like a dead sensor: wire status_param (true after a good read, false after a failed one) or ask app_driver_param_written_us(temp_param), never treat an unchanged value as stale."
-  own_bus: "The AHT10 manual allows a single AHT10 on an I2C bus and no other devices with it; real modules are known to upset other sensors on a shared bus. Give it a port of its own."
+  own_bus: "The AHT10 manual allows a single AHT10 on an I2C bus and no other devices with it; real modules are known to upset other sensors on a shared bus. Give it a port of its own where the chip has a second I2C port. Where it has one (ESP32-C2, C3, C5, C6), an AHT10 beside another I2C part has to share that bus, outside what its manual allows: say so in the spec."
