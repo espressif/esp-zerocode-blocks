@@ -27,7 +27,7 @@ Catalog of all code_blocks and product_configurations under
 
 | Kind | Count | Contributes |
 |---|---|---|
-| `driver` | 63 | Hardware peripherals — relay, PWM LED, fan, button, I2C sensors, encoder, I2S mic/speaker, etc. |
+| `driver` | 75 | Hardware peripherals — relay, PWM LED, fan, button, I2C sensors, encoder, I2S mic/speaker, etc. |
 | `device_type` | 60 | Cross-framework device types — light, dimmable_light, fan, thermostat, occupancy_sensor, … (per-framework bindings via matter_* slots; rainmaker_* planned) |
 | `behavior` | 44 | Runtime patterns — NVS persistence, OTA, factory reset, LED patterns, console commands, watchdogs, … |
 | `peripheral` | 7 | Shared bus/unit init — I2C, SPI, OneWire, UART, ADC, GPIO ISR service, PCNT |
@@ -87,6 +87,11 @@ is a real archetype, and it is in the CATALOG because those eight sensor
 blocks were in no product at all, so CI compiled none of them. A block nothing
 builds keeps passing every gate right up to the day somebody's product is the
 first to instantiate it.
+
+`aht10-sample` (internal) is where `drivers/aht10` is built: the AHT10 alone
+on its I2C bus, as its manual asks, with its readings logged. The AHT10 has a
+block of its own because `drivers/aht21` (AHT20/AHT21) fails every reading on
+one: another init command, and no CRC byte.
 
 `thread-contact-sensor` is `contact-sensor` carried over **Thread** instead of
 Wi-Fi — same driver and device type, plus `sdkconfig_fragments:
@@ -785,7 +790,7 @@ npm run build && node scripts/validate.mjs --strict
 
 ## Known gaps
 
-- **More real I2C sensor drivers** (already have sht4x/scd4x/aht21/bh1750/ina219/ds18b20).
+- **More real I2C sensor drivers** (already have sht4x/sht3x/scd4x/aht21/aht10/bh1750/ina219/ds18b20).
   Still missing: bme280 (temp+humidity+pressure), tsl2591 (extended lux),
   mlx90614 (IR thermometer), scd30 (older NDIR CO2).
 - **Capacitive touch button** — needs chip-conditional code (touch_pad

@@ -401,11 +401,11 @@ INSTANCE_KEYS = {'block', 'prefix', 'cfg', 'include', 'frameworks'}
 # say otherwise. A ready-made product composing one reports no reading, ever,
 # and no build or gate notices: seven catalog products shipped
 # drivers/i2c_temp_humidity as their only temperature/humidity source. A
-# real-sensor block (sht4x, sht3x, aht21, ds18b20) behind peripherals/i2c_bus
+# real-sensor block (sht4x, sht3x, aht21, aht10, ds18b20) behind peripherals/i2c_bus
 # is the replacement. The block itself stays — product code may still use it
 # as a scaffold — but a catalog product may not.
 NOT_IN_PRODUCTS = {
-    'drivers/i2c_temp_humidity': 'peripherals/i2c_bus + drivers/sht4x (or sht3x / aht21)',
+    'drivers/i2c_temp_humidity': 'peripherals/i2c_bus + drivers/sht4x (or sht3x / aht21 / aht10)',
 }
 baselines = {p.stem for p in ROOT.glob('baselines/*.yml')}
 for pj in sorted(ROOT.glob('product_configurations/*/product.yml')):
