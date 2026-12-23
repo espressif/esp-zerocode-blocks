@@ -12,7 +12,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -40,7 +40,7 @@ function setup(t) {
 }
 
 const NIGHT_LIGHT = {
-  id: 'night-light-test', name: 'Night light', description: 'pilot', frameworks: ['rainmaker'],
+  id: 'rainmaker-night-light-test', name: 'Night light', description: 'pilot', frameworks: ['rainmaker'],
   instances: [
     { block: 'drivers/ws2812_strip', prefix: 'LED', cfg: { gpio: 8, num_leds: 1, hue_param: 'APP_DRIVER_PARAM_HUE', saturation_param: 'APP_DRIVER_PARAM_SATURATION', brightness_param: 'APP_DRIVER_PARAM_BRIGHTNESS' } },
     { block: 'device_types/color_light', prefix: 'LIGHT', cfg: { label: 'Night light' } },
@@ -74,7 +74,7 @@ test('a RainMaker product generates the glue, its identity and its pairing code'
   // The CMake glue requires the classic SDK from the registry.
   assert.ok(read('components/app_rainmaker/CMakeLists.txt').includes('espressif__esp_rainmaker'))
   // The product id reaches the firmware.
-  assert.ok(read('components/app_config/include/app_config.h').includes('#define APP_PRODUCT_ID          "night-light-test"'))
+  assert.ok(read('components/app_config/include/app_config.h').includes('#define APP_PRODUCT_ID          "rainmaker-night-light-test"'))
   // The pairing code is a generated device-data key, in the CSV's new columns.
   const csv = read('device_data.csv')
   assert.ok(csv.includes('key,type,encoding,value,label,required,source,generate'))
@@ -120,7 +120,7 @@ test('a product device-data key is a required string with no default, the host f
 
 test('the firmware advertises the HOST\'s product id when the host names one', async (t) => {
   // A product built from a catalog composition would otherwise advertise the
-  // catalog's id (night-light), and the phone refuses it as another project.
+  // catalog's id (rainmaker-night-light), and the phone refuses it as another project.
   const { paths } = setup(t)
   const outDir = join(paths.templatesDir, '..', 'out-id')
   const result = await eng.generate(paths, { product: NIGHT_LIGHT, board: null, outDir, chip: 'esp32c6', productId: 'night-light-mwz3k9ab' })
@@ -154,4 +154,28 @@ test('a product id that is not plain cannot break the config header', async (t) 
   await eng.generate(paths, { product: { ...NIGHT_LIGHT, id: 'lamp "x"\\y\n1' }, board: null, outDir, chip: 'esp32c6' })
   const header = readFileSync(join(outDir, 'components/app_config/include/app_config.h'), 'utf8')
   assert.ok(header.includes('#define APP_PRODUCT_ID          "lamp \\"x\\"\\\\y\\x0a""1"'), header)
+})
+
+test('a catalog id keeps its framework: night-light is the Matter light, the pilot is rainmaker-night-light', async (t) => {
+  // Products are applied by id, so an id that changes framework hands RainMaker
+  // firmware to whoever applied it for a Matter light.
+  const { paths, gen } = setup(t)
+  const light = await eng.loadProduct(paths, 'night-light')
+  assert.deepEqual(light.frameworks, ['matter'])
+  assert.equal(await eng.loadBoardFile(paths, 'night-light'), null)
+  const matter = await gen(light)
+  assert.ok(matter.read('main/idf_component.yml').includes('espressif/esp_matter'))
+  assert.throws(() => matter.read('components/app_rainmaker/app_rainmaker.cpp'))
+
+  const pilot = await eng.loadProduct(paths, 'rainmaker-night-light')
+  assert.deepEqual(pilot.frameworks, ['rainmaker'])
+  assert.equal((await eng.loadBoardFile(paths, 'rainmaker-night-light')).chip, 'esp32c6')
+
+  // The family rule the two ids follow: a RainMaker product says so in its id.
+  for (const id of readdirSync(join(ROOT, 'product_configurations'))) {
+    const product = await eng.loadProduct(paths, id)
+    const fws = product.frameworks ?? []
+    if (id.startsWith('rainmaker-')) assert.ok(fws.includes('rainmaker'), `${id}: frameworks [${fws}]`)
+    else assert.notDeepEqual(fws, ['rainmaker'], `${id} is a RainMaker product without the rainmaker- prefix`)
+  }
 })
