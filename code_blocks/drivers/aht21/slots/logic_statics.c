@@ -91,8 +91,10 @@ static esp_err_t {{prefix_lc}}_aht_fetch(int16_t *t_x100, int16_t *rh_x100)
     if (!(buf[0] & 0x08)) return ESP_ERR_NOT_ALLOWED;
     uint32_t h_raw = ((uint32_t)buf[1] << 12) | ((uint32_t)buf[2] << 4) | ((uint32_t)buf[3] >> 4);
     uint32_t t_raw = (((uint32_t)buf[3] & 0x0F) << 16) | ((uint32_t)buf[4] << 8) | (uint32_t)buf[5];
-    int32_t t = -5000 + (int32_t)((20000LL * (int32_t)t_raw) / 0xFFFFF);
-    int32_t h =          (int32_t)((10000LL * (int32_t)h_raw) / 0xFFFFF);
+    /* Datasheet: RH = raw / 2^20 * 100, T = raw / 2^20 * 200 - 50, rounded to
+       the nearest 0.01, as drivers/aht10 does. */
+    int32_t t = -5000 + (int32_t)((20000LL * (int64_t)t_raw + (1LL << 19)) >> 20);
+    int32_t h =          (int32_t)((10000LL * (int64_t)h_raw + (1LL << 19)) >> 20);
     if (h < 0) h = 0;
     if (h > 10000) h = 10000;
     *t_x100  = (int16_t)t;

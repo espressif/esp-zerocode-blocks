@@ -22,6 +22,7 @@ const haveCxx = spawnSync(CXX, ['--version']).status === 0
 const cfg = { i2c_freq_hz: 100000, i2c_port: 0, i2c_address: 0x38, poll_interval_ms: 5000, temp_param: 'P_T', humidity_param: 'P_H', status_param: 'P_OK' }
 
 const HARNESS = (setupCmd, defines, statics, init) => String.raw`
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <string>
@@ -108,6 +109,17 @@ int main(int, char **argv)
     } else if (run == "never") {
         g_never = true; power(true); boot(); polls(24);                 /* two minutes */
         out += "| warnings " + std::to_string(g_warns);
+    } else if (run == "scale") {                                        /* every value the sensor can send */
+        power(true); g_calibrated = true;
+        int wrong = 0;
+        for (uint32_t raw = 0; raw < (1u << 20); raw++) {
+            int16_t t = 0, h = 0;
+            g_h = g_t = raw;
+            aht_aht_fetch(&t, &h);
+            /* The datasheet: RH = raw / 2^20 * 100, T = raw / 2^20 * 200 - 50. */
+            if (h != floor(raw / 1048576.0 * 10000 + 0.5) || t != floor(raw / 1048576.0 * 20000 + 0.5) - 5000) wrong++;
+        }
+        out = std::to_string(wrong) + " wrong";
     }
     printf("%s\n", out.c_str());
     return 0;
@@ -132,5 +144,9 @@ for (const [block, setupCmd] of [['aht10', '0xE1'], ['aht21', '0xBE']]) {
     assert.equal(run('absent'), `- - ${ok} ${ok}`)
     // Never calibrated: no reading at all, said at once and then once a minute.
     assert.equal(run('never'), `${'- '.repeat(24)}| warnings 3`)
+  })
+
+  test(`${block}: every value the sensor can send reads as the datasheet's formula gives it, to the nearest 0.01`, { skip: !haveCxx && 'no host C++ compiler' }, (t) => {
+    assert.equal(build(t, block, setupCmd)('scale'), '0 wrong')
   })
 }
