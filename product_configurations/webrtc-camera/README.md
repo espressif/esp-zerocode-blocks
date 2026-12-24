@@ -33,7 +33,11 @@ aws iot create-keys-and-certificate --set-as-active \
 aws iot attach-thing-principal --thing-name my-camera --principal <certificateArn>
 # an IAM role the credential provider may assume (trust: credentials.iot.amazonaws.com)
 # with kinesisvideo:DescribeSignalingChannel, CreateSignalingChannel,
-# GetSignalingChannelEndpoint, GetIceServerConfig and ConnectAsMaster
+# GetSignalingChannelEndpoint, GetIceServerConfig and ConnectAsMaster,
+# on this camera's own channel only:
+#   "Resource": "arn:aws:kinesisvideo:*:*:channel/${credentials-iot:ThingName}/*"
+# The key is stored on the device unencrypted, so anyone who holds the camera
+# can read it; scoped like this it reaches that one channel and nothing else.
 aws iot create-role-alias --role-alias my-camera-role-alias --role-arn <roleArn>
 # an IoT policy on the certificate allowing iot:AssumeRoleWithCertificate on the alias
 ```

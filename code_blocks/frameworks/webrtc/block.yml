@@ -223,7 +223,10 @@ device_data:
 # credential endpoint, so the minimum is endpoint + thing + role alias + the two
 # PEMs. The role's IAM policy needs kinesisvideo:DescribeSignalingChannel,
 # CreateSignalingChannel, GetSignalingChannelEndpoint, GetIceServerConfig and
-# ConnectAsMaster on the channel.
+# ConnectAsMaster on the channel. Scope the policy's Resource to the device's
+# own channel (arn:aws:kinesisvideo:*:*:channel/${credentials-iot:ThingName}/*):
+# the key is in fctry unencrypted, so whoever holds the device holds whatever
+# the role allows.
 #
 # The remaining knobs are Kconfig, set from a product's extra_sdkconfig — see
 # components/app_webrtc_stream/Kconfig.projbuild.
