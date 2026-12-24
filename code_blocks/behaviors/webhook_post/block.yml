@@ -35,14 +35,19 @@ params:
     type: string
     required: true
     description: 'The body sent, with at most one {value} in it (e.g. {"text": "The level is {value}"} or plain text)'
+    # The body is written into the source as a raw string: its end marker cannot be in it.
+    pattern: '^(?![\s\S]*\)zc_body")[\s\S]*$'
   content_type:
     type: string
     default: application/json
     description: The body's Content-Type
+    # type/subtype and plain parameters (application/json; charset=utf-8): it is written into a C string.
+    pattern: '^[A-Za-z0-9.+-]+/[A-Za-z0-9.+-]+(; ?[A-Za-z0-9-]+=[A-Za-z0-9._-]+)*$'
   durable:
     type: bool
     default: false
     description: Keep an unsent POST on flash through a restart (body up to about 1800 bytes)
+    pattern: '^(true|false)$'
 
 param_refs:
   trigger_param: "{{cfg.value_kind}}"

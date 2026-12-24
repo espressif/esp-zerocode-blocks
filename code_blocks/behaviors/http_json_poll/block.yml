@@ -32,18 +32,24 @@ params:
     type: string
     required: true
     description: Where the number is in the answer, e.g. current.temperature_2m or items[0].count
+    # Keys separated by '.', array indexes as [n], no quotes or spaces: it is written into a C string.
+    pattern: '^(\[\d{1,4}\]|[^.\[\]\s"\\]+)(\.[^.\[\]\s"\\]+|\[\d{1,4}\])*$'
   interval_s:
     type: int
     default: 300
     description: Seconds between reads, 10 to 4000000 (a value outside is taken as the nearer end)
+    pattern: '^\d{1,10}$'
   scale:
     type: float
     default: 1
     description: The value is multiplied by this, then rounded (10 stores 21.5 as 215)
+    pattern: '^-?\d+(\.\d+)?([eE][+-]?\d+)?$'
   fixture:
     type: string
     default: ""
     description: The JSON answered in fixture mode, for tests with no internet
+    # Written into the source as a raw string: its end marker cannot be in it.
+    pattern: '^(?![\s\S]*\)zc_body")[\s\S]*$'
 
 driver_params:
   status_param:

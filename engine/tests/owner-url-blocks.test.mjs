@@ -153,3 +153,45 @@ test('http_json_poll: the number at the path is scaled, rounded and held to what
   assert.equal(poll('n', 1, 0, 255, '{"m": 1}')[1], 'publish ok=0 value=0')
   assert.equal(poll('n', 1, 0, 255, '')[1], 'publish ok=0 value=0')
 })
+
+/* ── cfg that is written into the source ─────────────────────────────────── */
+
+const eng = await import(join(ROOT, 'engine/dist/index.js'))
+const templatesDir = join(dir, 'templates')
+execFileSync('python3', [join(ROOT, 'scripts/assemble_blocks.py'), '--out', join(templatesDir, 'code_blocks'),
+  '--products-out', join(templatesDir, 'product_configurations')], { stdio: 'ignore' })
+const paths = { templatesDir, baseFirmwareDir: join(ROOT, 'base_firmware') }
+const blocks = new Map((await eng.listAllBlocks(paths)).map((b) => [b.id, b.block]))
+const baseDefaults = await eng.loadBaseDefaults(paths.baseFirmwareDir)
+
+function cfgErrors(block, cfg) {
+  const product = {
+    id: 'cfg-probe', name: 'probe', description: 'd', keywords: [], frameworks: [],
+    instances: [{ block: 'behaviors/wifi_station', prefix: 'WIFI', cfg: {} }, { block, prefix: 'X', cfg }],
+  }
+  return eng.validateProduct(product, blocks, { board: null, baseDefaults }).errors.map((e) => e.message).filter((m) => /does not match/.test(m))
+}
+
+test('webhook_post: cfg that would end its C string or raw string early is refused', () => {
+  const ok = { trigger_param: 'APP_DRIVER_PARAM_T', body: '{"text": "It is {value}", "list": [1, 2]}\nsecond line' }
+  assert.deepEqual(cfgErrors('behaviors/webhook_post', ok), [])
+  assert.deepEqual(cfgErrors('behaviors/webhook_post', { ...ok, content_type: 'text/plain; charset=utf-8', durable: true }), [])
+  const refused = (cfg, param) => assert.match(cfgErrors('behaviors/webhook_post', { ...ok, ...cfg }).join('\n'), new RegExp(`cfg\\.${param}=`))
+  refused({ content_type: 'a"; abort(); (void)"' }, 'content_type')
+  refused({ content_type: 'text/plain\\' }, 'content_type')
+  refused({ body: 'x)zc_body"; abort(); R"zc_body(' }, 'body')
+  refused({ durable: 'true; abort()' }, 'durable')
+})
+
+test('http_json_poll: cfg that would end its C string early, or is not a number, is refused', () => {
+  const ok = { value_param: 'APP_DRIVER_PARAM_V', json_path: 'items[0].current.temperature_2m' }
+  assert.deepEqual(cfgErrors('behaviors/http_json_poll', ok), [])
+  assert.deepEqual(cfgErrors('behaviors/http_json_poll', { ...ok, scale: 0.1, interval_s: 600, fixture: '{"items": [{"current": {"temperature_2m": 21.5}}]}' }), [])
+  assert.deepEqual(cfgErrors('behaviors/http_json_poll', { ...ok, scale: -10, json_path: '[2]' }), [])
+  const refused = (cfg, param) => assert.match(cfgErrors('behaviors/http_json_poll', { ...ok, ...cfg }).join('\n'), new RegExp(`cfg\\.${param}=`))
+  refused({ json_path: 'a"; abort(); (void)"' }, 'json_path')
+  refused({ json_path: 'a b' }, 'json_path')
+  refused({ scale: '1; abort()' }, 'scale')
+  refused({ interval_s: '0; abort()' }, 'interval_s')
+  refused({ fixture: '{})zc_body"; abort(); R"zc_body(' }, 'fixture')
+})
