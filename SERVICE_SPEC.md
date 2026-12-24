@@ -43,10 +43,19 @@ sample passes the code it wants itself.
 
 `GenerateResult.hosts` lists the hosts the product's services reach.
 
-Per product: at most **3 services** (each is a net_client destination, and it
-has four, one kept for telegram_notify) and **4 durable endpoints** across
-them (each takes one of net_client's eight result handlers). Services a block
-requires count. Also refused, in the validator and in `generate()` alike:
+Per product, everything on net_client shares its tables: **4 destinations** and
+**8 result handlers**. Required blocks and services count; product code that
+registers with net_client itself is not seen.
+
+| takes | destinations | handlers |
+|---|---|---|
+| each service | 1 | 1 per durable endpoint |
+| `behaviors/service_client`, once, with any service, `webhook_post` or `http_json_poll` | 0 | 1 |
+| each `behaviors/webhook_post` or `behaviors/http_json_poll` instance | 1 | 1 |
+| `behaviors/telegram_notify` | 1 | 3 |
+
+A product over either is refused. Also refused, in the validator and in
+`generate()` alike:
 
 - a product with a service and nothing that brings up a network;
 - a service instance with a `cfg`, or listed twice as an instance;
@@ -177,7 +186,7 @@ ending in `_t`; for an endpoint, `init`, `on_*` and `*_cb`; for an extract,
 | JSON depth | 32 | the reader's fixed stack |
 | fixture | ≤ 16 KB | kept in flash; over response_max it is cut as a real answer is |
 | durable endpoints per service | 2 | each takes one of net_client's 8 result handlers |
-| services / durable endpoints per product | 3 / 4 | net_client's 4 destinations and 8 handlers |
+| destinations / handlers per product | 4 / 8 | net_client's tables, shared with other blocks ("A product gets a service") |
 
 ### What a durable call may hold
 

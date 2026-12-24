@@ -9,7 +9,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, existsSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, readFileSync, readdirSync, writeFileSync, existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -441,7 +441,7 @@ test('generation refuses an unknown service, too many services, an OAuth service
   const gen = (services, extra = {}) => eng.generate(genPaths, { product: { id: 'p', name: 'p', description: 'p', keywords: [], frameworks: [], services, instances: [wifi] }, outDir, chip: 'esp32c6', board: null, ...extra })
   await assert.rejects(gen(['nope']), /behaviors\/service_client|nope/)
   const own = ['a1', 'a2'].map((id) => ({ ...base(), id, device_data: { namespace: `zcp_${id}`, keys: base().device_data.keys } }))
-  await assert.rejects(gen(['github', 'youtube', 'a1', 'a2'], { services: own }), /4 services, over 3/)
+  await assert.rejects(gen(['github', 'youtube', 'discord', 'a1', 'a2'], { services: own }), /5 net_client destinations, over the 4/)
   const oauth = { ...base(), auth: { type: 'oauth2_pkce', authorize_url: 'https://a.example.com/a', token_url: 'https://a.example.com/t', scopes: ['x'], client_id: '{token}' } }
   await assert.rejects(gen(['my_api'], { services: [oauth] }), /needs behaviors\/oauth_client/)
   await assert.rejects(gen(['github'], { chip: 'esp32h2' }), /needs internet over Wi-Fi/)
@@ -504,14 +504,33 @@ test('one product: what its services may not share, refused by both', async () =
   await both(prod(['telegram']), [own('telegram')])
 })
 
-test('one product: three services, four durable endpoints', async () => {
-  const docs = ['a1', 'a2', 'a3', 'a4'].map((id) => own(id))
-  await both(prod(['a1', 'a2', 'a3']), docs)
-  await both(prod(['a1', 'a2', 'a3', 'a4']), docs, /4 services, over 3/)
-  const ds = ['a1', 'a2', 'a3'].map((id) => own(id, durable))
-  await both(prod(['a1', 'a2']), ds)
-  await both(prod(['a1', 'a2', 'a3']), ds, /6 durable endpoints, over 4/)
-  // Listed twice, as a service and as an instance, it is still one.
+const hook = (prefix) => ({ block: 'behaviors/webhook_post', prefix, cfg: { trigger_param: 'APP_DRIVER_PARAM_GO', body: '{}' } })
+const poll = (prefix) => ({ block: 'behaviors/http_json_poll', prefix, cfg: { value_param: `APP_DRIVER_PARAM_${prefix}`, json_path: 'a' } })
+const telegram = { block: 'behaviors/telegram_notify', prefix: 'TG', cfg: {} }
+const on = (...instances) => ({ instances: [wifi, ...instances] })
+
+test('one product: four net_client destinations, whatever takes them', async () => {
+  const docs = ['a1', 'a2', 'a3', 'a4', 'a5'].map((id) => own(id))
+  const hooks = ['H1', 'H2', 'H3', 'H4', 'H5'].map(hook)
+  await both(prod(undefined, on(...hooks.slice(0, 4))))
+  await both(prod(undefined, on(...hooks)), [], /5 net_client destinations, over the 4 net_client has: behaviors\/webhook_post \(H1\), .*behaviors\/webhook_post \(H5\)/)
+  await both(prod(['a1', 'a2', 'a3', 'a4']), docs)
+  await both(prod(['a1', 'a2', 'a3', 'a4', 'a5']), docs, /5 net_client destinations, over the 4/)
+  await both(prod(['a1'], on(hook('H'), poll('P'), telegram)), docs)
+  await both(prod(['a1', 'a2'], on(hook('H'), poll('P'), telegram)), docs,
+    /5 net_client destinations, over the 4 net_client has: behaviors\/webhook_post \(H\), behaviors\/http_json_poll \(P\), behaviors\/telegram_notify \(TG\), services\/a1, services\/a2/)
+})
+
+test('one product: eight net_client result handlers, whatever takes them', async () => {
+  const ds = ['a1', 'a2', 'a3', 'a4'].map((id) => own(id, durable))
+  await both(prod(['a1', 'a2', 'a3']), ds) // 1 + 6
+  await both(prod(['a1', 'a2', 'a3', 'a4']), ds, /9 net_client result handlers, over the 8/)
+  await both(prod(['a1', 'a2'], on(telegram)), ds) // 1 + 4 + 3
+  await both(prod(['a1', 'a2'], on(telegram, hook('H'))), ds,
+    /9 net_client result handlers, over the 8 net_client has: behaviors\/telegram_notify \(TG\) takes 3, behaviors\/service_client .*behaviors\/webhook_post \(H\), services\/a1 takes 2, services\/a2 takes 2/)
+})
+
+test('a service listed twice, as a service and as an instance, is still one', async () => {
   const { g } = await both(prod(['github', 'github'], { instances: [wifi, { block: 'services/github', prefix: 'GITHUB', cfg: {} }] }), [])
   assert.equal(g.blocks.filter((b) => b === 'services/github').length, 1)
 })
@@ -563,14 +582,14 @@ test('a service a block requires counts as one the product lists', async () => {
   const p2 = { templatesDir: join(dir, 'templates'), baseFirmwareDir: genPaths.baseFirmwareDir }
   const blocks = new Map(blockMap)
   blocks.set('behaviors/needs_youtube', await eng.loadBlock(p2, 'behaviors/needs_youtube'))
-  const services = ['a1', 'a2', 'a3'].map((id) => own(id))
-  for (const [ids, bad] of [[['a1', 'a2'], false], [['a1', 'a2', 'a3'], true]]) {
+  const services = ['a1', 'a2', 'a3', 'a4'].map((id) => own(id))
+  for (const [ids, bad] of [[['a1', 'a2', 'a3'], false], [['a1', 'a2', 'a3', 'a4'], true]]) {
     const product = prod(ids, { instances: [wifi, { block: 'behaviors/needs_youtube', prefix: 'N', cfg: {} }] })
     const v = validateProduct(product, blocks, { baseDefaults, services }).errors.map((e) => e.message)
     const gen = eng.generate(p2, { product, outDir: join(tmp('zc-svc-gen-'), 'tree'), chip: 'esp32c6', board: null, services })
     if (bad) {
-      assert.ok(v.some((m) => /4 services, over 3/.test(m)), JSON.stringify(v))
-      await assert.rejects(gen, /4 services, over 3/)
+      assert.ok(v.some((m) => /5 net_client destinations, over the 4/.test(m)), JSON.stringify(v))
+      await assert.rejects(gen, /5 net_client destinations, over the 4/)
     } else {
       assert.deepEqual(v, [])
       assert.ok((await gen).blocks.includes('services/youtube'))
@@ -626,6 +645,15 @@ test('a caps table the runtime agrees with', () => {
   assert.match(sc, /SERVICE_CLIENT_PREFIX_MAX\s+16\b/) // auth.value's 15 letters and a space
   assert.match(sc, new RegExp(`SERVICE_CLIENT_JSON_DEPTH\\s+${SERVICE_CAPS.jsonDepth}\\b`))
   const nc = readFileSync(join(NC, 'src/net_client.c'), 'utf8')
-  assert.match(nc, /NC_MAX_DESTS\s+4\b/)
-  assert.match(nc, /NC_MAX_HANDLERS\s+8\b/)
+  assert.match(nc, new RegExp(`NC_MAX_DESTS\\s+${SERVICE_CAPS.netClientDestinations}\\b`))
+  assert.match(nc, new RegExp(`NC_MAX_HANDLERS\\s+${SERVICE_CAPS.netClientHandlers}\\b`))
+  assert.match(sc, new RegExp(`SERVICE_CLIENT_MAX\\s+${SERVICE_CAPS.netClientDestinations}\\b`))
+})
+
+test('the product check counts every block that registers with net_client', () => {
+  const registers = readdirSync(join(ROOT, 'code_blocks'), { recursive: true })
+    .filter((f) => /^[^/]+\/[^/]+\/(src|slots)\/.*\.(c|cpp|h)$/.test(f) && !f.startsWith('behaviors/net_client/'))
+    .filter((f) => /\b(net_client_register|net_client_handler_register|service_url_register)\s*\(/.test(readFileSync(join(ROOT, 'code_blocks', f), 'utf8')))
+    .map((f) => f.split('/').slice(0, 2).join('/'))
+  assert.deepEqual([...new Set(registers)].sort(), Object.keys(eng.NET_CLIENT_USE).sort())
 })

@@ -73,4 +73,4 @@ facts:
   test: "<prefix>-test at the USB serial console reads once and prints the HTTP status and the value found, or after 30 s without an answer why the request is still queued; a good read is written to the param too."
   reading: "The value must be a number (in quotes or not) within the first 4 KB of the answer. It is read with about 7 significant digits, so a count over 16 million is approximate."
   failed_read: "A failed read leaves the last value in place and sets status_param false: no answer, an HTTP error, no number at the path, or a number the param cannot hold. An unchanged value is not notified, so wire status_param rather than treating it as stale."
-  limits: "Each instance takes one of the four net_client destinations an image has, shared with webhook_post, telegram_notify and every service; one too many logs an error at start and reads nothing."
+  limits: "Each instance takes one of the four net_client destinations an image has, shared with webhook_post, telegram_notify and every service; a product that needs more is refused."

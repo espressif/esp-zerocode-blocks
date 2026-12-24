@@ -66,10 +66,9 @@ export const SERVICE_CAPS = {
   descriptionMax: 1000,
   endpointDescriptionMax: 200,
   durablePerService: 2,
-  servicesPerProduct: 3,
-  /** net_client has 8 handlers: service_client's shared one, telegram_notify's
-   *  three, and four for durable endpoints. */
-  durablePerProduct: 4,
+  /** net_client's tables, one of each per image: NC_MAX_DESTS, NC_MAX_HANDLERS. */
+  netClientDestinations: 4,
+  netClientHandlers: 8,
   /** net_client's NET_CLIENT_TARGET_MAX: the URL after the host, credential
    *  included, worst case after percent-encoding. */
   targetMax: 768,
@@ -794,6 +793,42 @@ export function withServices(product: Product): Product {
   return { ...product, instances }
 }
 
+/** What each instance of a block registers with net_client, a service aside
+ *  (one destination, and a handler per durable endpoint). A product over
+ *  net_client's tables builds, and what registers last never sends. */
+export const NET_CLIENT_USE: Readonly<Record<string, { destinations: number; handlers: number }>> = {
+  'behaviors/service_client': { destinations: 0, handlers: 1 },
+  'behaviors/telegram_notify': { destinations: 1, handlers: 3 },
+  'behaviors/webhook_post': { destinations: 1, handlers: 1 },
+  'behaviors/http_json_poll': { destinations: 1, handlers: 1 },
+}
+
+/** Why a product cannot register everything it composes with net_client. */
+function netClientProblems(product: Product, services: readonly ServiceFile[]): string[] {
+  const users = [
+    ...(product.instances ?? []).flatMap((i) => {
+      const use = Object.hasOwn(NET_CLIENT_USE, i.block) ? NET_CLIENT_USE[i.block] : undefined
+      return use ? [{ name: `${i.block} (${i.prefix})`, ...use }] : []
+    }),
+    ...services.map((svc) => ({
+      name: `${SERVICE_BLOCK_PREFIX}${svc.id}`,
+      destinations: 1,
+      handlers: Object.values(svc.endpoints).filter((e) => e.queue?.durable === true).length,
+    })),
+  ]
+  const over = (what: 'destinations' | 'handlers', called: string, max: number): string[] => {
+    const takers = users.filter((u) => u[what] > 0)
+    const n = takers.reduce((sum, u) => sum + u[what], 0)
+    if (n <= max) return []
+    const list = takers.map((u) => (u[what] > 1 ? `${u.name} takes ${u[what]}` : u.name)).join(', ')
+    return [`${n} ${called}, over the ${max} net_client has: ${list} — drop some, what registers last would never send`]
+  }
+  return [
+    ...over('destinations', 'net_client destinations', SERVICE_CAPS.netClientDestinations),
+    ...over('handlers', 'net_client result handlers', SERVICE_CAPS.netClientHandlers),
+  ]
+}
+
 /** The services a product's instances compose, each once. */
 function composedServices(product: Product, blocks: ReadonlyMap<string, Block>): ServiceFile[] {
   return [...new Set((product.instances ?? []).map((i) => i.block))].flatMap((b) => {
@@ -825,13 +860,7 @@ export function productServiceProblems(product: Product, blocks: ReadonlyMap<str
     if (block.service_problems) out.push(`${inst.block} is not a valid service file: ${block.service_problems.join('; ')}`)
   }
   const services = composedServices(product, blocks)
-  if (services.length > SERVICE_CAPS.servicesPerProduct) {
-    out.push(`${services.length} services, over ${SERVICE_CAPS.servicesPerProduct}: each is a net_client destination, and it has four (one is kept for telegram_notify)`)
-  }
-  const durable = services.flatMap((svc) => Object.entries(svc.endpoints).filter(([, e]) => e.queue?.durable === true).map(([n]) => durableHandlerId(svc.id, n)))
-  if (durable.length > SERVICE_CAPS.durablePerProduct) {
-    out.push(`the services have ${durable.length} durable endpoints, over ${SERVICE_CAPS.durablePerProduct}: each takes one of net_client's eight result handlers`)
-  }
+  out.push(...netClientProblems(product, services))
   for (const svc of services) {
     for (const other of services) {
       if (other !== svc && other.id.startsWith(`${svc.id}_`)) {

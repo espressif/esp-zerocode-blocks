@@ -63,5 +63,5 @@ facts:
   setup: "The owner enters the whole webhook URL (https://..., up to 511 characters) in the flash form; the firmware reads it once at start and never prints it. A spec does not declare it again in its own deviceData. The instance's prefix can be at most 11 characters, because the setting is stored as <prefix>_url."
   test: "<prefix>-test at the USB serial console sends the POST once with the trigger's current value and prints the outcome and the HTTP status; after 30 s without one it says why the request is still queued."
   delivery: "A POST made while the network is down waits, up to 16 of them, and is sent when it returns; with durable: true it also survives a restart. One the address refuses (HTTP 4xx) is dropped with a warning in the log; after a 401 or 403 the address is tried again every 15 minutes."
-  limits: "Each instance takes one of the four net_client destinations an image has, shared with http_json_poll, telegram_notify and every service; one too many logs an error at start and sends nothing."
+  limits: "Each instance takes one of the four net_client destinations an image has, shared with http_json_poll, telegram_notify and every service; a product that needs more is refused."
   fixture: "In fixture mode (net-fixture on) every POST is answered 204 without a network, and no URL is needed."
