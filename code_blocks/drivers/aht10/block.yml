@@ -2,11 +2,14 @@ description: ASAIR (Aosong) AHT10 I2C temp+humidity sensor (real protocol). For 
 
 # Real AHT10 protocol (ASAIR AHT10 Technical Manual, §5–§6):
 #   - I2C addr 0x38 (ADDR to GND), or 0x39 with ADDR to VCC
-#   - 0xE1 0x08 0x00: initialise, calibration enabled (the AHT20 uses 0xBE)
+#   - 0xE1 0x08 0x00: initialise, calibration enabled (the AHT20 uses 0xBE).
+#     Sent at boot, and again after a failed poll: a part that lost power has
+#     forgotten it
 #   - 0xAC 0x33 0x00: trigger measurement
 #   - Wait over 75 ms (80 ms rounded up to whole ticks, plus one); status
 #     bit 7 says busy until it is done
-#   - Read 6 bytes, NO CRC: status, hum_h, hum_m, mix, temp_m, temp_l
+#   - Read 6 bytes, NO CRC: status, hum_h, hum_m, mix, temp_m, temp_l. Status
+#     bit 3 says calibrated: the block refuses a frame without it
 #     hum_raw  = (buf[1] << 12) | (buf[2] << 4) | (buf[3] >> 4)    /* 20-bit */
 #     temp_raw = ((buf[3] & 0xF) << 16) | (buf[4] << 8) | buf[5]   /* 20-bit */
 #     T_C = -50 + 200 * temp_raw / 2^20

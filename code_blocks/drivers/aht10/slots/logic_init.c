@@ -6,6 +6,7 @@
     if ({{prefix_lc}}_i2c_attach() != ESP_OK) {
         ESP_LOGE(TAG, "AHT10 {{prefix_lc}}: not started — no I2C bus");
     } else {
+        vTaskDelay(pdMS_TO_TICKS(40));   /* manual §5.1: idle within 20 ms of power-on */
         {{prefix_lc}}_aht_init();
         /* On the bus's poll task, not the shared esp_timer task: the read waits
            for the bus and the device (app_driver_poll_every, app_driver.h). */

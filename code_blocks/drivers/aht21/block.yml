@@ -2,14 +2,18 @@ description: Aosong AHT20 / AHT21 I2C temp+humidity sensor (real protocol, CRC-c
 
 # Real AHT21 protocol:
 #   - I2C addr 0x38
+#   - 0xBE 0x08 0x00: calibrate, when status bit 3 says the part is not. Checked
+#     at boot, and again after a failed poll: a part that lost power has
+#     forgotten it
 #   - 0xAC 0x33 0x00: trigger measurement
 #   - Wait ~80 ms
 #   - Read 7 bytes: status, hum_h, hum_m, mix, temp_m, temp_l, then a CRC-8
-#     of the six (the block refuses a frame whose CRC does not match)
+#     of the six (the block refuses a frame whose CRC does not match, or whose
+#     status bit 3 is clear)
 #     hum_raw  = (buf[1] << 12) | (buf[2] << 4) | (buf[3] >> 4)    /* 20-bit */
 #     temp_raw = ((buf[3] & 0xF) << 16) | (buf[4] << 8) | buf[5]   /* 20-bit */
-#     T_C = -50 + 200 * temp_raw / 0xFFFFF
-#     RH  = 100 * hum_raw / 0xFFFFF
+#     T_C = -50 + 200 * temp_raw / 2^20
+#     RH  = 100 * hum_raw / 2^20
 #
 # NOT the AHT10. Same address, trigger and scaling, but the AHT10 is
 # initialised with 0xE1 (this block sends 0xBE) and reads six bytes with no
