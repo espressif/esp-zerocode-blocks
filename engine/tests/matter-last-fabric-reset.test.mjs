@@ -22,7 +22,7 @@ const eng = await import(join(ROOT, 'engine/dist/index.js'))
 test('the last-fabric reset is the full factory reset, not Matter\'s own namespaces only', () => {
   const src = eng.genAppMatterCpp([])
   assert.match(src, /#include "app_utils\.h"/)
-  assert.match(src, /FabricCount\(\) == 0\) \{\n[^\n]*\n\s+app_utils_factory_reset\(\);\n\s+\}/)
+  assert.match(src, /auto reset = \[\][^{]*\{ app_utils_factory_reset\(\); \};\n[^\n]*StartTimer\([^;]*, reset, nullptr\)/)
   assert.doesNotMatch(src, /esp_matter::factory_reset\(\)/)
 })
 

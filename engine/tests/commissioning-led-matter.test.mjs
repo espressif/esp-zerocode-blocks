@@ -73,6 +73,12 @@ struct DeviceEventType { enum { kCommissioningComplete = 1, kFabricCommitted, kF
     kCommissioningWindowClosed, kInternetConnectivityChange, kCommissioningSessionStarted }; };
 struct ChipDeviceEvent { uint16_t Type; struct { ConnectivityChange IPv4, IPv6; } InternetConnectivityChange; };
 }
+namespace System {
+struct Layer;
+namespace Clock { struct Seconds16 { explicit Seconds16(unsigned) {} }; }
+struct Layer { int StartTimer(Clock::Seconds16, void (*cb)(Layer *, void *), void *) { cb(this, nullptr); return 0; } };
+}
+namespace DeviceLayer { static System::Layer &SystemLayer() { static System::Layer l; return l; } }
 }
 static const char *TAG = "t";
 static app_driver_handle_t s_handle = 0;

@@ -96,7 +96,7 @@ test('owned_params must be APP_DRIVER_PARAM_ names with a bus type', () => {
 
 /* The generated publish functions and event handler, compiled on the host
  * against a stub of the fabric table, the commissioning window and the bus. */
-const HARNESS = (generated) => String.raw`
+const HARNESS = (generated, scenario) => String.raw`
 #include <stdio.h>
 #include <stdint.h>
 #include <string>
@@ -131,26 +131,33 @@ namespace DeviceLayer {
 struct DeviceEventType { enum { kCommissioningComplete = 1, kFabricCommitted, kFabricRemoved, kCommissioningWindowOpened, kCommissioningWindowClosed, kInternetConnectivityChange }; };
 struct ChipDeviceEvent { uint16_t Type; };
 }
+namespace System {
+struct Layer;
+typedef void (*TimerCompleteCallback)(Layer *, void *);
+namespace Clock { struct Seconds16 { unsigned s; explicit Seconds16(unsigned v) : s(v) {} }; }
+static TimerCompleteCallback g_timer = nullptr;
+static int g_timer_error = 0;
+struct Layer {
+    int StartTimer(Clock::Seconds16 d, TimerCompleteCallback cb, void *)
+    {
+        if (g_timer_error) return g_timer_error;
+        g_trace += "timer=" + std::to_string(d.s) + " ";
+        g_timer = cb;
+        return 0;
+    }
+};
+}
+namespace DeviceLayer { static System::Layer &SystemLayer() { static System::Layer l; return l; } }
 }
 static const char *TAG = "t";
 static app_driver_handle_t s_handle = 1;
 ${generated}
 static void ev(uint16_t type) { chip::DeviceLayer::ChipDeviceEvent e{type}; app_matter_event_cb(&e, 0); }
+static void fire(void) { auto cb = chip::System::g_timer; chip::System::g_timer = nullptr; if (cb) cb(nullptr, nullptr); }
 int main(void)
 {
     using T = chip::DeviceLayer::DeviceEventType;
-    g_fabrics = 2; g_window = false;
-    zc_matter_publish_boot_state(0);              /* rebooted on two fabrics, router down */
-    ev(T::kInternetConnectivityChange);           /* connectivity says nothing */
-    ev(T::kFabricRemoved); g_trace += "| ";       /* still 2: nothing changes yet */
-    g_fabrics = 1; ev(T::kFabricRemoved);         /* removed from one of two */
-    g_trace += "| ";
-    g_fabrics = 0; ev(T::kFabricRemoved);         /* the last one */
-    g_trace += "| ";
-    ev(T::kCommissioningWindowOpened);
-    ev(T::kCommissioningWindowClosed);            /* a cancelled pairing: no fabric */
-    g_trace += "| ";
-    g_fabrics = 1; ev(T::kCommissioningComplete);
+${scenario}
     printf("%s\n", g_trace.c_str());
     return 0;
 }
@@ -163,20 +170,69 @@ function cut(src, startMarker, endMarker) {
   return src.slice(a, b)
 }
 
-test('the published state follows the fabric table through reboot, partial removal and a cancelled pairing', { skip: !haveCxx && 'no host C++ compiler' }, () => {
+const REBOOT_AND_REMOVALS = String.raw`
+    g_fabrics = 2; g_window = false;
+    zc_matter_publish_boot_state(0);              /* rebooted on two fabrics, router down */
+    ev(T::kInternetConnectivityChange);           /* connectivity says nothing */
+    ev(T::kFabricRemoved); g_trace += "| ";       /* still 2: nothing changes yet */
+    g_fabrics = 1; ev(T::kFabricRemoved);         /* removed from one of two */
+    g_trace += "| ";
+    g_fabrics = 0; ev(T::kFabricRemoved); g_trace += "wait "; fire();         /* the last one */
+    g_trace += "| ";
+    ev(T::kCommissioningWindowOpened);
+    ev(T::kCommissioningWindowClosed);            /* a cancelled pairing: no fabric */
+    g_trace += "| ";
+    g_fabrics = 1; ev(T::kCommissioningComplete);
+`
+
+function runScenario(scenario) {
   const src = eng.genAppMatterCpp([matterFw()])
   const cb = src.indexOf('static void app_matter_event_cb')
   const generated = cut(src, "/* The studio's pairing card", 'static void app_matter_event_cb') +
     src.slice(cb, src.indexOf('\n}\n', cb) + 3)
   const dir = mkdtempSync(join(tmpdir(), 'zc-matter-state-'))
   try {
-    writeFileSync(join(dir, 'main.cpp'), HARNESS(generated))
+    writeFileSync(join(dir, 'main.cpp'), HARNESS(generated, scenario))
     execFileSync(CXX, ['-std=c++17', '-Wall', '-Werror', '-Wno-unused-function', '-o', join(dir, 'a.out'), join(dir, 'main.cpp')])
-    const out = execFileSync(join(dir, 'a.out'), { encoding: 'utf8' }).trim()
-    // Our fake bus records every write; the real one dedupes repeats.
-    const L = (n) => `[pairing state: fabrics=${n}]`
-    assert.equal(out, `${L(2)} C=1 P=0 ${L(2)} C=1 | ${L(1)} C=1 | ${L(0)} C=0 hook reset | P=1 P=0 | ${L(1)} C=1`)
+    return execFileSync(join(dir, 'a.out'), { encoding: 'utf8' }).trim()
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
+}
+
+// Our fake bus records every write; the real one dedupes repeats.
+const L = (n) => `[pairing state: fabrics=${n}]`
+
+test('the published state follows the fabric table through reboot, partial removal and a cancelled pairing', { skip: !haveCxx && 'no host C++ compiler' }, () => {
+  assert.equal(runScenario(REBOOT_AND_REMOVALS), `${L(2)} C=1 P=0 ${L(2)} C=1 | ${L(1)} C=1 | ${L(0)} C=0 timer=2 wait hook reset | P=1 P=0 | ${L(1)} C=1`)
+})
+
+/* AddNOC counts a pending fabric, and a pairing that fails after it reverts
+ * that fabric with the same kFabricRemoved a real removal posts. */
+const FAILED_PAIRINGS = String.raw`
+    g_fabrics = 0; g_window = false;
+    zc_matter_publish_boot_state(0);              /* out of the box */
+    g_fabrics = 1;                                /* AddNOC: a pending fabric */
+    g_fabrics = 0; ev(T::kFabricRemoved);         /* the pairing fails: reverted */
+    g_trace += "| ";
+    g_fabrics = 1; ev(T::kFabricCommitted);       /* a pairing that completes */
+    g_trace += "| ";
+    g_fabrics = 2;                                /* a second admin's AddNOC */
+    g_fabrics = 1; ev(T::kFabricRemoved);         /* its pairing fails */
+    g_trace += "| ";
+    g_fabrics = 0; ev(T::kFabricRemoved);         /* the owner removes it */
+    g_trace += "wait "; fire();
+`
+
+test('a pairing that fails after its certificate step does not factory-reset the device', { skip: !haveCxx && 'no host C++ compiler' }, () => {
+  assert.equal(runScenario(FAILED_PAIRINGS), `${L(0)} C=0 P=0 ${L(0)} C=0 | ${L(1)} C=1 | ${L(1)} C=1 | ${L(0)} C=0 timer=2 wait hook reset`)
+})
+
+test('the last-fabric reset still happens when its timer cannot start', { skip: !haveCxx && 'no host C++ compiler' }, () => {
+  assert.equal(runScenario(String.raw`
+    g_fabrics = 1;
+    zc_matter_publish_boot_state(0);
+    chip::System::g_timer_error = 1;
+    g_fabrics = 0; ev(T::kFabricRemoved);
+`), `${L(1)} C=1 P=0 ${L(0)} C=0 hook reset`)
 })
