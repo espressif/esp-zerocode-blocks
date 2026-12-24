@@ -44,7 +44,13 @@ esp_err_t service_url_register(service_url_t *u)
         return err;
     }
     char *path = url + 8 + strcspn(url + 8, "/?#");
-    u->tail = strdup(*path ? path : "/");
+    /* A fragment is never sent. A query with no path before it
+     * (https://host?key=1) asks for "/?key=1": the tail must start with '/',
+     * or net_client refuses it and every request waits for ever. */
+    path[strcspn(path, "#")] = 0;
+    size_t tail_len = strlen(path) + 2;
+    u->tail = (char *)malloc(tail_len);
+    if (u->tail) snprintf(u->tail, tail_len, "%s%s", *path == '/' ? "" : "/", path);
     *path = 0;
     net_client_dest_cfg_t d = { .id = u->id, .base_url = url, .auth = add_tail, .auth_ctx = u,
                                 .fixtures = u->fixture, .n_fixtures = u->fixture ? 1 : 0 };
