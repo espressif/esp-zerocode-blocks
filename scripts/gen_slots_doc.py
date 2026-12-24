@@ -43,9 +43,10 @@ DEST = [
 # engine/src/frameworks/ (grep for "Defaulted slot").
 DEFAULTED = {
     'matter_last_fabric_cases':
-        'a contribution REPLACES the built-in handler (factory reset when the '
-        'last fabric is removed — without some handler the device can never be '
-        'commissioned again)',
+        'a contribution REPLACES the built-in handler (factory reset two '
+        'seconds after the last fabric is removed — without some handler the '
+        'device can never be commissioned again; check `s_was_paired`, a failed '
+        'pairing posts `kFabricRemoved` too)',
 }
 
 
