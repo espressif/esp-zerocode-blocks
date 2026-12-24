@@ -34,28 +34,28 @@ static esp_err_t {{prefix_lc}}_i2c_attach(void)
     return {{prefix_lc}}_err;
 }
 
-/* Start-up (AHT10 manual §5.1, §5.3 Table 9): give the part its power-on
- * time, then send the AHT10's initialise command 0xE1 0x08 0x00 (calibration
- * enabled) and read the status back. Sent ALWAYS, not only when status bit 3
- * (calibrated) is clear: the AHT10 drivers this was checked against
+/* Set the part up (AHT10 manual §5.3 Table 9): the initialise command 0xE1
+ * 0x08 0x00 (calibration enabled), then wait until it is idle again. Runs at
+ * boot, and before a poll that follows a failed one: a part that lost power,
+ * or was plugged in after boot, has forgotten it, and set up only at boot it
+ * would read wrong until the next restart. Sent ALWAYS, not only when status
+ * bit 3 (calibrated) is clear: the AHT10 drivers this was checked against
  * (ESPHome aht10, Tasmota aht1x, esp-idf-lib aht in AHT1x mode, Adafruit
  * AHTX0, AHTxx) initialise before their first reading, and it is harmless on a
  * part that is already calibrated.
  * NOT the AHT20's 0xBE — an AHT10 does not know that command, and a newer
- * AHT20 refuses this one, which is why this is a block of its own. Runs once,
- * from logic_init (app_main's task), never from a timer callback. */
+ * AHT20 refuses this one, which is why this is a block of its own. Runs on
+ * app_main's task or the poll task, never from a timer callback. */
 static void {{prefix_lc}}_aht_init(void)
 {
-    vTaskDelay(pdMS_TO_TICKS(40));   /* manual §5.1: idle within 20 ms of power-on */
     uint8_t init[3] = { 0xE1, 0x08, 0x00 };
     if (i2c_master_transmit(s_{{prefix_lc}}_i2c_dev, init, sizeof(init), 50) != ESP_OK) return;  /* the poll will report it */
-    vTaskDelay(pdMS_TO_TICKS(10) + 1);
-    uint8_t st = 0;
-    if (i2c_master_receive(s_{{prefix_lc}}_i2c_dev, &st, 1, 50) != ESP_OK) return;
-    if (!(st & 0x08)) {
-        /* Readings still come, but from an uncalibrated front end: plausible
-         * numbers, wrong ones. Say so once rather than publish them silently. */
-        ESP_LOGW(TAG, "AHT10 {{prefix_lc}}: status 0x%02x after init — calibration bit still clear", st);
+    /* Busy (status bit 7) while it takes the command in: wait that out rather
+       than ask for a measurement in the middle of it. Five looks at most. */
+    uint8_t st = 0x80;
+    for (int i = 0; i < 5 && (st & 0x80); i++) {
+        vTaskDelay(pdMS_TO_TICKS(10) + 1);
+        if (i2c_master_receive(s_{{prefix_lc}}_i2c_dev, &st, 1, 50) != ESP_OK) return;
     }
 }
 
@@ -79,6 +79,10 @@ static esp_err_t {{prefix_lc}}_aht_fetch(int16_t *t_x100, int16_t *rh_x100)
     esp_err_t err = i2c_master_receive(s_{{prefix_lc}}_i2c_dev, buf, sizeof(buf), 50);
     if (err != ESP_OK) return err;
     if (buf[0] & 0x80) return ESP_ERR_NOT_FINISHED; /* still busy */
+    /* Calibration bit clear: not set up since its power came on. With no CRC
+       this is also all that refuses a frame of zeros, which would publish as
+       -50 °C and 0 %RH. (A code the I2C driver itself never returns.) */
+    if (!(buf[0] & 0x08)) return ESP_ERR_NOT_ALLOWED;
     uint32_t h_raw = ((uint32_t)buf[1] << 12) | ((uint32_t)buf[2] << 4) | ((uint32_t)buf[3] >> 4);
     uint32_t t_raw = (((uint32_t)buf[3] & 0x0F) << 16) | ((uint32_t)buf[4] << 8) | (uint32_t)buf[5];
     /* §6: RH = raw / 2^20 * 100, T = raw / 2^20 * 200 - 50, rounded to the
@@ -100,6 +104,7 @@ static void {{prefix_lc}}_aht_poll_cb(void *arg)
 {
     (void)arg;
     int16_t t = 0, h = 0;
+    if (s_{{prefix_lc}}_aht_failures) {{prefix_lc}}_aht_init();   /* it may have lost power, and its setup with it */
     esp_err_t err = {{prefix_lc}}_aht_trigger();
     if (err == ESP_OK) {
         /* "After the host sends a measurement command (0xAC), the delay is
@@ -144,7 +149,8 @@ static void {{prefix_lc}}_aht_report(esp_err_t err, int16_t t, int16_t h)
     uint32_t per_minute = 60000UL / (uint32_t){{prefix}}_AHT_POLL_MS;
     if (per_minute == 0) per_minute = 1;
     if (s_{{prefix_lc}}_aht_failures == 1 || (s_{{prefix_lc}}_aht_failures % per_minute) == 0) {
-        ESP_LOGW(TAG, "AHT10 {{prefix_lc}}: read failed (%s), %lu consecutive", esp_err_to_name(err), (unsigned long)s_{{prefix_lc}}_aht_failures);
+        ESP_LOGW(TAG, "AHT10 {{prefix_lc}}: read failed (%s), %lu consecutive",
+                 err == ESP_ERR_NOT_ALLOWED ? "not calibrated" : esp_err_to_name(err), (unsigned long)s_{{prefix_lc}}_aht_failures);
     }
 {{#if cfg.status_param}}
     app_driver_param_val_t bad = { .b = false };

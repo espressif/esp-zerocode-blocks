@@ -34,21 +34,26 @@ static esp_err_t {{prefix_lc}}_i2c_attach(void)
     return {{prefix_lc}}_err;
 }
 
-/* Power-on calibration check (AHT20/AHT21 datasheets): read the status byte
- * and, if the calibration-enable bit (0x08) is clear, send the init command
- * 0xBE 0x08 0x00 and give it 10 ms. A part that skipped it returns readings
- * from an uncalibrated front end — plausible numbers, wrong ones. Runs once,
- * from logic_init (app_main's task), never from a timer callback. */
+/* Calibration check (AHT20/AHT21 datasheets): read the status byte and, if the
+ * calibration-enable bit (0x08) is clear, send the init command 0xBE 0x08 0x00
+ * and wait until the part is idle again. A part that skipped it returns
+ * readings from an uncalibrated front end — plausible numbers, wrong ones.
+ * Runs at boot, and before a poll that follows a failed one: a part that lost
+ * power, or was plugged in after boot, has forgotten it. On app_main's task or
+ * the poll task, never from a timer callback. */
 static void {{prefix_lc}}_aht_calibrate(void)
 {
-    vTaskDelay(pdMS_TO_TICKS(40));   /* >= 40 ms after power-on before the first command */
     uint8_t st = 0;
     if (i2c_master_receive(s_{{prefix_lc}}_i2c_dev, &st, 1, 50) != ESP_OK) return;  /* the poll will report it */
     if (st & 0x08) return;
     uint8_t init[3] = { 0xBE, 0x08, 0x00 };
-    if (i2c_master_transmit(s_{{prefix_lc}}_i2c_dev, init, sizeof(init), 50) == ESP_OK) {
-        vTaskDelay(pdMS_TO_TICKS(10));
-        ESP_LOGI(TAG, "AHT21 {{prefix_lc}}: calibration bit was clear — sent init");
+    if (i2c_master_transmit(s_{{prefix_lc}}_i2c_dev, init, sizeof(init), 50) != ESP_OK) return;
+    /* Busy (status bit 7) while it takes the command in: wait that out rather
+       than ask for a measurement in the middle of it. Five looks at most. */
+    st = 0x80;
+    for (int i = 0; i < 5 && (st & 0x80); i++) {
+        vTaskDelay(pdMS_TO_TICKS(10) + 1);
+        if (i2c_master_receive(s_{{prefix_lc}}_i2c_dev, &st, 1, 50) != ESP_OK) return;
     }
 }
 
@@ -81,6 +86,9 @@ static esp_err_t {{prefix_lc}}_aht_fetch(int16_t *t_x100, int16_t *rh_x100)
     if (buf[0] & 0x80) return ESP_ERR_NOT_FINISHED; /* still busy */
     /* A corrupted frame publishes as a real reading unless the CRC says no. */
     if ({{prefix_lc}}_aht_crc8(buf, 6) != buf[6]) return ESP_ERR_INVALID_CRC;
+    /* Calibration bit clear: not set up since its power came on, so the numbers
+       are wrong. (A code the I2C driver itself never returns.) */
+    if (!(buf[0] & 0x08)) return ESP_ERR_NOT_ALLOWED;
     uint32_t h_raw = ((uint32_t)buf[1] << 12) | ((uint32_t)buf[2] << 4) | ((uint32_t)buf[3] >> 4);
     uint32_t t_raw = (((uint32_t)buf[3] & 0x0F) << 16) | ((uint32_t)buf[4] << 8) | (uint32_t)buf[5];
     int32_t t = -5000 + (int32_t)((20000LL * (int32_t)t_raw) / 0xFFFFF);
@@ -100,6 +108,7 @@ static void {{prefix_lc}}_aht_poll_cb(void *arg)
 {
     (void)arg;
     int16_t t = 0, h = 0;
+    if (s_{{prefix_lc}}_aht_failures) {{prefix_lc}}_aht_calibrate();   /* it may have lost power, and its setup with it */
     esp_err_t err = {{prefix_lc}}_aht_trigger();
     if (err == ESP_OK) {
         /* +1 tick: vTaskDelay(n) ends at the n-th tick boundary, so 80 ms
@@ -136,7 +145,8 @@ static void {{prefix_lc}}_aht_report(esp_err_t err, int16_t t, int16_t h)
     uint32_t per_minute = 60000UL / (uint32_t){{prefix}}_AHT_POLL_MS;
     if (per_minute == 0) per_minute = 1;
     if (s_{{prefix_lc}}_aht_failures == 1 || (s_{{prefix_lc}}_aht_failures % per_minute) == 0) {
-        ESP_LOGW(TAG, "AHT21 {{prefix_lc}}: read failed (%s), %lu consecutive", esp_err_to_name(err), (unsigned long)s_{{prefix_lc}}_aht_failures);
+        ESP_LOGW(TAG, "AHT21 {{prefix_lc}}: read failed (%s), %lu consecutive",
+                 err == ESP_ERR_NOT_ALLOWED ? "not calibrated" : esp_err_to_name(err), (unsigned long)s_{{prefix_lc}}_aht_failures);
     }
 {{#if cfg.status_param}}
     app_driver_param_val_t bad = { .b = false };
