@@ -51,4 +51,4 @@ facts:
   credential: "Anyone holding the webhook URL can post into the channel, so it goes in the flash form (or svc-set discord webhook_url <url> at the console), never in code; deleting the webhook in Discord revokes it."
   url_forms: "Either form of the URL works, https://discord.com/api/webhooks/<id>/<token> or the older discordapp.com one; only the part after /webhooks/ is used, sent to discord.com."
   delivery: "A message is kept on flash until Discord accepts it, so a message sent while offline arrives later; a message over 300 bytes is refused at the call, so one that is queued always fits the flash record."
-  verified: "Not run against a real webhook: only Discord's answer for a made-up one (404, Unknown Webhook, code 10015) was fetched, on 2026-12-21; the request follows Discord's Execute Webhook documentation."
+  verified: "Run against the real service on 2026-12-23, in an emulated ESP32-C6 (esp-emu 1.6.0) built with ESP-IDF 6.2: messages sent through a real webhook were accepted. Not run on real hardware."

@@ -68,4 +68,4 @@ facts:
   hidden: "A channel can hide its subscriber count; then subscribers is absent (has_subscribers false) and subscribers_hidden is true, while views and videos still come."
   quota: "The API key's project has 10,000 quota units a day and each channel read costs 1; a counter polling every 5 minutes uses 288 a day. A spent quota answers 403 quotaExceeded, a stop (net_client's rules); Google resets the quota at midnight Pacific time."
   key: "The API key goes in the flash form (or svc-set youtube api_key <key> at the console); restrict it in Google Cloud to the YouTube Data API v3."
-  verified: "Not run against the live service with a key: only the answers to no key (403) and to an invalid key (400, API_KEY_INVALID) were fetched, on 2026-12-21; the extract paths and fixture follow Google's channels.list documentation."
+  verified: "Run against the real service on 2026-12-23, in an emulated ESP32-C6 (esp-emu 1.6.0) built with ESP-IDF 6.2: both calls answered with a real API key. Not run on real hardware."

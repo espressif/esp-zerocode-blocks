@@ -626,10 +626,10 @@ URL, both entered at flash time.
 
 | service | auth | calls | live-verified |
 |---|---|---|---|
-| `discord` | webhook URL (`url_secret`) | `send` (durable) | no — only a made-up webhook's 404 |
+| `discord` | webhook URL (`url_secret`) | `send` (durable) | yes, 2026-12-23 (emulator, a real webhook) |
 | `github` | none (60 requests/hour per IP) | `repo`, `latest_release` | yes, 2026-12-21 (fixtures are the answers) |
 | `open_meteo` | none (non-commercial) | `current` | yes, 2026-12-21 (fixture is the answer) |
-| `youtube` | API key (`query`) | `channel`, `channel_by_handle` | no — only the no-key and bad-key answers |
+| `youtube` | API key (`query`) | `channel`, `channel_by_handle` | yes, 2026-12-23 (emulator, a real API key) |
 
 ## Universal baseline behaviors
 
