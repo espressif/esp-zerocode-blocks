@@ -19,10 +19,14 @@ function matterStateCode(rendered: RenderedInstance[]): { statics: string; event
   const owned = new Set(rendered.filter(r => isFramework(r, 'matter')).flatMap(r => Object.keys(r.block.owned_params ?? {})))
   const commissioned = owned.has(MATTER_COMMISSIONED_PARAM)
   const pairing = owned.has(MATTER_PAIRING_OPEN_PARAM)
-  const fns: string[] = [`/* The studio's pairing card reads this line: fabrics > 0 means paired. */
+  const fns: string[] = [`/* The studio's pairing card reads this line: fabrics > 0 means paired.
+ * s_was_paired: a failed pairing also ends in kFabricRemoved with none left. */
+static bool s_was_paired = false;
 static void zc_matter_log_pairing_state(void)
 {
-    ESP_LOGI(TAG, "pairing state: fabrics=%u", (unsigned)chip::Server::GetInstance().GetFabricTable().FabricCount());
+    unsigned fabrics = chip::Server::GetInstance().GetFabricTable().FabricCount();
+    ESP_LOGI(TAG, "pairing state: fabrics=%u", fabrics);
+    if (fabrics > 0) s_was_paired = true;
 }`]
   const boot: string[] = ['    zc_matter_log_pairing_state();']
   const onFabricChange: string[] = ['        zc_matter_log_pairing_state();']
@@ -110,10 +114,12 @@ export function genAppMatterCpp(rendered: RenderedInstance[], features: CatalogF
   // and CHIP's namespaces, so a product's saved state (a relay restored at
   // power-up) came back after "out-of-box".
   const lastFabricCases = collectSlot(rendered, 'matter_last_fabric_cases', 4) ||
-`    if (event->Type == chip::DeviceLayer::DeviceEventType::kFabricRemoved &&
+`    if (event->Type == chip::DeviceLayer::DeviceEventType::kFabricRemoved && s_was_paired &&
         chip::Server::GetInstance().GetFabricTable().FabricCount() == 0) {
         ESP_LOGW(TAG, "Last fabric removed — factory reset to out-of-box state");
-        ${features.utilsFactoryReset ? 'app_utils_factory_reset();' : 'esp_matter::factory_reset();'}
+        /* Not at once: the RemoveFabric response has not been sent yet. */
+        auto reset = [](chip::System::Layer *, void *) { ${features.utilsFactoryReset ? 'app_utils_factory_reset();' : 'esp_matter::factory_reset();'} };
+        if (chip::DeviceLayer::SystemLayer().StartTimer(chip::System::Clock::Seconds16(2), reset, nullptr) != CHIP_NO_ERROR) reset(nullptr, nullptr);
     }`
   const state = matterStateCode(rendered)
   return `#include "app_matter.h"
