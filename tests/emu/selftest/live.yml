@@ -1,0 +1,17 @@
+# SPDX-FileCopyrightText: 2026 Espressif Systems (Shanghai) CO LTD
+#
+# SPDX-License-Identifier: Apache-2.0
+
+# The harness's own tests of what a live test needs from it: a value written
+# to the device before boot, and the emulator's network. Nothing here reaches
+# the internet; telegram_notify is composed only for a device-data key.
+schema: zc-block-test/1
+tier: live
+sources: [test_live.c]
+product:
+  frameworks: []
+  instances:
+    - { block: behaviors/wifi_station, prefix: WIFI, cfg: {} }
+    - { block: behaviors/telegram_notify, prefix: TG, cfg: {} }
+device_data:
+  zc_tg/chat: ZC_TEST_SELFTEST_VALUE

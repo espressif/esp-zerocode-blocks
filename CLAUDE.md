@@ -1048,6 +1048,19 @@ Catches:
 - Params published-with-no-consumer or consumed-with-no-producer
 - Missing block references in product.yml
 
+## Block tests (`tests/` beside a block)
+
+A block's tests live in a flat `tests/` folder beside its `block.yml` or
+`service.yml`: a setup (`<name>.yml`, `zc-block-test/1`: the product to compose
+the block into), Unity cases (`test_*.c`) and an optional host script
+(`pytest_<block>.py`). `scripts/block-tests.mjs` checks them (part of
+`validate:blocks`) and generates each test firmware; `scripts/test-block.sh`
+builds it and runs the cases in esp-emu; the `test:blocks` CI job runs the
+tests an MR reaches. The folder is never published (`assemble_blocks.py`), and
+a change in it builds no product (`ci-affected.sh`). The contract, the tiers
+and the secret rules are in **`tests/emu/README.md`**; `tests/emu/selftest/` is
+the harness tested on itself.
+
 ## Chips
 
 Products are chip-agnostic *as catalog entries*, but a generated tree is built

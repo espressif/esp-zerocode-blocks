@@ -754,9 +754,12 @@ for by in sorted(ROOT.glob('code_blocks/*/*/block.yml')):
             err(fid, f'net_client_ids lists "{x}", but no source of the block holds it')
 
 # ZC_SVC_: every external name a service generates starts with it, so nothing
-# else may define one — in base_firmware or any block's sources and slots.
+# else may define one — in base_firmware or any block's sources and slots. A
+# service's tests/ call that generated API, as product code does.
 for f in sorted([*ROOT.glob('base_firmware/**/*'), *ROOT.glob('code_blocks/**/*')]):
     if not f.is_file() or f.suffix not in ('.c', '.cc', '.cpp', '.h', '.hpp') and f.parent.name != 'slots':
+        continue
+    if f.relative_to(ROOT).parts[3:4] == ('tests',):
         continue
     code = re.sub(r'"(?:[^"\\\n]|\\.)*"', '""', f.read_text(errors='replace'))
     if re.search(r'\b(?:zc_svc_|ZC_SVC_)\w', code):

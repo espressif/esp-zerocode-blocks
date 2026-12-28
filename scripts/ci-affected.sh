@@ -49,6 +49,11 @@ if ! CHANGED="$(git diff --name-only "$BASE"...HEAD 2>/dev/null)"; then
 fi
 [ -z "$CHANGED" ] && exit 0
 
+# A block's tests/ folder is never in the catalog (assemble_blocks.py), so a
+# change there changes no product. The test:blocks job runs those.
+CHANGED="$(echo "$CHANGED" | grep -vE '^code_blocks/[^/]+/[^/]+/tests/' || true)"
+[ -z "$CHANGED" ] && exit 0
+
 # Anything under these rebuilds the world: the scaffold every product is
 # assembled onto, the generator that assembles it, or the CI that runs it.
 #

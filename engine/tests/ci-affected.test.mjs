@@ -36,6 +36,7 @@ function repo(t) {
   write('code_blocks/behaviors/flat/block.yml', 'description: flat\nrequires_blocks:\n- behaviors/flat_lib\nsingleton: true\n')
   write('code_blocks/drivers/x/block.yml', 'description: x\n')
   write('code_blocks/drivers/x/src/x.c', '// v1\n')
+  write('code_blocks/drivers/x/tests/test_x.c', '// v1\n')
   write('code_blocks/frameworks/fw/block.yml', 'description: fw\n')
   write('code_blocks/frameworks/fw/components/app_fw/app_fw.cpp', '// v1\n')
   write('product_configurations/uses-top/product.yml', 'id: uses-top\ninstances:\n  - block: behaviors/top\n    prefix: T\n')
@@ -45,6 +46,7 @@ function repo(t) {
   write('code_blocks/behaviors/net_client/block.yml', 'description: net\nsingleton: true\n')
   write('code_blocks/behaviors/service_client/block.yml', 'description: svc\nsingleton: true\nrequires_blocks: [behaviors/net_client]\n')
   write('code_blocks/services/weather/service.yml', 'schema: zc-service/1\n')
+  write('code_blocks/services/weather/tests/test.yml', 'schema: zc-block-test/1\n')
   write('code_blocks/services/stars/service.yml', 'schema: zc-service/1\n')
   write('code_blocks/services/stars/fixtures/repo.json', '{}\n')
   write('product_configurations/uses-weather/product.yml', 'id: uses-weather\nservices: [weather]\ninstances:\n  - block: behaviors/plain\n    prefix: P\n')
@@ -68,6 +70,12 @@ test('a change in a block\'s src/ or a framework component picks a product compo
   const change = repo(t)
   assert.deepEqual(change('code_blocks/drivers/x/src/x.c'), ['uses-x'])
   assert.deepEqual(change('code_blocks/frameworks/fw/components/app_fw/app_fw.cpp'), ['uses-fw'])
+})
+
+test('a change in a block\'s tests/ folder picks no product', (t) => {
+  const change = repo(t)
+  assert.deepEqual(change('code_blocks/drivers/x/tests/test_x.c'), [])
+  assert.deepEqual(change('code_blocks/services/weather/tests/test.yml'), [])
 })
 
 test('a block no product lists picks a product composing a block that requires it, at any depth', (t) => {
