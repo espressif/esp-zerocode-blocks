@@ -1,0 +1,19 @@
+# SPDX-FileCopyrightText: 2026 Espressif Systems (Shanghai) CO LTD
+#
+# SPDX-License-Identifier: Apache-2.0
+
+# The relay part is the common opto-isolated module: its contact closes when
+# IN is pulled low, so it is driven with active_level 0.
+schema: zc-block-test/1
+product:
+  frameworks: []
+  instances:
+    - block: drivers/relay
+      prefix: PLUG
+      cfg: { gpio: 7, active_level: 0, param_id: APP_DRIVER_PARAM_POWER }
+    - block: drivers/relay
+      prefix: LAMP
+      cfg: { gpio: 6, active_level: 0, param_id: APP_DRIVER_PARAM_LAMP }
+parts:
+  plug: { part: relay, pins: { IN: 7 } }
+  lamp: { part: relay, pins: { IN: 6 } }

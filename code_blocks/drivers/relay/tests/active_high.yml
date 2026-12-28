@@ -1,0 +1,19 @@
+# SPDX-FileCopyrightText: 2026 Espressif Systems (Shanghai) CO LTD
+#
+# SPDX-License-Identifier: Apache-2.0
+
+# No part in the catalog is an active-high relay, so each control pin is
+# watched with an LED from the pin to ground: lit while the pin is high.
+schema: zc-block-test/1
+product:
+  frameworks: []
+  instances:
+    - block: drivers/relay
+      prefix: PLUG
+      cfg: { gpio: 7, param_id: APP_DRIVER_PARAM_POWER }
+    - block: drivers/relay
+      prefix: LAMP
+      cfg: { gpio: 6, param_id: APP_DRIVER_PARAM_LAMP }
+parts:
+  plug: { part: led, pins: { A: 7 } }
+  lamp: { part: led, pins: { A: 6 } }
