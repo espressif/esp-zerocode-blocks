@@ -25,6 +25,8 @@ export const DEVICE_DATA_PARTITION = 'fctry'
  *  host can tell the product's rows from the blocks' in a generated file. */
 export const PRODUCT_DEVICE_DATA_NAMESPACE = 'zc_app'
 export const PRODUCT_DEVICE_DATA_FROM = 'product'
+/** Namespace prefixes only service files use (service.ts). */
+export const SERVICE_NS_PREFIXES = ['zcs_', 'zcp_'] as const
 
 /** NVS keys and namespace names are at most 15 bytes. */
 const NVS_NAME_MAX = 15
@@ -82,14 +84,20 @@ function nameProblem(what: string, name: unknown): string | null {
   return null
 }
 
+/** A declared value, for a message: a mapping without a prototype has no
+ *  string form, and String() of it throws. */
+function text(v: unknown): string {
+  return typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean' ? String(v) : typeof v
+}
+
 function keyProblems(k: DeviceDataKey): string[] {
   const out: string[] = []
   const at = `device_data key '${k.key}'`
   const type = k.type ?? 'data'
-  if (type !== 'data' && type !== 'file') out.push(`${at}: type must be data or file, not '${String(k.type)}'`)
+  if (type !== 'data' && type !== 'file') out.push(`${at}: type must be data or file, not '${text(k.type)}'`)
   const encodings = type === 'file' ? VARLEN_ENCODINGS : [...PRIMITIVE_ENCODINGS, ...VARLEN_ENCODINGS]
   if (!encodings.includes(k.encoding)) {
-    out.push(`${at}: encoding '${String(k.encoding)}' is not one of ${encodings.join(', ')} for a ${type} key`)
+    out.push(`${at}: encoding '${text(k.encoding)}' is not one of ${encodings.join(', ')} for a ${type} key`)
   }
   if (k.label !== undefined && (typeof k.label !== 'string' || /[\r\n]/.test(k.label))) {
     out.push(`${at}: label must be a single-line string`)
@@ -102,7 +110,7 @@ function keyProblems(k: DeviceDataKey): string[] {
     if (k.required === false) out.push(`${at}: a product key is always written; required must not be false`)
   }
   if (k.source === 'generated') {
-    if (!(GENERATE_SHAPES as readonly string[]).includes(String(k.generate))) out.push(`${at}: a generated key needs generate = ${GENERATE_SHAPES.join(' | ')}`)
+    if (!(GENERATE_SHAPES as readonly unknown[]).includes(k.generate)) out.push(`${at}: a generated key needs generate = ${GENERATE_SHAPES.join(' | ')}`)
     if (type !== 'data' || k.encoding !== 'string') out.push(`${at}: a generated key must be data/string`)
     if (k.default !== undefined) out.push(`${at}: a generated key has no default — the form mints it`)
     if (k.required === false) out.push(`${at}: a generated key is always written; required must not be false`)
@@ -121,7 +129,7 @@ function keyProblems(k: DeviceDataKey): string[] {
   const v = String(k.default)
   if (/[\r\n]/.test(v)) out.push(`${at}: default must be a single line`)
   if (PRIVATE_KEY_PEM.test(v)) out.push(`${at}: default holds a private key — a declaration never holds a secret`)
-  const range = INT_RANGES[k.encoding]
+  const range = Object.hasOwn(INT_RANGES, k.encoding) ? INT_RANGES[k.encoding] : undefined
   if (range) {
     if (!/^-?\d+$/.test(v)) out.push(`${at}: default ${v} is not an integer`)
     else if (BigInt(v) < range[0] || BigInt(v) > range[1]) out.push(`${at}: default ${v} is out of range for ${k.encoding}`)
@@ -133,6 +141,23 @@ function keyProblems(k: DeviceDataKey): string[] {
   return out
 }
 
+/** `block` with `{{prefix_lc}}` filled in in its device data keys and labels:
+ *  what lets two instances of one block each have a value of their own. */
+export function deviceDataFor(block: Block, prefix: string): Block {
+  const keys = block.device_data?.keys
+  if (block.kind === 'service' || !Array.isArray(keys)) return block
+  const fill = (v: string): string => typeof v === 'string' ? v.replaceAll('{{prefix_lc}}', prefix.toLowerCase()) : v
+  return {
+    ...block,
+    device_data: {
+      ...block.device_data!,
+      keys: keys.map((k) => k && typeof k === 'object'
+        ? { ...k, key: fill(k.key), ...(k.label !== undefined ? { label: fill(k.label) } : {}) }
+        : k),
+    },
+  }
+}
+
 /** What is wrong with one block's `device_data:` declaration; [] when it is
  *  absent or sound. */
 export function checkDeviceDataDecl(block: Block): string[] {
@@ -141,6 +166,10 @@ export function checkDeviceDataDecl(block: Block): string[] {
   const out = checkDecl(decl)
   if ((decl as { namespace?: unknown }).namespace === PRODUCT_DEVICE_DATA_NAMESPACE) {
     out.push(`device_data.namespace '${PRODUCT_DEVICE_DATA_NAMESPACE}' holds the product's own keys — use the block's own`)
+  }
+  const ns = (decl as { namespace?: unknown }).namespace
+  if (block.kind !== 'service' && typeof ns === 'string' && SERVICE_NS_PREFIXES.some((p) => ns.startsWith(p))) {
+    out.push(`device_data.namespace '${ns}' starts with ${SERVICE_NS_PREFIXES.join(' or ')}, which service files keep for their own`)
   }
   return out
 }

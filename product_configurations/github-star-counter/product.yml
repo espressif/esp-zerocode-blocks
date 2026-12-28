@@ -1,0 +1,46 @@
+id: github-star-counter
+name: GitHub Star Counter
+description: >-
+  Keeps a GitHub repository's star count on the device, read every ten
+  minutes over home Wi-Fi from GitHub's public API with no sign-in, and says
+  whether the last read worked. get-stars prints the count at the USB
+  console; drive a display or a light from the same param.
+keywords: [github, stars, counter, repository, open source, api, internet]
+
+# Framework-less: behaviors/wifi_station brings up Wi-Fi; the github service
+# (code_blocks/services/) brings service_client and net_client. The repository
+# and the poll are in app_logic/app_logic.cpp.
+frameworks: []
+ci_chips: [esp32c6, esp32c3]
+services: [github]
+
+# STATE, not events: the count is written with set_param, so an unchanged
+# count notifies nobody. GITHUB_OK is true after a read that answered and
+# false after one that failed, so a count that stopped updating is told
+# apart from one that did not change.
+params:
+  APP_DRIVER_PARAM_GITHUB_STARS: u32
+  APP_DRIVER_PARAM_GITHUB_OK: bool
+
+instances:
+  - block: behaviors/wifi_station
+    prefix: WIFI
+    cfg: {}
+
+  - block: behaviors/console_param_get
+    prefix: GET_STARS
+    cfg:
+      command_name: get-stars
+      target_param: APP_DRIVER_PARAM_GITHUB_STARS
+      value_kind: u32
+
+  - block: behaviors/console_param_get
+    prefix: GET_STARS_OK
+    cfg:
+      command_name: get-stars-ok
+      target_param: APP_DRIVER_PARAM_GITHUB_OK
+      value_kind: bool
+
+product_metadata:
+  vendor_name: ZeroCode AI
+  product_name: ZeroCode Star Counter

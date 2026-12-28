@@ -8,6 +8,8 @@
  * generation.
  */
 
+import type { ServiceFile } from './service.js'
+
 export type ValueType = 'bool' | 'u8' | 'i16' | 'u16' | 'u32'
 
 export const VALUE_TYPES: ValueType[] = ['bool', 'u8', 'i16', 'u16', 'u32']
@@ -36,6 +38,9 @@ export type BlockKind =
   | 'framework'
   | 'partition_table'
   | 'sdkconfig_fragment'
+  /** Never a block.yml: a service file (code_blocks/services/<id>/service.yml)
+   *  as the engine composes it — see service.ts. */
+  | 'service'
 
 /** Plural directory name for a block kind. */
 export const BLOCK_KIND_DIRS: Record<BlockKind, string> = {
@@ -47,6 +52,7 @@ export const BLOCK_KIND_DIRS: Record<BlockKind, string> = {
   framework: 'frameworks',
   partition_table: 'partition-tables',
   sdkconfig_fragment: 'sdkconfig-fragments',
+  service: 'services',
 }
 
 /** Reverse map: directory name → kind. */
@@ -382,6 +388,17 @@ export interface Block {
   /** This block CONSUMES frames: it exports `esp_err_t <show>(const app_frame_t *)`. */
   frame_sink?: FrameSinkDecl
   slots?: Record<string, string>
+  facts?: Record<string, string>
+  /** The net_client destination and result-handler ids the block's sources
+   *  register. A service may not take one (productServiceProblems);
+   *  scripts/check.py holds the list to the sources. */
+  net_client_ids?: string[]
+  /** kind service: the validated service file it was made from. */
+  service?: ServiceFile
+  /** kind service: what is wrong with a catalog service file that is not
+   *  valid; it is listed, so that its id is known, and cannot be composed. */
+  service_problems?: string[]
+  service_origin?: 'catalog' | 'product'
 }
 
 /** Pairs of `frameworks` that cannot share a product, as [a, b] sorted, each
@@ -420,7 +437,8 @@ export function missingFrameworksMessage(blockId: string, missing: string[]): st
 
 /** One value a block's firmware reads from the `fctry` partition. */
 export interface DeviceDataKey {
-  /** NVS key, at most 15 bytes. */
+  /** NVS key, at most 15 bytes. `{{prefix_lc}}` in it (and in the label) is
+   *  the instance's prefix, for a block whose instances each have their own. */
   key: string
   /** `data`: the value is typed in. `file`: the value is a file's bytes
    *  (a certificate, a key). Absent = `data`. */

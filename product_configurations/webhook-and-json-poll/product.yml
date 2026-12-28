@@ -1,0 +1,62 @@
+id: webhook-and-json-poll
+name: Webhook Button and Web Reading
+description: >-
+  A button that calls the owner's own webhook (Zapier, Slack, ntfy, a home
+  server) on every press, and a temperature read every five minutes from a
+  web address of the owner's choice, over home Wi-Fi. Both addresses are
+  entered when the device is flashed.
+keywords: [webhook, zapier, slack, ntfy, button, json, api, temperature, internet]
+
+# Framework-less: behaviors/wifi_station brings up Wi-Fi; the two generic
+# blocks bring service_client and net_client. No product code.
+frameworks: []
+ci_chips: [esp32c6]
+
+instances:
+  - block: behaviors/wifi_station
+    prefix: WIFI
+    cfg: {}
+
+  # The devkit's BOOT button: one event per press.
+  - block: drivers/momentary_button
+    prefix: BUTTON
+    cfg:
+      gpio: 9
+      on_press_down: true
+      position_param: APP_DRIVER_PARAM_BUTTON
+
+  - block: behaviors/webhook_post
+    prefix: PRESS
+    cfg:
+      trigger_param: APP_DRIVER_PARAM_BUTTON
+      value_kind: u8
+      body: '{"text": "The button was pressed.", "position": {value}}'
+
+  # Tenths of a degree, from an answer shaped like Open-Meteo's.
+  - block: behaviors/http_json_poll
+    prefix: OUTDOOR
+    cfg:
+      value_param: APP_DRIVER_PARAM_OUTDOOR_TEMP
+      value_kind: i16
+      json_path: current.temperature_2m
+      scale: 10
+      status_param: APP_DRIVER_PARAM_OUTDOOR_OK
+      fixture: '{"current": {"temperature_2m": 21.5}}'
+
+  - block: behaviors/console_param_get
+    prefix: GET_TEMP
+    cfg:
+      command_name: get-temp
+      target_param: APP_DRIVER_PARAM_OUTDOOR_TEMP
+      value_kind: i16
+
+  - block: behaviors/console_param_get
+    prefix: GET_TEMP_OK
+    cfg:
+      command_name: get-temp-ok
+      target_param: APP_DRIVER_PARAM_OUTDOOR_OK
+      value_kind: bool
+
+product_metadata:
+  vendor_name: ZeroCode AI
+  product_name: ZeroCode Webhook Button

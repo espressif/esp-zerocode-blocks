@@ -31,6 +31,7 @@ const products = await eng.listAllProducts(paths)
 
 const errors = []
 const warnings = []
+const services = blocks.filter((b) => b.kind === 'service')
 for (const { id, block } of blocks) {
   const r = eng.validateBlock({ ...block, id: block.id ?? id })
   if (block.id && block.id !== id) errors.push({ block: id, message: `id mismatch: file says '${block.id}', dir implies '${id}'` })
@@ -60,5 +61,5 @@ for (const { id, product: p } of products) {
 const show = (lvl, i) => `${lvl} ${i.product ? `[product ${i.product}]` : i.block ? `[block ${i.block}]` : ''} ${i.message}`
 for (const w of warnings) console.warn(show('WARN ', w))
 for (const e of errors) console.error(show('ERROR', e))
-console.log(`\nValidated: ${blocks.length} blocks, ${products.length} products — ${errors.length} errors, ${warnings.length} warnings`)
+console.log(`\nValidated: ${blocks.length - services.length} blocks, ${services.length} services, ${products.length} products — ${errors.length} errors, ${warnings.length} warnings`)
 if (errors.length || (strict && warnings.length)) process.exit(1)

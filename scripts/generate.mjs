@@ -46,7 +46,7 @@ const paths = {
 const product = await eng.loadProduct(paths, id)
 // `board` omitted on purpose: the engine looks for the sample board.yaml beside
 // the product — this loop has no user, so the catalog's fixture IS the board.
-const result = await eng.generate(paths, { product, outDir, chip })
+const result = await eng.generate(paths, { product, outDir, chip, catalogSample: true })
 const board = await eng.loadBoardFile(paths, id)
 if (board) console.log(`board: ${board.selected} → ${eng.bmgrBoardOf(board) ?? '(no definition — boardless tree)'}`)
 console.log(`generated ${result.productId} for ${chip} → ${result.outDir} (${result.blocks.length} block instances)`)

@@ -48,7 +48,10 @@ templates/
     sdkconfig-fragments/<id>/          # production, secure_boot,
       block.yml                        #   coredump, power_management,
                                        #   no_app_logs, wifi_min_memory, …
+    services/<id>/service.yml          # an internet service as data
+      fixtures/                        #   (SERVICE_SPEC.md)
   product_configurations/<id>/product.yml  # composes code_blocks → a product
+    app_logic/                         # optional, samples only: the product code
   _generated/<id>/                     # generator output (gitignored)
   INVENTORY.md                         # catalog of blocks + products
 ```
@@ -90,6 +93,8 @@ Other product.yml fields:
 - `ci_chips: [esp32c6]` — chips CI builds this product on (absent = CI picks)
 - `frame_routes: [{ from: CAMERA, to: VIEW }]` — frames from a source instance
   into a sink instance (see **Frames and frame routes**)
+- `services: [github]` — internet services the product calls
+  (`code_blocks/services/`); the contract is **`SERVICE_SPEC.md`**
 
 **Before writing a product component, look for a block.** Most "glue" is
 composition now: a button toggling a mode is `board_button.target_param`.
@@ -265,6 +270,22 @@ weak default marks the press unhandled, so an unhandled one still toggles.
 The simulator in the same test models the click window, repeats and
 `PRESS_END` as iot_button 4.2 does.
 
+## Services (`code_blocks/services/<id>/service.yml`)
+
+A service file (`zc-service/1`) states one internet service as data — base
+URL, auth, a few flat calls and the values read from their answers — and the
+engine generates its typed C API (`zc_svc_<id>.h`), run by
+`behaviors/service_client` on `behaviors/net_client`. It is not a block.yml:
+`engine/src/service.ts` is its one validator and converter, `check.py` calls
+it. Everything about it is in **`SERVICE_SPEC.md`**. A sample product may
+carry its product code in `app_logic/` beside product.yml, written into the
+tree (app_logic.cpp in place of the generated empty one) when `generate()` is
+told `catalogSample: true`, as `scripts/generate.mjs` does — never because a
+product's id is a sample's. A product's own service document is untrusted
+input: `validateService` must refuse, and never throw on, anything that could
+make the generated C more than data (`engine/tests/service-injection.test.mjs`
+plants code in every string of one, `service-fuzz.test.mjs` wrong types).
+
 ## Block slots
 
 Each block contributes code via named `slots` in `block.yml`. The
@@ -307,9 +328,10 @@ Beyond slots, a block can also contribute:
 | `bmgr` | esp-board-manager mapping, read only when a board file is supplied — see **Boards**. A board-device adapter (`device_param`) may add `device_facts: { <param>: <config key> }` (dotted for nested keys): the bound device's `config:` value is copied into that param at generation unless the product set it — `drivers/board_sdcard` gets the card's `mount_point` and `vfs_config.max_files` this way, as constants instead of a boot-time lookup |
 | `onboarding` | A framework, or a behavior that brings up the network (`behaviors/wifi_station`): what the firmware ALREADY ships for first-run onboarding — today `console: { setup?, commands, api?, note? }`. A consumer of the catalog can show it beside a product's description, so a spec names the flow the framework already has instead of asking for a new one (a setup wizard the framework already ships). `check.py` fails a listed command that neither the block's sources nor the engine registers. It is data in the catalog, so a framework's onboarding changes here, with no engine release. |
 | `facts` | Any block: what it gives the owner and cannot do, as `key: "one sentence"` (snake_case keys, 400 characters at most — `check.py`). A framework's are copied into every product's seed; any block's ride its `get_template` answer, so a spec states them instead of guessing (a sleeping sensor's battery life, a framework's offline behaviour). |
-| `device_data` | Any block: the per-device values its firmware reads from the `fctry` NVS partition — `{ namespace, keys: [{ key, type: data\|file, encoding, default?, label?, required?, source?, generate? }] }` (`engine/src/device-data.ts`). A key with `source: generated` is the flash form's to MINT rather than ask for (`generate: hex4 | hex8 | hex16 | hex32`; data/string, required, no default): the pairing code `behaviors/zc_identity` declares. The CSV carries `source,generate` columns for it. A declaration, never a value: `default` is only a non-secret pre-fill and a `file` key has none. The generator merges every block's keys, then the product's own (`generate()`'s `deviceData` input — the platform passes the keys its spec declares, under the namespace `zc_app`, which no block may use), into `device_data.csv` at the tree root: an `nvs_partition_gen` CSV with blank values, written only when there are keys. The platform builds its flash form from it and writes the entered values to `fctry` in the browser. Two blocks may share a key only by declaring it identically — anything else fails validation. |
+| `device_data` | Any block: the per-device values its firmware reads from the `fctry` NVS partition — `{ namespace, keys: [{ key, type: data\|file, encoding, default?, label?, required?, source?, generate? }] }` (`engine/src/device-data.ts`). `{{prefix_lc}}` in a key or label is the instance's prefix, so each instance of a block can have a value of its own (`behaviors/webhook_post`). A key with `source: generated` is the flash form's to MINT rather than ask for (`generate: hex4 | hex8 | hex16 | hex32`; data/string, required, no default): the pairing code `behaviors/zc_identity` declares. The CSV carries `source,generate` columns for it. A declaration, never a value: `default` is only a non-secret pre-fill and a `file` key has none. The generator merges every block's keys, then the product's own (`generate()`'s `deviceData` input — the platform passes the keys its spec declares, under the namespace `zc_app`, which no block may use), into `device_data.csv` at the tree root: an `nvs_partition_gen` CSV with blank values, written only when there are keys. The platform builds its flash form from it and writes the entered values to `fctry` in the browser. Two blocks may share a key only by declaring it identically — anything else fails validation. |
 | `interface` | Any block whose firmware creates something a PHONE drives: what it looks like to the phone, declared (never parsed from the slots) — `rainmaker: { device: "{{cfg.label}}" \| "*" (or `device_of: "{{cfg.device}}"`, the prefix of the earlier instance whose device the params go on), params: [{ id, label, type, access, ui?, min?, max?, unit?, suggest?, param (the RainMaker param id the slot creates), rmaker_type?, section? }], events: [{ id, label, on_param }] }`, and on a framework block `services: [{ name, params }]`. The platform derives every build's `artifacts/interface.json` (zc-interface/1) from these; the contract is esp-zerocode-ai `docs/contracts/device-app-contract.md`. `check.py` checks the shape and that an event names a param the same block declares. |
 | `needs_internet` / `provides_internet` | A block that talks to an internet service and brings no network (`behaviors/telegram_notify`) says `needs_internet: true`; a block or framework that brings up a station says `provides_internet: true` (`behaviors/wifi_station`, matter, rainmaker, mqtt, agents, aws_iot). The validator refuses a product with a needer and no provider, and warns on a provider behavior beside a framework that brings up its station in its own init (matter, rainmaker, mqtt, agents: it stands aside at run time). It refuses a provider behavior beside aws_iot alone (aws_iot defers to a station already up, so its own network setup would configure nothing), beside espnow, and beside webui alone (its own access point). `generate()` refuses a needer on a chip with Thread and no Wi-Fi (esp32h2). A block that requires a needer (`requires_blocks`, transitively) counts as one too, so these errors name the block the product lists and not only the one the engine added for it. |
+| `net_client_ids` | A block whose sources register a net_client destination or result handler lists the ids (`[telegram, tg.msg]`), so the engine can refuse a service that would take one. `check.py` holds the list to the sources. |
 | `singleton` | At most one instance per product (the block owns fixed C symbols or the radio). Checked by the validator. |
 | `replaces` / `replaces_note` | Block ids this block took over when they were removed. A product still listing one is refused with this block named instead of a bare "unknown block", and told `replaces_note` (a migration note) or else this block's description; `check.py` fails a name that is still a block. |
 | `requires_frameworks` | Every framework the block cannot work without, on any kind of block — a block whose code lives entirely in a framework's slots (`behaviors/mqtt_republish`: `[mqtt]`), or a framework that links another's component (`frameworks/webrtc`: `[vision]`). The validator and the generator refuse a product missing one, naming what to add; `check.py` checks each name is a framework — see below |
@@ -370,7 +392,9 @@ that is not a block, a target that cannot be required, and a cycle;
 task: one task and one TLS session for every service, so two services cost one
 stack, and the queueing, retry, flash and fixture rules hold everywhere. The
 rules are in its `block.yml`, the API in `src/net_client.h`;
-`behaviors/telegram_notify` is the worked example.
+`behaviors/telegram_notify` is the worked example. One whose whole URL is the
+owner's own (`behaviors/webhook_post`, `behaviors/http_json_poll`) registers it
+through service_client's `src/service_client_url.h`.
 
 ## Shared buses (`provides_bus:` / `requires_bus:`)
 

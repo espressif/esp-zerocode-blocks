@@ -221,3 +221,17 @@ test('aws_iot declares its zc_aws identity, reads it from fctry only, and Wi-Fi 
   // A flashed PEM has no NUL; the loader makes room for one.
   assert.match(src, /malloc\(n \+ 1\)/)
 })
+
+test('a key naming the prefix gives each instance a value of its own', async (t) => {
+  const { gen, validate } = setup(t, {
+    hook: { device_data: { namespace: 'hook', keys: [{ key: '{{prefix_lc}}_url', encoding: 'string', label: 'URL ({{prefix_lc}})' }] } },
+  })
+  const of = (...prefixes) => demo(prefixes.map((prefix) => ({ block: 'local/hook', prefix, cfg: {} })))
+  assert.deepEqual((await validate(of('DOOR', 'BELL'))).errors, [])
+  const { result } = await gen(of('DOOR', 'BELL'))
+  assert.deepEqual(result.deviceData.map((r) => [r.key, r.label]), [['door_url', 'URL (door)'], ['bell_url', 'URL (bell)']])
+
+  const long = of('A_LONG_PREFIX')
+  assert.match((await validate(long)).errors.map((e) => e.message).join('\n'), /'a_long_prefix_url' is longer than 15 bytes/)
+  await assert.rejects(gen(long), /'a_long_prefix_url' is longer than 15 bytes/)
+})

@@ -15,6 +15,10 @@ What it verifies:
   - src/ (a block's own sources) holds only .c/.cpp/.h files named after the
     block, under names no other block ships and the engine does not generate
   - requires_blocks: names blocks that exist and may be required, no cycle
+  - service files (code_blocks/services/<id>/service.yml) pass the engine's
+    own validator (scripts/check-services.mjs: the one place their rules
+    live, so this needs `npm run build` first); products name services that
+    exist
   - product.yml instances reference blocks that exist here
   - `- include: <name>` resolves to baselines/<name>.yml
   - ids/dirs line up; assembly (scripts/assemble_blocks.py) succeeds
@@ -57,6 +61,8 @@ def err(where: str, msg: str) -> None:
 
 
 block_ids: set[str] = set()
+service_ids = {f'services/{p.parent.name}' for p in ROOT.glob('code_blocks/services/*/service.yml')}
+SERVICE_NS_PREFIXES = ('zcs_', 'zcp_')   # engine device-data.ts SERVICE_NS_PREFIXES
 block_targets: dict[str, str] = {}   # block id -> chip it is scoped to (target:)
 block_docs: dict[str, dict] = {}     # block id -> its parsed block.yml
 block_requires: dict[str, list] = {}  # block id -> its requires_blocks
@@ -493,7 +499,7 @@ for pj in sorted(ROOT.glob('product_configurations/*/product.yml')):
             if inst['include'] not in baselines:
                 err(pid, f'instance {i}: include "{inst["include"]}" has no baselines/*.yml')
         elif 'block' in inst:
-            if inst['block'] not in block_ids:
+            if inst['block'] not in block_ids and inst['block'] not in service_ids:
                 err(pid, f'instance {i}: unknown block "{inst["block"]}"')
             elif inst['block'] in NOT_IN_PRODUCTS:
                 err(pid, f'instance {i}: {inst["block"]} publishes no readings; '
@@ -509,6 +515,18 @@ for pj in sorted(ROOT.glob('product_configurations/*/product.yml')):
             if key not in INSTANCE_KEYS:
                 err(pid, f'instance {i}: unknown key "{key}" '
                          f'(expected one of {", ".join(sorted(INSTANCE_KEYS))})')
+
+    svcs = d.get('services', [])
+    if not isinstance(svcs, list) or not all(isinstance(x, str) for x in svcs):
+        err(pid, 'services: must be a list of service ids')
+    else:
+        for x in svcs:
+            if f'services/{x}' not in service_ids:
+                err(pid, f'services: unknown service "{x}" (code_blocks/services/)')
+    # A sample's own product code (engine loader.ts loadProductLogic).
+    for f in sorted((pj.parent / 'app_logic').glob('*')) if (pj.parent / 'app_logic').is_dir() else []:
+        if not re.fullmatch(r'[A-Za-z0-9_]+\.(c|cpp|h)', f.name) or f.is_symlink():
+            err(pid, f'app_logic/{f.name}: only .c, .cpp and .h files, plainly named, are written into the tree')
 
     excl = d.get('exclude', [])
     if not isinstance(excl, list) or not all(isinstance(x, str) for x in excl):
@@ -696,6 +714,53 @@ for by in sorted(ROOT.glob('code_blocks/*/*/block.yml')):
         name = c.split()[0]
         if f'"{name}"' not in sources:
             err(fid, f'console_commands lists "{name}", but the block does not register it')
+
+# NET_CLIENT IDS: a block whose sources register a net_client destination or
+# result handler lists the ids (`net_client_ids:`), so the engine can refuse a
+# service that would take one. Every id a registration names — a string
+# literal, or a macro the block's own sources #define to one — must be listed,
+# and every listed id must be in the sources.
+_NC_REG = re.compile(r'net_client_(?:register|handler_register)\s*\(')
+_NC_ID = re.compile(r'\.id\s*=\s*("(?:[^"\\]|\\.)*"|[A-Z][A-Z0-9_]*)')
+for by in sorted(ROOT.glob('code_blocks/*/*/block.yml')):
+    if by.parent.name == 'net_client':
+        continue
+    try:
+        nids = (yaml.safe_load(by.read_text()) or {}).get('net_client_ids')
+    except yaml.YAMLError:
+        continue
+    fid = by.parent.relative_to(ROOT / 'code_blocks').as_posix()
+    files = [f for f in by.parent.rglob('*') if f.is_file() and f.suffix in ('.c', '.cc', '.cpp', '.h', '.hpp')]
+    sources = '\n'.join(f.read_text(errors='replace') for f in files)
+    if nids is not None and (not isinstance(nids, list) or not all(isinstance(x, str) and 0 < len(x) <= 15 for x in nids)):
+        err(fid, 'net_client_ids must be a list of ids of 1..15 characters')
+        continue
+    if not _NC_REG.search(sources):
+        if nids:
+            err(fid, 'net_client_ids is listed, but the block registers nothing with net_client')
+        continue
+    macros = dict(re.findall(r'#define\s+([A-Z][A-Z0-9_]*)\s+"([^"]*)"', sources))
+    named = set()
+    for m in _NC_ID.finditer(sources):
+        v = m.group(1)
+        if v.startswith('"'):
+            named.add(v[1:-1])
+        elif v in macros:
+            named.add(macros[v])
+    for x in sorted(named - set(nids or [])):
+        err(fid, f'registers "{x}" with net_client but does not list it in net_client_ids')
+    for x in nids or []:
+        if f'"{x}"' not in sources:
+            err(fid, f'net_client_ids lists "{x}", but no source of the block holds it')
+
+# ZC_SVC_: every external name a service generates starts with it, so nothing
+# else may define one — in base_firmware or any block's sources and slots.
+for f in sorted([*ROOT.glob('base_firmware/**/*'), *ROOT.glob('code_blocks/**/*')]):
+    if not f.is_file() or f.suffix not in ('.c', '.cc', '.cpp', '.h', '.hpp') and f.parent.name != 'slots':
+        continue
+    code = re.sub(r'"(?:[^"\\\n]|\\.)*"', '""', f.read_text(errors='replace'))
+    if re.search(r'\b(?:zc_svc_|ZC_SVC_)\w', code):
+        err(f.relative_to(ROOT).as_posix(), 'names something zc_svc_*, which only generated service code may')
 
 # FACTS: what a block gives the owner and cannot do, stated to the owner as
 # fact (a framework's are copied into every product's seed) — a mapping of
@@ -1011,10 +1076,15 @@ for bd in sorted((ROOT / 'code_blocks' / 'frameworks').iterdir()):
 # composes the block naming it, so a target must be one it can add on its own —
 # the defaults rule (above) plus a kind's own (engine requires.ts REQUIRABLE) —
 # and the requirements must not loop.
-REQUIRABLE = {'behaviors': lambda d: None if d.get('singleton') else 'is not a singleton'}
+REQUIRABLE = {'behaviors': lambda d: None if d.get('singleton') else 'is not a singleton',
+              'services': lambda d: None}
 for bid, reqs in sorted(block_requires.items()):
     for r in reqs:
         kind = r.split('/', 1)[0]
+        if kind == 'services':
+            if r not in service_ids:
+                err(bid, f'requires_blocks: "{r}" is not a service (code_blocks/services/<id>/service.yml)')
+            continue
         if r in block_ids and kind not in REQUIRABLE:
             err(bid, f'requires_blocks: "{r}" cannot be required ({", ".join(REQUIRABLE)} only)')
             continue
@@ -1277,6 +1347,9 @@ for by in sorted(ROOT.glob('code_blocks/*/*/block.yml')):
     bd = by.parent
     owner = f'{bd.parent.name}/{bd.name}'
     dd = (yaml.safe_load(by.read_text()) or {}).get('device_data') or {}
+    ns = dd.get('namespace') if isinstance(dd, dict) else None
+    if isinstance(ns, str) and ns.startswith(SERVICE_NS_PREFIXES):
+        err(owner, f'device_data.namespace "{ns}": {" and ".join(SERVICE_NS_PREFIXES)} are kept for service files')
     for k in (dd.get('keys') or []) if isinstance(dd, dict) else []:
         if not isinstance(k, dict):
             continue
@@ -1294,9 +1367,27 @@ for by in sorted(ROOT.glob('code_blocks/*/*/block.yml')):
         elif 'generate' in k:
             err(owner, f'device_data key "{k.get("key")}": generate is only for a generated key')
 
+# SERVICE FILES: the engine's validator, the same one a product's own service
+# goes through — not a second copy of its rules here.
+for sd in sorted((ROOT / 'code_blocks' / 'services').glob('*')):
+    if sd.is_dir() and not (sd / 'service.yml').is_file():
+        err(f'services/{sd.name}', 'no service.yml')
+if service_ids:
+    if not (ROOT / 'engine' / 'dist' / 'index.js').is_file():
+        err('services', 'checking service files needs the engine built: npm run build')
+    else:
+        try:
+            res = subprocess.run(['node', str(ROOT / 'scripts' / 'check-services.mjs')],
+                                 capture_output=True, text=True, check=True, timeout=120)
+            for sid, problems in json.loads(res.stdout).items():
+                for pr in problems:
+                    err(f'services/{sid}', pr)
+        except (OSError, subprocess.SubprocessError, ValueError) as e:
+            err('services', f'scripts/check-services.mjs failed: {e}')
+
 if errors:
     print('\n'.join(f'ERROR {e}' for e in errors))
     print(f'\n{len(errors)} error(s)')
     sys.exit(1)
-print(f'OK: {len(block_ids)} blocks, {len(baselines)} baselines, '
+print(f'OK: {len(block_ids)} blocks, {len(service_ids)} services, {len(baselines)} baselines, '
       f'{len(list(ROOT.glob("product_configurations/*/product.yml")))} products — structurally valid')

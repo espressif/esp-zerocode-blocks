@@ -1,0 +1,71 @@
+schema: zc-service/1
+id: youtube
+name: YouTube
+description: >-
+  A YouTube channel's public statistics (subscribers, views, videos) from the
+  YouTube Data API v3, with an API key the owner creates in Google Cloud.
+  For a subscriber counter.
+base_url: https://youtube.googleapis.com/youtube/v3
+auth:
+  type: query
+  name: key
+  value: "{api_key}"
+device_data:
+  namespace: zcs_youtube
+  keys:
+    - key: api_key
+      encoding: string
+      label: YouTube Data API key (Google Cloud console, APIs & Services, Credentials)
+      required: true
+# The default quota is 10,000 units a day per project; channels.list costs 1.
+rate_limit:
+  per_day: 10000
+# An invalid key or a spent quota does not come back within minutes.
+stop_retry_s: 3600
+responses:
+  - status: 403
+    body: quotaExceeded
+    verdict: stop
+  - status: 400
+    body: API_KEY_INVALID
+    verdict: stop
+  - status: 403
+    body: rateLimitExceeded
+    verdict: retry
+    retry_after: 60
+endpoints:
+  channel:
+    description: A channel by its id (UC followed by 22 characters). An unknown id answers 200 with no items, so every has_ flag is false.
+    method: GET
+    path: /channels?part=statistics&id={channel_id}
+    args:
+      channel_id: { type: string, max: 64 }
+    test: true
+    extract:
+      subscribers: { path: "items[0].statistics.subscriberCount", type: u32, description: "rounded down to three significant figures by YouTube" }
+      subscribers_hidden: { path: "items[0].statistics.hiddenSubscriberCount", type: bool }
+      views: { path: "items[0].statistics.viewCount", type: i64 }
+      videos: { path: "items[0].statistics.videoCount", type: u32 }
+    fixture:
+      status: 200
+      body: '{"kind":"youtube#channelListResponse","etag":"fixture","pageInfo":{"totalResults":1,"resultsPerPage":5},"items":[{"kind":"youtube#channel","etag":"fixture","id":"UCfixture","statistics":{"viewCount":"123456789","subscriberCount":"12300","hiddenSubscriberCount":false,"videoCount":"321"}}]}'
+  channel_by_handle:
+    description: A channel by its handle (@name, the @ optional).
+    method: GET
+    path: /channels?part=statistics&forHandle={handle}
+    args:
+      handle: { type: string, max: 64 }
+    extract:
+      subscribers: { path: "items[0].statistics.subscriberCount", type: u32 }
+      subscribers_hidden: { path: "items[0].statistics.hiddenSubscriberCount", type: bool }
+      views: { path: "items[0].statistics.viewCount", type: i64 }
+      videos: { path: "items[0].statistics.videoCount", type: u32 }
+    fixture:
+      status: 200
+      body: '{"kind":"youtube#channelListResponse","etag":"fixture","pageInfo":{"totalResults":1,"resultsPerPage":5},"items":[{"kind":"youtube#channel","etag":"fixture","id":"UCfixture","statistics":{"viewCount":"123456789","subscriberCount":"12300","hiddenSubscriberCount":false,"videoCount":"321"}}]}'
+facts:
+  rounding: "YouTube rounds a channel's subscriber count down to three significant figures (12,345 reads as 12,300), so a counter moves in steps, not one by one."
+  hidden: "A channel can hide its subscriber count; then subscribers is absent (has_subscribers false) and subscribers_hidden is true, while views and videos still come."
+  quota: "The API key's project has 10,000 quota units a day and each channel read costs 1; a counter polling every 5 minutes uses 288 a day. A spent quota answers 403 quotaExceeded, a stop (net_client's rules); Google resets the quota at midnight Pacific time."
+  key: "The API key goes in the flash form (or svc-set youtube api_key <key> at the console); restrict it in Google Cloud to the YouTube Data API v3."
+  verified: "Run against the real service on 2026-12-23, in an emulated ESP32-C6 (esp-emu 1.6.0) built with ESP-IDF 6.2: both calls answered with a real API key. Not run on real hardware."

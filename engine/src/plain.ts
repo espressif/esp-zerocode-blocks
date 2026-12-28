@@ -3,9 +3,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * A document somebody else wrote (a product.yml), read once into plain data,
- * which is what is checked and what is generated from: what a parser of YAML
- * or JSON makes, as a finite tree.
+ * Documents somebody else wrote (a product.yml, a product's service files),
+ * read once into plain data, which is what is checked and what is generated
+ * from: what a parser of YAML or JSON makes, as a finite tree.
  */
 
 export interface PlainCaps {
@@ -52,5 +52,17 @@ export function plainCopy(v: unknown, caps: PlainCaps = PLAIN_CAPS): { value: un
     return { value: copy(v, '', 0) }
   } catch (e) {
     return { problem: (e as Error).message }
+  }
+}
+
+/** Every string in plain data, keys included, with where it sits. */
+export function* strings(v: unknown, at: string[] = []): Generator<{ at: string[]; text: string; key: boolean }> {
+  if (typeof v === 'string') yield { at, text: v, key: false }
+  else if (Array.isArray(v)) for (const [i, x] of v.entries()) yield* strings(x, [...at, String(i)])
+  else if (v && typeof v === 'object') {
+    for (const [k, x] of Object.entries(v)) {
+      yield { at: [...at, k], text: k, key: true }
+      yield* strings(x, [...at, k])
+    }
   }
 }

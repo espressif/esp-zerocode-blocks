@@ -1,0 +1,76 @@
+description: >-
+  Reads one number from the owner's own web address on a timer: GETs the
+  URL, takes the value at a JSON path, and writes it to a param. For a
+  home-grown API or a public one with no sign-in. The address is device data,
+  entered at flash time, never compiled in. Needs internet:
+  behaviors/wifi_station, or a framework that brings up Wi-Fi. One instance
+  per value. Compose this instead of writing an HTTP client.
+
+# The value is STATE (app_driver_set_param), so an unchanged reading notifies
+# nobody; status_param is what tells that from a failed one. It is false after
+# every failed attempt, and after an interval in which the network was down (a
+# read still waiting is replaced by the next, which counts as failed).
+#
+# ON NET_CLIENT, one destination and handler per instance, jp.<prefix>
+# (service_client_url.h, which behaviors/webhook_post shares), and
+# service_client's JSON reader.
+
+requires_blocks: [behaviors/service_client]
+needs_internet: true
+
+params:
+  value_param:
+    type: string
+    required: true
+    description: The param the value is written to — APP_DRIVER_PARAM_<NAME>
+  value_kind:
+    type: string
+    default: i16
+    enum: [u8, i16, u16, u32]
+    description: value_param's value type; a reading it cannot hold counts as failed
+  json_path:
+    type: string
+    required: true
+    description: Where the number is in the answer, e.g. current.temperature_2m or items[0].count
+    # Keys separated by '.', array indexes as [n], no quotes or spaces: it is written into a C string.
+    pattern: '^(\[\d{1,4}\]|[^.\[\]\s"\\]+)(\.[^.\[\]\s"\\]+|\[\d{1,4}\])*$'
+  interval_s:
+    type: int
+    default: 300
+    description: Seconds between reads, 10 to 4000000 (a value outside is taken as the nearer end)
+    pattern: '^\d{1,10}$'
+  scale:
+    type: float
+    default: 1
+    description: The value is multiplied by this, then rounded (10 stores 21.5 as 215)
+    pattern: '^-?\d+(\.\d+)?([eE][+-]?\d+)?$'
+  fixture:
+    type: string
+    default: ""
+    description: The JSON answered in fixture mode, for tests with no internet
+    # Written into the source as a raw string: its end marker cannot be in it.
+    pattern: '^(?![\s\S]*\)zc_body")[\s\S]*$'
+
+driver_params:
+  status_param:
+    type: bool
+    required: false
+    default: ""
+    description: (Optional) true after a good read, false after a failed one
+
+param_refs:
+  value_param: "{{cfg.value_kind}}"
+
+device_data:
+  namespace: zc_json_poll
+  keys:
+    - key: "{{prefix_lc}}_url"
+      encoding: string
+      label: "JSON URL to read, starting with https:// ({{prefix_lc}})"
+
+facts:
+  setup: "The owner enters the whole URL (https://..., its query included, up to 511 characters) in the flash form; the firmware reads it once at start and never prints it. A spec does not declare it again in its own deviceData. The instance's prefix can be at most 11 characters, because the setting is stored as <prefix>_url."
+  test: "<prefix>-test at the USB serial console reads once and prints the HTTP status and the value found, or after 30 s without an answer why the request is still queued; a good read is written to the param too."
+  reading: "The value must be a number (in quotes or not) within the first 4 KB of the answer. It is read with about 7 significant digits, so a count over 16 million is approximate."
+  failed_read: "A failed read leaves the last value in place and sets status_param false: no answer, an HTTP error, no number at the path, or a number the param cannot hold. An unchanged value is not notified, so wire status_param rather than treating it as stale."
+  limits: "Each instance takes one of the four net_client destinations an image has, shared with webhook_post, telegram_notify and every service; a product that needs more is refused."

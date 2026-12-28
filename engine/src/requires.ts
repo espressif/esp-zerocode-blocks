@@ -11,6 +11,7 @@ import { targetMatches } from './hardware.js'
  *  A kind missing here cannot be required. */
 const REQUIRABLE: Partial<Record<BlockKind, (block: Block) => string | null>> = {
   behavior: (block) => (block.singleton ? null : 'is not a singleton'),
+  service: () => null,
 }
 
 /** Why `id` cannot be a required block, or []: the defaults rule (it exists,

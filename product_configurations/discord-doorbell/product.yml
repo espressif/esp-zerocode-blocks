@@ -1,0 +1,33 @@
+id: discord-doorbell
+name: Discord Doorbell
+description: >-
+  A doorbell button that posts "Someone is at the door." into a Discord
+  channel over home Wi-Fi, through the channel's webhook. Every press posts;
+  a press made while the network is down is kept on the device and posted
+  when it comes back.
+keywords: [doorbell, discord, notification, webhook, button, message, chat]
+
+# Framework-less: behaviors/wifi_station brings up Wi-Fi; the discord
+# service (code_blocks/services/) brings service_client and net_client. The
+# webhook URL is device data. The product code is app_logic/app_logic.cpp.
+frameworks: []
+ci_chips: [esp32c6]
+services: [discord]
+
+instances:
+  - block: behaviors/wifi_station
+    prefix: WIFI
+    cfg: {}
+
+  # The devkit's BOOT button. A press is an event: fired on the way down,
+  # once per press, never merged with the one before.
+  - block: drivers/momentary_button
+    prefix: DOORBELL
+    cfg:
+      gpio: 9
+      on_press_down: true
+      position_param: APP_DRIVER_PARAM_DOORBELL
+
+product_metadata:
+  vendor_name: ZeroCode AI
+  product_name: ZeroCode Discord Doorbell

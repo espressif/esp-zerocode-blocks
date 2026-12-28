@@ -10,7 +10,7 @@ import { productIdProblems } from './ids.js'
 import { plainCopy, shown } from './plain.js'
 
 const TEXT = ['id', 'name', 'description', 'partition_table', 'ui'] as const
-const LISTS = ['frameworks', 'exclude', 'sdkconfig_fragments', 'ci_chips', 'keywords'] as const
+const LISTS = ['frameworks', 'exclude', 'sdkconfig_fragments', 'services', 'ci_chips', 'keywords'] as const
 const MAPS = ['extra_sdkconfig', 'derived_sdkconfig', 'product_metadata', 'params'] as const
 
 const isMap = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)

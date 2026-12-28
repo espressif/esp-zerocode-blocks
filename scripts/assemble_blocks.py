@@ -220,6 +220,15 @@ def assemble_tree(out: pathlib.Path) -> list[pathlib.Path]:
         rel = manifest.parent.relative_to(src)
         assemble_block(manifest.parent, out / rel)
         blocks.append(out / rel / 'block.yml')
+    # Service files are data as written (the engine reads service.yml and the
+    # fixture files beside it); no links, nothing hidden.
+    for manifest in sorted((src / 'services').glob('*/service.yml')):
+        sdir = manifest.parent
+        for f in sdir.rglob('*'):
+            if f.is_symlink():
+                raise SystemExit(f'{f}: a link — a service carries its own files')
+        shutil.copytree(sdir, out / 'services' / sdir.name,
+                        ignore=lambda _s, names: {n for n in names if n.startswith('.')})
     # non-block top-level files (INVENTORY etc. handled by sync separately)
     return blocks
 

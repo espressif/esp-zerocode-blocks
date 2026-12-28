@@ -81,9 +81,25 @@ PICKED=""
 # one (no ci_chips) and, among those, the one with the FEWEST instances — the
 # smallest product that still contains the block is the fastest way to compile
 # it, and a leaner tree makes a failure easier to read.
+# Whether product.yml $1 names service $2 in `services:`, in either YAML list form.
+uses_service() {
+  awk -v want="$2" '
+    function hit(v) { gsub(/["\047 ]/, "", v); sub(/#.*/, "", v); if (v == want) found = 1 }
+    /^services:/ {
+      v = $0; sub(/^services:[ ]*/, "", v)
+      if (v ~ /^\[/) { gsub(/[][]/, "", v); n = split(v, a, ","); for (i = 1; i <= n; i++) hit(a[i]); next }
+      inlist = 1; next
+    }
+    inlist && /^[ ]*- / { v = $0; sub(/^[ ]*- */, "", v); hit(v); next }
+    inlist && !/^[ ]*(#.*)?$/ { inlist = 0 }
+    END { exit !found }' "$1"
+}
+
 pick_for_block() {
   local blk="$1" best="" best_n=99999
-  local baselines="" fw=""
+  local baselines="" fw="" svc=""
+  # A service is named in a product's `services:`, or as a block instance.
+  case "$blk" in services/*) svc="${blk#services/}" ;; esac
   # A framework block is never named by `- block:` — a product opts into it via
   # its `frameworks:` list. Matching only on block references would silently
   # find nothing for the twelve most important blocks in the repo.
@@ -101,6 +117,7 @@ pick_for_block() {
       case ",$line," in *",$fw,"*) hit=1 ;; esac
     fi
     [ $hit -eq 0 ] && grep -qE "block: *$blk( |$)" "$d/product.yml" 2>/dev/null && hit=1
+    [ $hit -eq 0 ] && [ -n "$svc" ] && uses_service "$d/product.yml" "$svc" && hit=1
     if [ $hit -eq 0 ]; then
       for bl in $baselines; do
         grep -qE "include: *$bl( |$)" "$d/product.yml" 2>/dev/null && { hit=1; break; }
@@ -133,6 +150,7 @@ pick_for_block() {
         case ",$line," in *",$fw,"*) hit=1 ;; esac
       fi
       [ $hit -eq 0 ] && grep -qE "block: *$blk( |$)" "$d/product.yml" 2>/dev/null && hit=1
+      [ $hit -eq 0 ] && [ -n "$svc" ] && uses_service "$d/product.yml" "$svc" && hit=1
       if [ $hit -eq 1 ]; then
         chips_seen="$chips_seen $first"
         best="${best:+$best }$(basename "$d")"
@@ -158,6 +176,12 @@ direct_requirers() {
       inlist && !/^[ ]*(#.*)?$/ { inlist = 0 }
       END { exit !found }' "$f" && { f="${f#code_blocks/}"; echo "${f%/block.yml}"; }
   done
+  # Every service file requires behaviors/service_client (engine service.ts).
+  if [ "$1" = behaviors/service_client ]; then
+    for f in code_blocks/services/*/service.yml; do
+      [ -f "$f" ] && { f="${f#code_blocks/}"; echo "${f%/service.yml}"; }
+    done
+  fi
 }
 
 # A block reached only through requires_blocks is in no product.yml: fall back

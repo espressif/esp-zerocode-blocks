@@ -44,9 +44,10 @@ version=$(cd "$stage" && find . -type f -exec sh -c 'if command -v sha256sum >/d
 [[ "$version" =~ ^[0-9a-f]{16}$ ]] || { echo "no catalog version computed" >&2; exit 1; }
 tar="$PREFIX/$version.tar.gz"
 tar -czf "$work/bundle.tgz" -C "$work" catalog
-printf '{\n  "version": "%s",\n  "tarball": "%s",\n  "blocks": %s,\n  "products": %s\n}\n' \
+printf '{\n  "version": "%s",\n  "tarball": "%s",\n  "blocks": %s,\n  "services": %s,\n  "products": %s\n}\n' \
   "$version" "$tar" \
   "$(find code_blocks -name block.yml | wc -l | tr -d ' ')" \
+  "$(find code_blocks/services -name service.yml 2>/dev/null | wc -l | tr -d ' ')" \
   "$(find product_configurations -name product.yml | wc -l | tr -d ' ')" \
   > "$work/manifest.json"
 
@@ -79,6 +80,6 @@ base="${CATALOG_BASE_URL:-https://esp-zerocode.ai}"
 echo "published → $base/$PREFIX/manifest.json"
 # Counted in its own step: nesting a double-quoted python one-liner inside
 # $(...) inside a double-quoted echo is a parse error on bash 5.3.
-counts=$(python3 -c "import json,sys;d=json.load(open(sys.argv[1]));print(len(d['blocks']),'blocks,',len(d['templates']),'templates')" "$work/library.json")
+counts=$(python3 -c "import json,sys;d=json.load(open(sys.argv[1]));print(len(d['blocks']),'blocks,',len(d.get('services',[])),'services,',len(d['templates']),'templates')" "$work/library.json")
 echo "library   → $base/$PREFIX/library.json  ($counts)"
 echo "(pin version: $version)"

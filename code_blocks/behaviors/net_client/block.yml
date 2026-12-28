@@ -1,6 +1,6 @@
 description: >-
-  The HTTPS client every internet-service block shares
-  (behaviors/telegram_notify): one task that sends one request at a time, a
+  The HTTPS client every internet-service block shares (behaviors/telegram_notify,
+  behaviors/service_client): one task that sends one request at a time, a
   queue per service with keyed replacement and requests kept on flash across
   restarts, backoff with Retry-After, a rate limit, and a fixture mode
   for tests. A service block requires it (requires_blocks) and the engine adds
