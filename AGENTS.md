@@ -16,7 +16,26 @@ An internet service a device calls (a REST API with a key, a webhook) is a
 service file, not a block: `SERVICE_SPEC.md`.
 
 Always verify before proposing a PR: `python3 scripts/check.py` (instant),
-then `scripts/test-product.sh <id> --build` (real ESP-IDF build).
+then `scripts/test-product.sh <id> --build` (real ESP-IDF build), then
+`scripts/test-block.sh <kind>/<id>` (the block's own tests, in the emulator).
+
+## A block change is not done without its tests
+
+Whenever you add a block or a service, or change one, you also write or
+update its tests and run them, without being asked:
+
+- **New block or service**: add its `tests/` folder (`scripts/new-block.sh`
+  starts one), with a case for everything under "What to cover" in
+  `tests/emu/README.md`.
+- **Changed block or service**: add or change the cases for what you changed
+  in the same change. If it has no `tests/` yet, add one that covers at least
+  what you touched.
+- **Run them** (`scripts/test-block.sh <kind>/<id>`), break the block on
+  purpose once to see the new case fail, and say in the PR what you ran and
+  what could not be covered.
+
+`tests/emu/README.md` is the contract: the setup file, the cases, the host
+script, virtual parts and credentials.
 
 ## The three declarations that are easy to skip and expensive to omit
 
