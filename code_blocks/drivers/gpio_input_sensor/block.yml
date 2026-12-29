@@ -25,7 +25,11 @@ params:
   active_level:
     type: int
     default: 1
-    description: Logic level that means "asserted" (matches what target_param=true should mean)
+    description: >-
+      Logic level that means "asserted" (matches what target_param=true should mean).
+      Comparator modules differ by board: the common LM393 flame and light modules
+      pull DO LOW when they trip (0), KY-0xx style boards drive it HIGH (1) — follow
+      the part's own description, not the sensor's name.
   poll_interval_ms:
     type: int
     default: 250

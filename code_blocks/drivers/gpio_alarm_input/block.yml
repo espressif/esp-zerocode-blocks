@@ -15,7 +15,10 @@ params:
   active_level:
     type: int
     default: 1
-    description: Logic level that means "alarm asserted"
+    description: >-
+      Logic level that means "alarm asserted". Comparator modules differ by board:
+      the common LM393 flame module pulls DO LOW on a flame (0), KY-026 style boards
+      drive it HIGH (1) — follow the part's own description, not the sensor's name.
   poll_interval_ms:
     type: int
     default: 1000
