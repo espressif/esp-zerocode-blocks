@@ -1,0 +1,9 @@
+description: "16 MB layout for voice beside a camera stream: the esp-sr `model` partition AND the `storage` partition the KVS WebRTC stack builds, with 16mb-voice's full-size OTA slots."
+
+# 16mb-voice plus a 1 MB `storage` SPIFFS partition in its spare space. Voice
+# needs `model`; frameworks/webrtc needs `storage` (the KVS app_common
+# component's spiffs_create_partition_image(storage …) fails the build without
+# it), and no 8 MB layout holds both next to two OTA slots big enough for
+# either. The engine picks this table for a product whose frameworks need both
+# (see `partitions:` on the framework blocks).
+provides_partitions: [esp_secure_cert, nvs, nvs_keys, otadata, phy_init, ota_0, ota_1, model, storage, fctry]

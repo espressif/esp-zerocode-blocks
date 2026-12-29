@@ -1,0 +1,251 @@
+description: AWS Kinesis Video Streams WebRTC transport — streams the vision camera's H.264 to a browser viewer over KVS signaling — video only on the ESP32-S3 by default (CONFIG_APP_WEBRTC_AUDIO turns the Opus microphone track on). Owns no camera (frameworks/vision does, and gives every product one by default). Signs in with an AWS IoT certificate that is device data, written into fctry when the device is flashed; nothing secret is compiled in.
+# Chips this framework has been BUILT for (a real ESP-IDF build of a product
+# using it). CI skips the framework on any other chip; the platform's
+# registry must agree — see CLAUDE.md § Chips.
+#
+# Exactly the chips frameworks/vision (which it requires) claims — nothing in
+# this transport is target-specific.
+chips: [esp32s3]
+# Needs a radio? true — this is a network transport: it associates to Wi-Fi,
+# talks the KVS signaling WebSocket and carries media to a viewer.
+radio: true
+# Its over_board sets the camera sensor's default mode, a Kconfig choice spelled
+# per sensor and interface: a product picking another mode wins over it.
+board_choice_prefixes: [CONFIG_CAMERA_*_DEFAULT_FMT_]
+# Partitions it needs in whatever table the product gets: the KVS app_common component builds a SPIFFS image into a partition named `storage`, and the device's AWS identity is read from `fctry`.
+partitions: [storage, fctry]
+# Network ownership (engine/src/network.ts): webrtc brings Wi-Fi up only when
+# nothing before it in the Wi-Fi owner list is in the product; beside one it
+# waits for that one's IP (APP_WEBRTC_NETWORK_EXTERNAL) and inits after it.
+network:
+  borrow_sdkconfig:
+    CONFIG_APP_WEBRTC_NETWORK_EXTERNAL: "y"
+# A TRANSPORT, not a camera: it streams what frameworks/vision's camera encodes
+# (zc_camera_encoded_if()), and its component links against app_vision. Without
+# vision the product fails in CMake ("Failed to resolve component app_vision"),
+# so the validator and the generator refuse it first. The camera itself is
+# vision's default device_types/camera. Requiring vision also inits webrtc
+# after it, so vision's encoded camera exists when webrtc asks for it.
+requires_frameworks: [vision]
+# How webrtc sits beside the other frameworks — applied by the engine, so a
+# product only lists what it wants (engine/src/framework-rules.ts):
+#   * beside a framework before it in the Wi-Fi owner list (`network:` above), it
+#     waits for that one's IP instead of starting Wi-Fi a second time, and inits
+#     after it — the owner creates the event loop it watches;
+#   * beside voice (audio), the stream is video only: both would open the
+#     board's microphone, through two different stacks, so voice keeps it. A
+#     product's own CONFIG_APP_WEBRTC_AUDIO still wins.
+with_frameworks:
+  - any: [audio]
+    extra_sdkconfig:
+      CONFIG_APP_WEBRTC_AUDIO: "n"
+partition_table: 8mb-camera
+# Cannot share a product with (must match esp-zerocode-ai profiles.ts
+# incompatibleWith):
+incompatible_frameworks: [matter]
+incompatible_reasons:
+  # Matter's config cuts mbedTLS to a TLS client with no GCM, no DTLS cookies,
+  # no clock and a few curves, and drops VFS directories (so mbedTLS's file
+  # API); WebRTC needs a DTLS server, SRTP's GCM and the rest.
+  matter: "Matter's reduced mbedTLS has no DTLS server or GCM, which the WebRTC stream needs"
+early_build:
+  partition_table: 8mb-camera
+  min_flash_mb: 8
+# First-run onboarding the firmware already ships (copied into every product's
+# details seed by the platform). The device's AWS identity — an AWS IoT
+# certificate exchanged for short-lived credentials through a role alias — is
+# device data (device_data: below): the flash page asks for it and writes it to
+# fctry. Standalone, Wi-Fi is the console's. Nothing is compiled in, so a
+# product never carries a secret.
+# Stated to the owner (copied into every product's seed).
+facts:
+  privacy: "While someone watches, the camera's live video (and the microphone, when it is turned on) leaves the device through AWS Kinesis Video Streams to any viewer the AWS account lets join its signaling channel; nothing is recorded on the device. Nothing on the device shows that someone is watching unless the product adds a sign of its own (app_webrtc_viewer_count())."
+  s3_load: "On an ESP32-S3 the video is compressed in software: 320x240 at 3 to 8 frames a second, filling most of one CPU core and, beside RainMaker and a screen, all but about 16 KB of internal memory. Other work on the camera's pictures (reading codes, detecting, a preview) runs at 3 to 5 frames a second, or the device restarts while someone watches."
+  aws_iot_beside: "Beside aws_iot the product carries two AWS identities, each flashed as device data: webrtc's (namespace zc_webrtc, for Kinesis Video Streams) and aws_iot's (zc_aws, for MQTT). The flash page asks for both; they may be the same certificate and thing."
+
+onboarding:
+  console:
+    setup: "webrtc-setup — guided: asks for the Wi-Fi network and password, then says whether the flashed identity is complete"
+    commands:
+      - "webrtc-wifi <ssid> [password]"
+      - "webrtc-status"
+    api: "app_webrtc_set_wifi, app_webrtc_configured (app_webrtc_stream.h); app_console_read_line (app_console.h)"
+    note: "Watch the stream in the AWS KVS WebRTC test page as a viewer on the device's channel (the thing name unless flashed). Beside another network owner, Wi-Fi is onboarded through that one."
+  flash: "The flash page asks for the IoT credential endpoint, thing name, role alias, optional region and channel, certificate and private key, and writes them to the device with the firmware. There is no console command or setter for them: a new identity is a reflash with device data. Wi-Fi comes from webrtc-setup / webrtc-wifi (or the framework that owns it)."
+
+# The per-device identity the flash page asks for, written into the fctry
+# partition under zc_webrtc (see THE DEVICE'S AWS IDENTITY below). The PEMs are
+# stored as the file's bytes with no NUL; the loader adds one.
+device_data:
+  namespace: zc_webrtc
+  keys:
+    - key: endpoint
+      encoding: string
+      label: AWS IoT credential endpoint
+    - key: thing
+      encoding: string
+      label: Thing name
+    - key: role_alias
+      encoding: string
+      label: IoT role alias
+    - key: region
+      encoding: string
+      label: AWS region (default from the endpoint)
+      required: false
+    - key: channel
+      encoding: string
+      label: Signaling channel (default the thing name)
+      required: false
+    - key: cert
+      type: file
+      encoding: binary
+      label: Device certificate (PEM)
+    - key: key
+      type: file
+      encoding: binary
+      label: Private key (PEM)
+
+# This is a "framework" block. The generator processes product.frameworks:
+# [webrtc, ...] by loading it, copying its components/ subtree into the
+# output, and rendering its main_includes / main_init slots into app_main.cpp.
+#
+# This framework is split in two, unlike any other:
+#
+#   components/app_webrtc_stream/webrtc_stream_core.cpp
+#       HAND-WRITTEN, never generated. The engine: network, storage, SNTP, media
+#       interfaces, KVS init/run, the webrtc-offer console command. Several
+#       hundred lines of C++ have no business living inside a TypeScript
+#       template string, and keeping it a real source file keeps it reviewable.
+#
+#   components/app_webrtc_stream/app_webrtc_stream.cpp
+#       GENERATED by genAppWebrtcStreamCpp in engine/src/frameworks/webrtc.ts, which
+#       OVERWRITES the placeholder shipped here. Thin: it hosts the
+#       webrtc_* slot contributions of the product's blocks and hands them
+#       to the core as webrtc_stream_hooks_t. That is what makes the framework
+#       composable — see include/webrtc_stream_core.h for the contract.
+#
+# The CMakeLists.txt shipped here IS the one the build uses. The matter /
+# rainmaker / zigbee emitters replace their component's CMakeLists with a fixed
+# single-source template when the product has device_type instances;
+# genAppWebrtcStreamCpp deliberately does not, because that template would drop
+# webrtc_stream_core.cpp and every KVS requirement. Keep its
+# REQUIRES/PRIV_REQUIRES correct by hand; blocks add their own via
+# requires.cmake.
+#
+# ── THE OUT-OF-TREE KVS SDK ──────────────────────────────────────────────
+# The KVS WebRTC port is NOT published on the ESP Component Registry. Its
+# components are consumed as local path deps from a git checkout. Those deps
+# live in components/app_webrtc_stream/idf_component.yml (a COMPONENT-level
+# manifest) rather than this block's idf_component.yml sidecar, because the
+# sidecar can only express scalar version specs — path:, override_path: and
+# rules: are lost.
+#
+# $KVS_SDK_PATH must point at that checkout BEFORE idf.py runs: the component
+# manager expands ${KVS_SDK_PATH} while resolving dependencies inside project(),
+# before any component's own CMakeLists.txt, so nothing in the firmware tree can
+# supply it late. Unset, resolution fails with
+# "Environment variable KVS_SDK_PATH is not set".
+#
+# The checkout is PINNED — KVS_SDK_REF in pins.env — and every build environment
+# provides it already, at that commit:
+#   ZeroCode AI   the build image bakes it and exports KVS_SDK_PATH. Do NOT
+#                 git_clone it into a product: third_party/ is on the component
+#                 path, so every SDK component would build, beside the same
+#                 components arriving as path deps.
+#   CI            image:idf-worker bakes it; scripts/ci-kvs-sdk.sh fills in on
+#                 an older image.
+#   a desk        KVS_SDK_PATH=<dir> scripts/ci-kvs-sdk.sh, then export it.
+# That script clones shallow with shallow submodules (~300 MB against 1.5 GB —
+# the upstream KVS submodule alone carries 890 MB of history for an 18 MB
+# tree) and applies the SDK's patches; a bump is one line in pins.env, kept
+# equal to the platform's preload pin.
+#
+# The submodule MUST end up populated: kvs_webrtc and app_webrtc compile sources
+# directly out of amazon-kinesis-video-streams-webrtc-sdk-c, and a stale or empty
+# submodule is the most common cause of a broken build — it fails deep in the
+# build with confusing errors rather than at resolution.
+#
+# NOTE (patches): the KVS build applies patches/*.patch to its own submodule at
+# CMake configure time (CONFIG_KVS_AUTO_APPLY_PATCHES, default y). That MUTATES
+# the KVS checkout as a side effect of idf.py reconfigure and needs a real .git.
+# For a vendored copy without .git, pre-apply the patches and set it to n.
+#
+# ── CHIP / BOARD SUPPORT ─────────────────────────────────────────────────
+# Nothing in this framework is target-specific: it streams whatever vision's
+# camera produces, on the chips `chips:` names.
+#
+#   esp32s3  — ESP32-S3-EYE (OV2640 DVP camera, 8 MB flash, 8 MB octal PSRAM).
+#              SOFTWARE H.264, about 10 fps at 320x240. Native Wi-Fi and BLE.
+#
+# The board profile is split by owner. The camera half (sensor, PSRAM, cache,
+# console) is frameworks/vision's sdkconfig.defaults.<chip>; the network half
+# (Wi-Fi, BLE) is the sidecar NEXT TO THIS FILE, and the WebRTC
+# workload keys every chip needs are this block's sdkconfig.defaults map.
+# The generator merges the selected chip's sidecar into the tree's single
+# sdkconfig.defaults, verbatim, above the block `sdkconfig` maps and BELOW the
+# product's own sdkconfig_fragments and extra_sdkconfig — so it can carry
+# chip-SPECIFIC values and `# CONFIG_X is not set` lines a map cannot express,
+# and a product can still override any of it. Generated trees are per-product,
+# so none of it reaches a product that does not compose this framework.
+# Flash size and the partition table offset are NOT here: partition-tables/8mb-camera owns both. See
+# CLAUDE.md pitfall #8.
+#
+# NOTE: passing implementation_config to app_webrtc is what sets the geometry,
+# and kvs_webrtc.c then copies trickle_ice/use_turn out of that same struct,
+# replacing the defaults it just set. app_webrtc_stream.cpp restores both
+# explicitly; leaving them zero silently disables TURN and trickle ICE.
+#
+# CONFIG_NEWLIB_NANO_FORMAT=n is needed on EVERY target (the KVS stack's PRIu64
+# logging, and nano.specs dropping -lnosys for usrsctp), so it is in this block's
+# chip-agnostic sdkconfig.defaults map — a framework key beats the common base.
+#
+# ── PARTITION TABLE ──────────────────────────────────────────────────────
+# `partition_table: 8mb-camera` below, adopted when a product names none (it
+# holds every partition vision and webrtc need; vision's own 8mb does not). The
+# binding reason is the `storage` partition: the
+# KVS app_common component builds a SPIFFS image into a partition that MUST be
+# named exactly that, and the plain `8mb` table has none. Its larger 0x320000 app
+# slots are headroom — as built here the image measures ~2.1 MB.
+#
+# ── THE DEVICE'S AWS IDENTITY: device data, never compiled in ─────────
+# The camera signs in with an AWS IoT certificate. zc_webrtc_iot_creds.cpp does
+# the IoT credential provider's mutual-TLS exchange for short-lived credentials
+# (scoped by a role alias) and hands them to KVS through its credential
+# callback; KVS re-invokes it on expiry. The endpoint, thing, role alias, region,
+# channel, certificate and key are device data (`device_data:` above): the
+# platform writes them into fctry, namespace "zc_webrtc", when it flashes the
+# device, and zc_webrtc_config.cpp reads them once at start. Nothing on the
+# device changes them. Flashed without them, the camera says so at boot and does
+# not start signaling. A block contributing a webrtc_signaling_cfg slot that
+# installs its own fetch_credentials_cb replaces all of this.
+#
+# The channel defaults to the thing name and the region to the one in the
+# credential endpoint, so the minimum is endpoint + thing + role alias + the two
+# PEMs. The role's IAM policy needs kinesisvideo:DescribeSignalingChannel,
+# CreateSignalingChannel, GetSignalingChannelEndpoint, GetIceServerConfig and
+# ConnectAsMaster on the channel. Scope the policy's Resource to the device's
+# own channel (arn:aws:kinesisvideo:*:*:channel/${credentials-iot:ThingName}/*):
+# the key is in fctry unencrypted, so whoever holds the device holds whatever
+# the role allows.
+#
+# The remaining knobs are Kconfig, set from a product's extra_sdkconfig — see
+# components/app_webrtc_stream/Kconfig.projbuild.
+#
+# ── INIT ORDER ───────────────────────────────────────────────────────────
+# app_webrtc_stream_init() must not block — it runs on the main task between
+# app_driver_init() and app_logic_init(). app_wifi_prov_init() blocks ~15 s (or
+# indefinitely while BLE provisioning is pending) and the SNTP sync blocks up to
+# ~18 s, so init registers its console command and hands off to a bootstrap
+# task. (app_webrtc_run() itself does NOT block despite what its header comment
+# says — it spawns its own task and returns.)
+#
+# NOTE: do not call esp_cli_start() from here. The KVS examples use it, but
+# base_firmware already owns the console via app_console_init(); two esp_console
+# REPLs on one channel fight over stdin. Console commands go through
+# app_console_register_cmd() instead (the frameworks/zigbee `zb-bind` pattern).
+#
+# NOTE (version specs): the component manifest pins nothing — every KVS path
+# dep is "*", matching the upstream example manifests, and the transitive tree
+# (esp_video, esp_codec_dev, esp_h264, lvgl, …) is left to the solver. If a
+# dependency-solver regression shows up, pin narrowly and record the reason
+# here rather than floating or freezing the whole set.

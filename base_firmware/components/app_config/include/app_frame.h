@@ -9,37 +9,39 @@
  *
  * A frame is a picture in memory that says what it is: raw pixels with their
  * size, row stride and pixel format, or one encoded unit (an H.264/H.265
- * access unit, a JPEG) with its codec and whether it is a keyframe. Anything
- * that produces frames (a camera, a thermal sensor, a decoder) is a FRAME
- * SOURCE; anything that consumes them (a screen, a detector, a file writer, an
- * uploader) is a FRAME SINK. Neither knows the other.
+ * access unit, a JPEG) with its codec and whether it is a keyframe. A block that
+ * produces frames (a camera, a thermal sensor, a decoder) PROVIDES a video
+ * stream under a name; blocks that consume them (a screen, a detector, a file
+ * writer, an uploader) READ it by that name. Neither knows the other.
  *
- * A product connects them in template.yaml:
+ * A product joins them in each block's cfg, the way driver params are:
  *
- *     frame_routes:
- *       - from: CAMERA      # the source instance's prefix
- *         to: VIEW          # the sink instance's prefix
- *         fps: 10           # optional
- *         format: rgb565    # optional — what flows, when both sides offer several
+ *     - block: behaviors/display_frame
+ *       prefix: VIEW
+ *       cfg: { input_video: CAMERA }    # device_types/camera's output_video
  *
- * and the generator writes the pump (components/app_frames): it opens the
- * source asking for the route's format (else the first format the sink
- * accepts that the source can deliver), at the sink's size and rate, then hands every frame to the sink's
- * show function. A source that converts in hardware (vision's camera, through
- * media_stream's converted sinks) delivers frames the sink can take as they
- * are. A sink that wants frames only some of the time (a detector that is
- * disarmed) names an `active` function; while it answers false the pump stops
- * pulling and tells the source, which stops delivering to that route.
+ * and the generator writes the pump (components/app_frames), one ROUTE per
+ * reader: it opens the provider asking for the first format the reader takes
+ * that the provider can deliver, at the reader's size and rate, then hands
+ * every frame to the reader's show function. A provider that converts in
+ * hardware (vision's camera, through media_stream's converted sinks) delivers
+ * frames the reader can take as they are. A reader that wants frames only some
+ * of the time (a detector that is disarmed) names an `active` function; while
+ * it answers false the pump stops pulling and tells the provider, which stops
+ * delivering to that route. A stream has one provider and any number of
+ * readers; each costs a route.
  *
  * A BLOCK DECLARES ITS SIDE in block.yml — data, not code:
  *
- *     frame_source:                 # the block exports an app_frame_source_t
+ *     provides_video:               # the block exports an app_frame_source_t
+ *       name: "{{cfg.output_video}}"
  *       symbol: zc_camera_frames
  *       header: app_vision.h
  *       component: app_vision
  *       formats: [rgb565, rgb888]   # what it can deliver
  *
- *     frame_sink:                   # the block exports esp_err_t f(const app_frame_t *)
+ *     reads_video:                  # the block exports esp_err_t f(const app_frame_t *)
+ *       name: "{{cfg.input_video}}"
  *       show: "{{prefix_lc}}_show"
  *       header: app_config.h
  *       component: app_display

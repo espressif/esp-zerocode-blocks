@@ -856,15 +856,15 @@ for by in sorted(ROOT.glob('code_blocks/frameworks/*/block.yml')):
             if any(f.name.startswith(f'{fw}_') for f in (dt / 'slots').glob('*')):
                 err(f'frameworks/{fw}', f'facts.{k} says "{human}" is not carried, but device_types/{dt.name} has {fw}_* slots')
 
-# FRAME ROUTES: every block's frame_source / frame_sink declaration, checked
-# here rather than only when a product routes it (engine/src/frame-routes.ts
-# checks the routed ends). Keys, required strings and formats mirror the engine;
+# VIDEO STREAMS: every block's provides_video / reads_video declaration, checked
+# here rather than only when a product composes it (engine/src/video.ts checks
+# those). Keys, required strings and formats mirror the engine;
 # a max_raw key a block or framework sidecar sets must equal its default, since
 # the validator reads only the product's own keys.
 FRAME_FORMATS = {'rgb565', 'rgb565_be', 'rgb888', 'gray8', 'h264', 'h265', 'mjpeg'}
 FRAME_DECL = {
-    'frame_source': ({'symbol', 'header', 'component'}, {'formats', 'max_raw'}),
-    'frame_sink': ({'show', 'header', 'component'}, {'formats', 'width', 'height', 'fps', 'active', 'needs_route'}),
+    'provides_video': ({'name', 'symbol', 'header', 'component'}, {'formats', 'max_raw'}),
+    'reads_video': ({'name', 'show', 'header', 'component'}, {'formats', 'width', 'height', 'fps', 'active'}),
 }
 max_raw_keys = {}
 for by in sorted(ROOT.glob('code_blocks/*/*/block.yml')):
@@ -882,6 +882,9 @@ for by in sorted(ROOT.glob('code_blocks/*/*/block.yml')):
         for k in sorted(need):
             if not isinstance(decl.get(k), str) or not decl[k].strip():
                 err(bid, f'{side}: "{k}" is required (a string)')
+        m = re.fullmatch(r'\{\{\s*cfg\.(\w+)\s*\}\}', str(decl.get('name', '')))
+        if not m or m.group(1) not in (d.get('params') or {}):
+            err(bid, f'{side}: name must be "{{{{cfg.<param>}}}}", naming one of the block\'s params')
         fmts = decl.get('formats')
         if fmts is not None:
             if not isinstance(fmts, list) or not fmts:
@@ -890,24 +893,24 @@ for by in sorted(ROOT.glob('code_blocks/*/*/block.yml')):
                 for f in fmts:
                     if f not in FRAME_FORMATS:
                         err(bid, f'{side}: unknown frame format "{f}" (one of {", ".join(sorted(FRAME_FORMATS))})')
-        mr = decl.get('max_raw') if side == 'frame_source' else None
+        mr = decl.get('max_raw') if side == 'provides_video' else None
         if mr is not None:
             if not isinstance(mr, dict) or not isinstance(mr.get('default'), int):
-                err(bid, 'frame_source.max_raw needs a whole-number default')
+                err(bid, 'provides_video.max_raw needs a whole-number default')
                 continue
             parts = [mr]
             minus = mr.get('minus')
             if isinstance(minus, dict):
                 if not isinstance(minus.get('default'), int) or not isinstance(minus.get('plus', 0), int):
-                    err(bid, 'frame_source.max_raw.minus needs a whole-number default (and plus)')
+                    err(bid, 'provides_video.max_raw.minus needs a whole-number default (and plus)')
                 parts.append(minus)
             elif minus is not None and not isinstance(minus, int):
-                err(bid, 'frame_source.max_raw.minus must be a number or { sdkconfig, default, plus }')
+                err(bid, 'provides_video.max_raw.minus must be a number or { sdkconfig, default, plus }')
             for part in parts:
                 key = part.get('sdkconfig')
                 if key is not None:
                     if not (isinstance(key, str) and key.startswith('CONFIG_')):
-                        err(bid, f'frame_source.max_raw: sdkconfig "{key}" is not a CONFIG_ key')
+                        err(bid, f'provides_video.max_raw: sdkconfig "{key}" is not a CONFIG_ key')
                     elif isinstance(part.get('default'), int):
                         max_raw_keys[key] = (bid, part['default'])
 for key, (owner, default) in sorted(max_raw_keys.items()):
@@ -921,7 +924,7 @@ for key, (owner, default) in sorted(max_raw_keys.items()):
                     set_in.append(m.group(1))
         for v in set_in:
             if v is not None and str(v).strip().strip('"') != str(default):
-                err(bid, f'sets {key}={v}, but {owner}\'s frame_source.max_raw counts its room from '
+                err(bid, f'sets {key}={v}, but {owner}\'s provides_video.max_raw counts its room from '
                          f'default {default}: change both together')
 
 # REPLACES: a block may name the removed blocks it took over, so a product still

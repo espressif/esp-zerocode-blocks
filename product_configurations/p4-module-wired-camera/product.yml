@@ -13,9 +13,6 @@ frameworks: [vision]
 partition_table: 4mb
 ci_chips: [esp32p4]
 
-frame_routes:
-  - { from: CAM, to: MOTION }
-
 instances:
   - block: drivers/camera_mipi_csi
     prefix: WIRED
@@ -39,6 +36,7 @@ instances:
   - block: behaviors/motion_frame_diff
     prefix: MOTION
     cfg:
+      input_video: CAMERA
       motion_param: APP_DRIVER_PARAM_OCCUPANCY
       width: 160
       height: 120

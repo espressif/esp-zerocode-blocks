@@ -31,8 +31,8 @@ Catalog of all code_blocks and product_configurations under
 | `device_type` | 60 | Cross-framework device types — light, dimmable_light, fan, thermostat, occupancy_sensor, … (per-framework bindings via matter_* slots; rainmaker_* planned) |
 | `behavior` | 45 | Runtime patterns — NVS persistence, OTA, factory reset, LED patterns, console commands, watchdogs, … |
 | `peripheral` | 7 | Shared bus/unit init — I2C, SPI, OneWire, UART, ADC, GPIO ISR service, PCNT |
-| `framework` | 16 | matter / rainmaker / zigbee / ble_mesh / audio / mqtt / aws_iot / display / vision / ble_hid / espnow / webui / agents / sound / ml / lm — each owns its `app_<framework>/` component |
-| `partition_table` | 5 | 2mb / 4mb / 8mb / 8mb-voice / 16mb-voice partition CSVs |
+| `framework` | 17 | matter / rainmaker / zigbee / ble_mesh / audio / mqtt / aws_iot / display / vision / webrtc / ble_hid / espnow / webui / agents / sound / ml / lm — each owns its `app_<framework>/` component |
+| `partition_table` | 7 | 2mb / 4mb / 8mb / 8mb-voice / 16mb-voice / 8mb-camera / 16mb-voice-camera partition CSVs |
 | `sdkconfig_fragment` | 13 | Named sdkconfig modes (production, secure_boot, coredump, power_management, matter_thread, …) |
 
 ---
@@ -331,6 +331,14 @@ Detectors are frame-sink BEHAVIOR blocks reporting on the param bus
 block on its own route, zero generator change. Chips:
 esp32s3 and esp32p4.
 
+### WebRTC (1)
+`webrtc-camera` (internal for now) — `frameworks: [vision, webrtc]`: the one camera streamed as
+H.264 to a browser viewer over AWS Kinesis Video Streams WebRTC. The device
+signs in with an AWS IoT certificate flashed as device data (`zc_webrtc` in
+`fctry`); Wi-Fi is onboarded over the console (`webrtc-setup`). Video only on
+the S3 by default. Chip: esp32s3 (the P4 needs the hosted radio). Board sample:
+`s3-eye-webrtc-camera`.
+
 ## Model catalogue (`models/`)
 
 `models/<id>.yml` describes every model `frameworks/ml` can run — where the
@@ -533,7 +541,7 @@ Mismatched kind and source, value type or QR size are `#error`s.
 `display-widget-sample` (internal, esp32s3) composes the param-driven kinds,
 anchored and as a card, so CI builds the block.
 
-### Board samples (7 — the only products carrying `board.yaml`)
+### Board samples (8 — the only products carrying `board.yaml`)
 The CI exercisers of the esp-board-manager path (CLAUDE.md → Boards):
 - `mosaico-bmgr-probe` — board path with NO external parts.
 - `c6-devkit-board-relay` — the AMEND path: one externally wired relay.
@@ -556,6 +564,12 @@ The CI exercisers of the esp-board-manager path (CLAUDE.md → Boards):
   alone on the ESP32-S31-Korvo-1, whose 800x480 panel is RGB, so CI compiles
   the board-panel adapter's `lvgl_port_add_disp_rgb` branch (an RGB panel
   bound with the plain call aborted at boot).
+- `s3-eye-webrtc-camera` — the CAMERA-ON-A-BOARD sample: `frameworks:
+  [vision, webrtc]` and nothing else on the S3-EYE. Vision derives the camera
+  from the board definition (`board_device_sdkconfig`), the amend `gen_skip`s
+  only the camera device, and the board manager keeps its bus and the
+  microphone; webrtc's `sdkconfig.over_board.esp32s3` puts the OV2640 in its
+  QVGA mode for the encoder. Video only.
 
 ### BLE Mesh (2 — a KIT)
 `ble-mesh-light`, `ble-mesh-switch` — the first `frameworks: [ble_mesh]`
@@ -740,7 +754,7 @@ Touch eFuses; **irreversible**. Not applied during dev. A future
 
 ---
 
-## Partition table blocks (5)
+## Partition table blocks (7)
 
 Selected per-product via `partition_table: <name>`. Default 4 MB layout
 copied from `firmware/base_firmware/partitions.csv` when omitted.
@@ -752,6 +766,8 @@ copied from `firmware/base_firmware/partitions.csv` when omitted.
 | `8mb` | 8 MB | 2 × 3 MB | Rich production builds (heavy Matter + many behaviors) |
 | `8mb-voice` | 8 MB | 2 × 2.25 MB | Voice — carries the `model` partition esp-sr needs |
 | `16mb-voice` | 16 MB | 2 × 3.5 MB | Voice + a transport, and voice on the S31 |
+| `8mb-camera` | 8 MB | 2 × 3.125 MB | WebRTC camera products (frameworks/webrtc's default). Adds a `storage` SPIFFS partition (required: the KVS `app_common` component builds a SPIFFS image into it at build time). The base layout plus `storage`, at the default table offset. |
+| `16mb-voice-camera` | 16 MB | 2 × 3.5 MB | Voice beside a WebRTC stream: 16mb-voice plus a 1 MB `storage` partition. The engine picks it for a product whose frameworks need both `model` and `storage`. |
 
 Each table ships the `CONFIG_ESPTOOLPY_FLASHSIZE_*` that matches its layout, so
 choosing the table is all a product has to do. (Before 2026-08-24 the plain

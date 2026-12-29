@@ -1,0 +1,30 @@
+id: s3-eye-webrtc-camera
+name: ESP32-S3-EYE WebRTC Camera
+description: >-
+  The webrtc-camera composition on an ESP32-S3-EYE picked as a BOARD: the
+  board manager owns the board and its bus, and vision brings the camera up
+  from what the board definition states.
+keywords: [esp32s3, s3-eye, board-manager, bmgr, webrtc, camera, kvs, streaming]
+# THE INTENT SAMPLE for a camera on a board product. What a user gets by
+# choosing "ESP32-S3-EYE" in the studio and asking for a streaming camera: the
+# same two frameworks as webrtc-camera, nothing else. The board's own
+# definition carries the camera (its DVP pins, the I2C bus, the sensor), and
+# vision derives its camera settings from it (board_device_sdkconfig): the
+# board manager skips only the camera device and hands vision its I2C bus. The
+# microphone stays the board manager's; with no board BSP, media_stream offers
+# no audio capture, so the stream is video only.
+internal: true
+frameworks: [vision, webrtc]
+ci_chips: [esp32s3]
+# The S3-EYE brings out only its USB-Serial-JTAG port, and its board definition
+# leaves the console on UART0, so the console (webrtc-wifi, webrtc-setup) moves
+# to USB-Serial-JTAG.
+sdkconfig_fragments: [usb_serial_console]
+instances:
+  - block: behaviors/uptime_log
+    prefix: UPTIME
+    cfg:
+      interval_seconds: 30
+product_metadata:
+  vendor_name: Espressif
+  product_name: S3-EYE WebRTC Camera

@@ -1,0 +1,88 @@
+# Target-agnostic KVS WebRTC essentials.
+#
+# Bool values MUST be quoted: the assembler's _sdk_parse() runs int(v) on any
+# unquoted value, so a bare `y` raises at assembly time. Integers stay bare.
+#
+# Chip-agnostic keys only. Chip or board keys go in this block's
+# sdkconfig.defaults.<chip> sidecars, which the generator merges above this map
+# and below the product's own keys.
+
+# mbedTLS features the KVS WebRTC stack needs but IDF's minimal config leaves
+# off. Not board-specific — required for every KVS build:
+#   DTLS-SRTP + keying-material export → derive SRTP keys from the DTLS handshake
+CONFIG_MBEDTLS_SSL_DTLS_SRTP="y"
+CONFIG_MBEDTLS_SSL_KEYING_MATERIAL_EXPORT="y"
+CONFIG_MBEDTLS_SSL_PROTO_DTLS="y"
+CONFIG_MBEDTLS_SSL_ALPN="y"
+CONFIG_ESP_TLS_USING_MBEDTLS="y"
+
+# Larger asymmetric content length for the certificate exchange.
+CONFIG_MBEDTLS_ASYMMETRIC_CONTENT_LEN="y"
+CONFIG_MBEDTLS_SSL_VARIABLE_BUFFER_LENGTH="n"
+
+# DELIBERATELY ABSENT — do not re-add (verified against ESP-IDF v5.5.4):
+#   CONFIG_MBEDTLS_X509_CREATE_C        not a Kconfig symbol; esp_config.h
+#                                       #defines MBEDTLS_X509_CREATE_C
+#                                       unconditionally, so KVS already has it.
+#   CONFIG_MBEDTLS_DYNAMIC_BUFFER       `depends on !MBEDTLS_SSL_PROTO_DTLS`
+#     + _DYNAMIC_FREE_CONFIG_DATA       ("not supported with DTLS"). WebRTC
+#     + _DYNAMIC_FREE_CA_CERT           requires DTLS, so these can never apply.
+#     + _DYNAMIC_FREE_PEER_CERT         The last one isn't defined at all in 5.5.
+# The KVS examples carry these same lines; they are inert there too. Setting them
+# only produces "unknown kconfig symbol" noise that masks real warnings.
+
+# KVS WebRTC options. The esp_websocket_client signaling path ("ws-on") is the
+# default and needs less stack than the libwebsockets path.
+CONFIG_PREFER_DYNAMIC_ALLOCS="y"
+CONFIG_USE_ESP_WEBSOCKET_CLIENT="y"
+CONFIG_WS_BUFFER_SIZE=2048
+CONFIG_WS_DYNAMIC_BUFFER="y"
+
+# app_common builds a SPIFFS image into the `storage` partition and mounts it.
+# Nothing here reads from it any more (TLS uses the certificate bundle below);
+# it stays on because app_common, with it off, mounts an SD card instead.
+CONFIG_APP_COMMON_USE_SPIFFS="y"
+
+# The device's AWS identity is device data in fctry (zc_webrtc_config.cpp)
+# and exchanged for credentials by zc_webrtc_iot_creds.cpp — app_common's own
+# compiled-in IoT-Core and access-key paths stay off.
+CONFIG_IOT_CORE_ENABLE_CREDENTIALS="n"
+# Amazon's roots for the credential provider and KVS signaling.
+CONFIG_MBEDTLS_CERTIFICATE_BUNDLE="y"
+
+# Full newlib printf on every target: nano.specs drops -lnosys, the only supplier
+# of the pthread_rwlockattr stubs usrsctp (the data channel) links against, and
+# nano printf has no 64-bit conversions for the KVS stack's PRIu64 logging. A
+# framework key beats base_firmware's NANO_FORMAT=y.
+CONFIG_NEWLIB_NANO_FORMAT="n"
+
+# ── The WebRTC workload, on every chip ──────────────────────────────────
+# TLS session buffers are large and numerous (signaling WebSocket + DTLS-SRTP +
+# any credential fetch's mTLS), and internal SRAM is the scarce resource; every
+# chip this framework claims has PSRAM.
+CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC="y"
+CONFIG_MDNS_TASK_CREATE_FROM_SPIRAM="y"
+CONFIG_MDNS_MEMORY_ALLOC_SPIRAM="y"
+
+# IDF v6 gates the NETWORK_PROV_SECURITY_1 enum (x25519 + PoP) behind this, and
+# BLE provisioning (ours or RainMaker's) needs it.
+CONFIG_ESP_PROTOCOMM_SUPPORT_SECURITY_VERSION_1="y"
+
+CONFIG_LOG_COLORS="y"
+
+# Stacks: pthread-backed KVS threads and the system event task need headroom.
+CONFIG_ESP_SYSTEM_EVENT_TASK_STACK_SIZE=4096
+CONFIG_PTHREAD_TASK_STACK_SIZE_DEFAULT=8000
+CONFIG_PTHREAD_STACK_MIN=4096
+CONFIG_FREERTOS_HZ=1000
+
+# LWIP: KVS opens several concurrent TLS/WebSocket + ICE sockets.
+CONFIG_LWIP_MAX_SOCKETS=16
+CONFIG_LWIP_SNTP_MAX_SERVERS=3
+CONFIG_LWIP_L2_TO_L3_COPY="y"
+CONFIG_LWIP_TCP_SND_BUF_DEFAULT=16384
+CONFIG_LWIP_TCP_WND_DEFAULT=32768
+CONFIG_LWIP_TCP_RECVMBOX_SIZE=20
+CONFIG_LWIP_UDP_RECVMBOX_SIZE=20
+CONFIG_LWIP_TCPIP_RECVMBOX_SIZE=32
+CONFIG_LWIP_TCP_SACK_OUT="y"

@@ -81,7 +81,7 @@ params:
         SC2336: [RAW8_1280X720_30FPS, RAW8_1920X1080_30FPS, RAW8_1024X600_30FPS, RAW8_800X800_30FPS, RAW10_1920X1080_30FPS, RAW10_1920X1080_25FPS_1_LANE, RAW10_1920X1080_25FPS_2_LANE, RAW10_1280X720_30FPS, RAW10_1280X720_50FPS, RAW10_1280X720_60FPS, RAW10_800X800_30FPS, RAW10_640X480_50FPS]
         OV5647: [RAW8_800X800_50FPS, RAW8_800X640_50FPS, RAW8_800X1280_50FPS, RAW10_1920X1080_30FPS, RAW10_1280X960_BINNING_45FPS]
         SC202CS: [RAW8_1280X720_30FPS, RAW8_1600X1200_30FPS, RAW10_1600X900_30FPS, RAW10_1600X1200_30FPS]
-    description: "The sensor's capture mode, as esp_cam_sensor names it (pixel format, size, rate), or empty for the sensor's own default (OV2710 1920x1080@25, SC2336 1280x720@30, OV5647 800x800@50, SC202CS 1280x720@30). It is compiled in and made the default; give device_types/camera the same width and height, since the camera runs the size it is asked for when the sensor has it. The ISP turns every RAW mode into what the encoder and the frame routes want."
+    description: "The sensor's capture mode, as esp_cam_sensor names it (pixel format, size, rate), or empty for the sensor's own default (OV2710 1920x1080@25, SC2336 1280x720@30, OV5647 800x800@50, SC202CS 1280x720@30). It is compiled in and made the default; give device_types/camera the same width and height, since the camera runs the size it is asked for when the sensor has it. The ISP turns every RAW mode into what the encoder and the blocks reading the camera want."
   sccb_sda_gpio:
     type: int
     required: true

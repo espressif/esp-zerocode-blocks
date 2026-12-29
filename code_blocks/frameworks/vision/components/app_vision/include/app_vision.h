@@ -246,13 +246,13 @@ esp_err_t zc_camera_raw_sink_set_enabled(zc_camera_raw_sink_handle_t sink, bool 
 esp_err_t zc_camera_raw_sink_close(zc_camera_raw_sink_handle_t sink);
 
 /**
- * The camera as a FRAME SOURCE (app_frame.h) — what a product's frame_routes:
- * pull from (`from: CAMERA`, the device_types/camera instance).
+ * The camera as a video provider (app_frame.h) — what a block reading the
+ * stream device_types/camera names (`input_video: CAMERA`) is fed from.
  *
- * Raw only (rgb565, rgb888): each route is a CONVERTED raw sink above —
+ * Raw only (rgb565, rgb888): each reader is a CONVERTED raw sink above —
  * converted in hardware to the asked format and size, centre-cropped to its
  * aspect, at most `fps` a second; it counts against the camera-buffer budget
- * like any raw sink. A route that wants frames starts the camera.
+ * like any raw sink. A reader that wants frames starts the camera.
  */
 extern const app_frame_source_t zc_camera_frames;
 
