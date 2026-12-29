@@ -1,0 +1,10 @@
+# SPDX-FileCopyrightText: 2026 Espressif Systems (Shanghai) CO LTD
+#
+# SPDX-License-Identifier: Apache-2.0
+
+# The harness's own tests on the smallest product there is.
+schema: zc-block-test/1
+sources: [test_basic.c]
+product:
+  frameworks: []
+  instances: []

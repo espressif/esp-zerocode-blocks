@@ -14,6 +14,7 @@ scripts/new-product.sh my-widget           # a ready-made product
 python3 scripts/check.py                   # structural, instant, pyyaml only
 scripts/test-product.sh <product-id>       # semantic validation via the engine
 scripts/test-product.sh <id> --build [chip] # a real ESP-IDF build (the review gate)
+scripts/test-block.sh drivers/my_sensor    # the block's own tests, in esp-emu
 ```
 
 `--build` needs ESP-IDF on the machine (`IDF_PATH`) and, for products that
@@ -23,6 +24,8 @@ alone.
 
 ## What a pull request needs
 
+- **It is tested.** A new block brings its `tests/` folder, and a change to a
+  block updates its tests; `tests/emu/README.md` says how and what to cover.
 - **It builds.** Say which chip you built on. CI builds one product per
   changed block on the canary chip; the full chip grid runs on `main`.
 - **It is born safe.** Actuators idle at their safe level before any bus

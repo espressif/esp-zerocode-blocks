@@ -1,0 +1,12 @@
+# SPDX-FileCopyrightText: 2026 Espressif Systems (Shanghai) CO LTD
+#
+# SPDX-License-Identifier: Apache-2.0
+
+schema: zc-block-test/1
+tier: live
+sources: [test_current.c]
+product:
+  frameworks: []
+  services: [open_meteo]
+  instances:
+    - { block: behaviors/wifi_station, prefix: WIFI, cfg: {} }

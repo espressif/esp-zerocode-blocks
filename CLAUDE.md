@@ -1048,6 +1048,24 @@ Catches:
 - Params published-with-no-consumer or consumed-with-no-producer
 - Missing block references in product.yml
 
+## Block tests (`tests/` beside a block)
+
+A block's tests live in a flat `tests/` folder beside its `block.yml` or
+`service.yml`: a setup (`<name>.yml`, `zc-block-test/1`: the product to compose
+the block into), Unity cases (`test_*.c`) and an optional host script
+(`pytest_<block>.py`). `scripts/block-tests.mjs` checks them (part of
+`validate:blocks`) and generates each test firmware; `scripts/test-block.sh`
+builds it and runs the cases in esp-emu; the `test:blocks` CI job runs the
+tests an MR reaches. The folder is never published (`assemble_blocks.py`), and
+a change in it builds no product (`ci-affected.sh`). The contract, the tiers
+and the secret rules are in **`tests/emu/README.md`**; `tests/emu/selftest/` is
+the harness tested on itself.
+
+**A new block comes with its `tests/`, and a change to a block changes its
+tests in the same merge request**, run with `scripts/test-block.sh
+<kind>/<id>` before it is proposed. What the cases must cover is the README's
+"What to cover" list.
+
 ## Chips
 
 Products are chip-agnostic *as catalog entries*, but a generated tree is built
@@ -1191,7 +1209,7 @@ esp_matter never makes that call.
 > on it the moment `matter_*_cb_cases` slots exist.
 
 Use an existing block as a template. The pattern is consistent: a
-`block.yml` with metadata + slots. For drivers/device_types/behaviors,
+`block.yml` with metadata + slots, and a `tests/` folder (see **Block tests**). For drivers/device_types/behaviors,
 the slot targets are documented above. For frameworks, supply a
 `components/app_<name>/` subdir; the generator copies it whole. CMake the
 framework needs at project level goes in `cmake/pre_project.cmake` (compile
