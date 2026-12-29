@@ -20,6 +20,7 @@ import { mqttGlue } from './mqtt.js'
 import { soundGlue } from './sound.js'
 import { agentsGlue } from './agents.js'
 import { audioGlue } from './audio.js'
+import { webrtcGlue } from './webrtc.js'
 
 export const FRAMEWORK_GLUE: readonly FrameworkGlue[] = [
   matterGlue,
@@ -35,4 +36,5 @@ export const FRAMEWORK_GLUE: readonly FrameworkGlue[] = [
   soundGlue,
   agentsGlue,
   audioGlue,
+  webrtcGlue,
 ]

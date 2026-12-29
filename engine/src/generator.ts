@@ -56,7 +56,7 @@ import { genAppAudioCpp } from './frameworks/audio.js'
 import { ESP_GSP_VERSION } from './frameworks/display-scene.js'
 import { minTableFlashMb, neededPartitions, normalizePartitionTableName, partitionTableProblem, tableFlashMb, VOICE_BIG_TRANSPORTS, voiceTable16 } from './partitions.js'
 import { applyFrameworkRules } from './framework-rules.js'
-import { checkFrameRoutes, type ResolvedRoute, type RouteEnd } from './frame-routes.js'
+import { checkVideo, frameRoutesProblem, type VideoEnd, type VideoLink } from './video.js'
 
 // Kept on this module's public surface: the platform and the tests import them from here.
 export { normalizePartitionTableName } from './partitions.js'
@@ -381,24 +381,24 @@ export async function generate(catalogPaths: GeneratorPaths, input: GenerateInpu
       }
     : boardFacts
   const boardExtras: RenderedInstance[] = bmgrBoard ? [boardRendered(bmgrBoard, liveFacts), ...derivedExtras] : []
-  // Frame routes: the validator's resolver again, because a host may generate
-  // without validating — and an unresolved route builds and boots to a black
+  // Video streams: the validator's resolver again, because a host may generate
+  // without validating — and an unresolved reader builds and boots to a black
   // screen. Like the board, the pump is a synthetic contributor that reaches
   // only main (its init) and its own component.
-  // A route's size limit can name a Kconfig key the product sets in a fragment.
+  // A provider's reader limit can name a Kconfig key the product sets in a fragment.
   const fragmentBlocks = new Map<string, Block>()
   for (const frag of product.sdkconfig_fragments ?? []) {
     try { fragmentBlocks.set(`sdkconfig-fragments/${frag}`, await loadBlock(paths, `sdkconfig-fragments/${frag}`)) } catch { /* reported with the sdkconfig */ }
   }
-  const frameCheck = checkFrameRoutes(
-    product.frame_routes,
+  const video = checkVideo(
     rendered.filter(r => r.prefix).map(r => ({ prefix: r.prefix, block: r.block, cfg: r.cfg })),
     productKeyLookup(product, fragmentBlocks),
   )
-  if (frameCheck.errors.length) {
-    throw new Error(`product '${product.id}': ${frameCheck.errors.join('\n')}`)
+  const videoErrors = [frameRoutesProblem(product) ?? [], video.errors].flat()
+  if (videoErrors.length) {
+    throw new Error(`product '${product.id}': ${videoErrors.join('\n')}`)
   }
-  const framesStart: RenderedInstance[] = frameCheck.routes.length ? [framesRendered(frameCheck.routes)] : []
+  const framesStart: RenderedInstance[] = video.links.length ? [framesRendered(video.links)] : []
   // Per-component Kconfig choice families the composed blocks declare.
   const families = choiceFamilies(rendered.map(r => r.block))
   const deviceData = collectDeviceData(rendered.map(r => ({ id: r.block.id, block: deviceDataFor(r.block, r.prefix) })), input.deviceData)
@@ -459,7 +459,7 @@ export async function generate(catalogPaths: GeneratorPaths, input: GenerateInpu
     for (const f of fw.files(glueCtx)) await writeFileMk(path.join(outDir, f.path), f.content)
     for (const f of fw.unusedFiles?.(glueCtx) ?? []) await fs.rm(path.join(outDir, f), { force: true })
   }
-  // The frame routes start last, from logic_start: after every block's and the
+  // The video pumps start last, from logic_start: after every block's and the
   // product's own init, so each source and sink is up when its pump begins.
   const appLogic = genAppLogic([...rendered, ...framesStart])
   await writeFileMk(
@@ -525,7 +525,7 @@ export async function generate(catalogPaths: GeneratorPaths, input: GenerateInpu
   await fs.writeFile(mainPath, appMain)
 
   if (framesStart.length) {
-    const app = genAppFrames(frameCheck.routes)
+    const app = genAppFrames(video.links)
     await writeFileMk(path.join(outDir, 'components/app_frames/CMakeLists.txt'), app.cmake)
     await writeFileMk(path.join(outDir, 'components/app_frames/include/app_frames.h'), app.header)
     await writeFileMk(path.join(outDir, 'components/app_frames/app_frames.cpp'), app.source)
@@ -2468,64 +2468,63 @@ function boardDisplayNodeInit(board: string, lcd: BoardDevice, touch: BoardDevic
 }`
 }
 
-/** The frame-route pump's start, as a logic_start contribution: it runs from
+/** The video pumps' start, as a logic_start contribution: it runs from
  *  zc_behaviors_start(), after zc_behaviors_init() and app_logic_init(), so
- *  every source and sink — framework or block — is set up before a pump asks
- *  it for a frame. app_main is untouched by routing. */
-function framesRendered(routes: ResolvedRoute[]): RenderedInstance {
+ *  every provider and reader — framework or block — is set up before a pump
+ *  asks it for a frame. app_main is untouched. */
+function framesRendered(links: VideoLink[]): RenderedInstance {
   return {
     block: {
-      id: 'frame_routes',
+      id: 'video_streams',
       kind: 'behavior',
-      description: `${routes.length} frame route(s)`,
+      description: `${links.length} video reader(s)`,
       cmake_priv_requires: { app_logic: ['app_frames'] },
     },
     prefix: '',
     cfg: {},
     slots: {
       logic_includes: '#include "app_frames.h"',
-      logic_start: '/* template.yaml frame_routes: one pump task per route. */\napp_frames_start();',
+      logic_start: '/* One pump task per block that reads a video stream. */\napp_frames_start();',
     },
   }
 }
 
-/** A frame_sink size or rate: a C expression (a number, or a template
- *  rendered with the sink's cfg — `{{cfg.width}}`, `{{prefix}}_FPS`). Empty =
+/** A reads_video size or rate: a C expression (a number, or a template
+ *  rendered with the reader's cfg — `{{cfg.width}}`, `{{prefix}}_FPS`). Empty =
  *  0, no preference. */
-function sinkExpr(value: unknown, end: RouteEnd): string {
+function sinkExpr(value: unknown, end: VideoEnd): string {
   if (value === undefined || value === null || value === '') return '0'
   return substitute(String(value), { cfg: end.cfg ?? {}, prefix: end.prefix, prefix_lc: end.prefix.toLowerCase() }).trim() || '0'
 }
 
 /**
- * components/app_frames — one pump task per route. It opens the source asking
- * for the negotiated format at the sink's size and rate, then hands each frame
- * to the sink's show function and gives it back. A sink with an `active`
+ * components/app_frames — one pump task per reader. It opens the provider asking
+ * for the negotiated format at the reader's size and rate, then hands each frame
+ * to the reader's show function and gives it back. A reader with an `active`
  * function is asked before every pull; while it answers false the pump pulls
- * nothing and tells the source (set_active), so a camera stream nobody records
+ * nothing and tells the provider (set_active), so a camera stream nobody records
  * gives the camera back.
  */
-function genAppFrames(routes: ResolvedRoute[]): { cmake: string; header: string; source: string } {
-  const render = (text: string, end: RouteEnd) =>
+function genAppFrames(links: VideoLink[]): { cmake: string; header: string; source: string } {
+  const render = (text: string, end: VideoEnd) =>
     substitute(text, { cfg: end.cfg ?? {}, prefix: end.prefix, prefix_lc: end.prefix.toLowerCase() })
   const headers = new Set<string>()
   const components = new Set<string>(['app_config'])
   const rows: string[] = []
-  for (const { route, from, to, format } of routes) {
-    const src = from.block.frame_source!
-    const sink = to.block.frame_sink!
+  for (const { name, from, to, format } of links) {
+    const src = from.block.provides_video!
+    const sink = to.block.reads_video!
     headers.add(render(src.header, from))
     headers.add(render(sink.header, to))
     components.add(render(src.component, from))
     components.add(render(sink.component, to))
-    const fps = route.fps !== undefined ? String(route.fps) : sinkExpr(sink.fps, to)
     const active = sink.active ? render(sink.active, to) : 'NULL'
     rows.push(
-      `    { "${route.from} -> ${route.to}", &${render(src.symbol, from)}, ${render(sink.show, to)}, ${active},\n` +
+      `    { "${name} -> ${to.prefix}", &${render(src.symbol, from)}, ${render(sink.show, to)}, ${active},\n` +
       `      { APP_FRAME_${format.toUpperCase()}, (uint16_t)(${sinkExpr(sink.width, to)}), ` +
-      `(uint16_t)(${sinkExpr(sink.height, to)}), (uint8_t)(${fps}), "${route.from} -> ${route.to}" } },`)
+      `(uint16_t)(${sinkExpr(sink.height, to)}), (uint8_t)(${sinkExpr(sink.fps, to)}), "${name} -> ${to.prefix}" } },`)
   }
-  const cmake = `# GENERATED from the product's frame_routes: — see app_frames.cpp.
+  const cmake = `# GENERATED from the video streams the product's blocks read — see app_frames.cpp.
 idf_component_register(
     SRCS "app_frames.cpp"
     INCLUDE_DIRS "include"
@@ -2540,7 +2539,7 @@ idf_component_register(
 extern "C" {
 #endif
 
-/** Start one pump task per frame route. Never blocks; a route whose source
+/** Start one pump task per video reader. Never blocks; one whose provider
  *  is not ready yet keeps retrying it, and says so once. */
 void app_frames_start(void);
 
@@ -2549,10 +2548,11 @@ void app_frames_start(void);
 #endif
 `
   const source = `/*
- * GENERATED from the product's frame_routes: — do not edit; change the routes.
+ * GENERATED from the video streams the product's blocks read — do not edit;
+ * change a block's input_video.
  *
- * Each route pulls frames from a source (an app_frame_source_t) and hands them
- * to a sink's show function (app_frame.h has the contract). The source is
+ * Each route pulls frames from a provider (an app_frame_source_t) and hands them
+ * to a reader's show function (app_frame.h has the contract). The source is
  * asked for the format, size and rate the sink wants, so a source that
  * converts in hardware does the work once, before the frame reaches the sink.
  */

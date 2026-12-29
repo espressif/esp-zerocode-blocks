@@ -29,7 +29,7 @@ import { needsInternet, withDefaultsAndRequired } from './requires.js'
 import { SERVICE_BLOCK_PREFIX, productServiceProblems, readServiceDocuments, resolveOwnServices, serviceBlock, withServices } from './service.js'
 import { checkDeviceDataDecl, collectDeviceData, deviceDataFor } from './device-data.js'
 import { networkLenders } from './network.js'
-import { checkFrameRoutes } from './frame-routes.js'
+import { checkVideo, frameRoutesProblem } from './video.js'
 import { applyFrameworkRules } from './framework-rules.js'
 import {
   type Block,
@@ -693,7 +693,7 @@ export function redundantNetwork(
 /** The keys a product.yml may carry (the Product interface). Anything else
  *  is ignored by the generator — silently, until now: a product asked for
  *  PSRAM under `sdkconfig:` and built without it. */
-export const PRODUCT_KEYS = ['id', 'name', 'description', 'keywords', 'internal', 'frameworks', 'instances', 'exclude', 'ci_chips', 'partition_table', 'ui', 'sdkconfig_fragments', 'extra_sdkconfig', 'product_metadata', 'params', 'frame_routes', 'services'] as const
+export const PRODUCT_KEYS = ['id', 'name', 'description', 'keywords', 'internal', 'frameworks', 'instances', 'exclude', 'ci_chips', 'partition_table', 'ui', 'sdkconfig_fragments', 'extra_sdkconfig', 'product_metadata', 'params', 'services'] as const
 
 /** The known key an unknown one most likely meant: a known key that contains
  *  it or that it contains (`sdkconfig` → `extra_sdkconfig`, `sdkconfig_fragment`
@@ -759,7 +759,10 @@ export function validateProduct(
   for (const [id, doc] of own.byId) blocks.set(`${SERVICE_BLOCK_PREFIX}${id}`, serviceBlock(doc, 'product'))
   const given = withServices(listed)
 
+  const routes = frameRoutesProblem(given)
+  if (routes) errors.push({ level: 'error', ...ctx, message: routes })
   for (const key of unknownProductKeys(given)) {
+    if (routes && key === 'frame_routes') continue
     const near = nearestProductKey(key)
     warnings.push({ level: 'warning', ...ctx, message: `'${key}:' is not a product key and is ignored${near ? ` — did you mean '${near}:'?` : ''} (known: ${PRODUCT_KEYS.join(', ')})` })
   }
@@ -834,17 +837,17 @@ export function validateProduct(
     errors.push({ level: 'error', ...ctx, message })
   }
 
-  // FRAME ROUTES — a source's frames into a sink, both named by prefix. Over
-  // the instances after defaults, so vision's default camera (CAMERA) is a
-  // source a product can route without listing it. Same resolver as the
-  // generator (frame-routes.ts).
+  // VIDEO STREAMS — each block that reads one, joined to the block providing
+  // it by name. Over the instances after defaults, so vision's default camera
+  // provides CAMERA without being listed. Same resolver as the generator
+  // (video.ts).
   {
     const ends = product.instances
       .filter(i => i.block && blocks.get(i.block))
-      .map(i => ({ prefix: i.prefix, block: blocks.get(i.block)! }))
-    const routes = checkFrameRoutes((given as { frame_routes?: unknown }).frame_routes, ends, productKeyLookup(product, blocks))
-    for (const message of routes.errors) errors.push({ level: 'error', ...ctx, message })
-    for (const message of routes.warnings) warnings.push({ level: 'warning', ...ctx, message })
+      .map(i => ({ prefix: i.prefix, block: blocks.get(i.block)!, cfg: i.cfg }))
+    const video = checkVideo(ends, productKeyLookup(product, blocks))
+    for (const message of video.errors) errors.push({ level: 'error', ...ctx, message })
+    for (const message of video.warnings) warnings.push({ level: 'warning', ...ctx, message })
   }
 
   // FLASH-BUDGET GATES (audio) — same rules the generator enforces, surfaced

@@ -39,7 +39,7 @@ board manager replaces. See CLAUDE.md → Boards (`board.yaml` + `bmgr:`).
 | `ble_mesh_prov_cases` | components/app_ble_mesh (only with ble_mesh) | 2× behaviors |
 | `ble_mesh_statics` | components/app_ble_mesh (only with ble_mesh) | 1× behaviors |
 | `cmake_logic_requires` | see the generator (engine/src/generator.ts) | 1× drivers |
-| `config_defines` | components/app_config (generated header) | 68× drivers · 30× behaviors · 5× peripherals · 1× device_types |
+| `config_defines` | components/app_config (generated header) | 69× drivers · 30× behaviors · 5× peripherals · 1× device_types |
 | `display_driver_cb_cases` | components/app_display (only with display) | 47× device_types |
 | `display_includes` | components/app_display (only with display) | 6× drivers · 2× behaviors |
 | `display_layer_create` | components/app_display (only with display) | 1× behaviors |
@@ -53,12 +53,12 @@ board manager replaces. See CLAUDE.md → Boards (`board.yaml` + `bmgr:`).
 | `driver_statics` | components/app_driver | 33× drivers · 3× peripherals |
 | `espnow_driver_cb_cases` | components/app_espnow (only with espnow) | 2× device_types |
 | `espnow_recv_cases` | components/app_espnow (only with espnow) | 3× device_types |
-| `logic_includes` | components/app_logic | 38× behaviors · 34× drivers |
-| `logic_init` | components/app_logic | 42× behaviors · 34× drivers |
+| `logic_includes` | components/app_logic | 38× behaviors · 35× drivers |
+| `logic_init` | components/app_logic | 42× behaviors · 35× drivers |
 | `logic_start` | components/app_logic | 1× behaviors · 1× drivers |
-| `logic_statics` | components/app_logic | 36× behaviors · 34× drivers |
-| `main_includes` | main/app_main.cpp | 16× frameworks |
-| `main_init` | main/app_main.cpp | 16× frameworks |
+| `logic_statics` | components/app_logic | 36× behaviors · 35× drivers |
+| `main_includes` | main/app_main.cpp | 17× frameworks |
+| `main_init` | main/app_main.cpp | 17× frameworks |
 | `matter_attr_cb_cases` | components/app_matter (rendered only when frameworks includes matter) | 29× device_types |
 | `matter_driver_cb_cases` | components/app_matter (rendered only when frameworks includes matter) | 35× device_types |
 | `matter_endpoint_create` | components/app_matter (rendered only when frameworks includes matter) | 60× device_types |

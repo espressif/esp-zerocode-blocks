@@ -99,9 +99,9 @@ test('the bundled tables declare what their partitions.csv carries, and audio ne
   }
   const audio = parse(readFileSync(join(ROOT, 'code_blocks/frameworks/audio/block.yml'), 'utf-8'))
   const voice = eng.neededPartitions(['audio'], () => audio)
-  // the same tables main accepted for voice, and no others
+  // the same tables main accepted for voice, plus 16mb-voice-camera (voice beside a stream), and no others
   const accepted = [...bundled.keys()].filter((t) => eng.partitionTableProblem(t, voice, bundled) === null).sort()
-  assert.deepEqual(accepted, ['16mb-voice', '8mb-voice'])
+  assert.deepEqual(accepted, ['16mb-voice', '16mb-voice-camera', '8mb-voice'])
   assert.notEqual(eng.partitionTableProblem(undefined, voice, bundled), null)
   // the table a refusal suggests, on the real tables
   assert.match(eng.partitionTableProblem('8mb', voice, bundled), /use partition_table: 8mb-voice,/)

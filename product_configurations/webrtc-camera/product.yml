@@ -1,0 +1,29 @@
+id: webrtc-camera
+name: WebRTC Camera
+description: AWS Kinesis Video Streams WebRTC camera — H.264 video streamed to a browser viewer over KVS signaling (video only on the ESP32-S3; CONFIG_APP_WEBRTC_AUDIO adds the microphone). Builds for ESP32-S3 (software H.264, native Wi-Fi). Standalone, no RainMaker; the AWS IoT identity is device data written when the device is flashed, Wi-Fi is onboarded over the console (webrtc-setup).
+keywords: [webrtc, camera, kvs, aws, streaming, video]
+# This is the WHOLE composition a streaming camera needs. vision owns the CAMERA
+# (and gives the product one — device_types/camera at 1280x720@30 — by default),
+# webrtc owns the TRANSPORT. Everything else follows from the two:
+#   * init order (webrtc after vision) is the engine's, whatever order is listed;
+#   * the partition table (8mb-camera) is the frameworks';
+#   * full newlib printf (CONFIG_NEWLIB_NANO_FORMAT=n) is webrtc's;
+#   * the AWS identity is device data (flashed into fctry) and Wi-Fi is onboarded
+#     over the console — nothing here is a secret, and nothing ever should be.
+# To change the capture geometry, list device_types/camera with other cfg; it
+# then replaces the default one.
+frameworks: [vision, webrtc]
+ci_chips: [esp32s3]
+
+# The base defaults (diagnostics, heap and chip console commands) come with
+# every product; this adds a periodic heap + uptime line, the fastest way to
+# spot a leak or a wedged pipeline across a long streaming session.
+instances:
+  - block: behaviors/uptime_log
+    prefix: UPTIME
+    cfg:
+      interval_seconds: 30
+
+product_metadata:
+  vendor_name: Espressif
+  product_name: WebRTC Camera
