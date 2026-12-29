@@ -6,6 +6,9 @@
 // which tests a change selects (tests/emu/README.md).
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { existsSync, mkdtempSync, readdirSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -90,4 +93,16 @@ test('a hermetic test follows what it is built from; a live one only its own blo
   assert.equal(selectedBy(diff(['README.md', 'code_blocks/drivers/relay/block.yml']), hermetic), false)
   for (const f of ['.gitlab-ci.yml', 'scripts/ci-esp-emu.sh', 'package-lock.json', 'pins.env']) assert.equal(selectedBy(diff([f]), hermetic), true, f)
   assert.equal(selectedBy(diff(['tests/emu/zc_block_tests.py']), { block: 'selftest', tier: 'live', uses: [] }), true)
+})
+
+test('a tests/ folder is left out of the assembled catalog, for a block and for a service', (t) => {
+  const out = mkdtempSync(join(tmpdir(), 'zc-bt-asm-'))
+  t.after(() => rmSync(out, { recursive: true, force: true }))
+  execFileSync('python3', [join(ROOT, 'scripts/assemble_blocks.py'), '--out', join(out, 'code_blocks'),
+    '--products-out', join(out, 'product_configurations')], { stdio: 'ignore' })
+  const withTests = root => readdirSync(root).flatMap(kind => readdirSync(join(root, kind))
+    .filter(id => existsSync(join(root, kind, id, 'tests'))).map(id => `${kind}/${id}`))
+  const inSource = withTests(join(ROOT, 'code_blocks'))
+  assert.ok(inSource.some(b => b.startsWith('services/')) && inSource.some(b => !b.startsWith('services/')), 'the tree has no block tests to leave out')
+  assert.deepEqual(withTests(join(out, 'code_blocks')), [])
 })
