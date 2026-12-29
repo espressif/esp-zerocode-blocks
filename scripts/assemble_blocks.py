@@ -142,6 +142,7 @@ def assemble_block(block_dir: pathlib.Path, out_dir: pathlib.Path) -> None:
     # "Failed to resolve component 'agent'").
     # src/ is copied as check.py and the engine read it: dotfiles skipped, a
     # link refused (copytree would publish what it points at).
+    # tests/ is the block's own tests (tests/emu/README.md): never published.
     _root = str(block_dir)
     _src = block_dir / 'src'
     if _src.is_symlink() or (_src.exists() and not _src.is_dir()):
@@ -154,7 +155,7 @@ def assemble_block(block_dir: pathlib.Path, out_dir: pathlib.Path) -> None:
             return {n for n in names if n.startswith('.')}
         if src != _root:
             return set()
-        return {n for n in names if n in ('slots', 'requires.cmake', 'sdkconfig.defaults', 'idf_component.yml')}
+        return {n for n in names if n in ('slots', 'tests', 'requires.cmake', 'sdkconfig.defaults', 'idf_component.yml')}
     shutil.copytree(block_dir, out_dir, ignore=_ignore)
     manifest = expand_manifest(block_dir)
     (out_dir / 'block.yml').write_text(manifest)
@@ -228,7 +229,7 @@ def assemble_tree(out: pathlib.Path) -> list[pathlib.Path]:
             if f.is_symlink():
                 raise SystemExit(f'{f}: a link — a service carries its own files')
         shutil.copytree(sdir, out / 'services' / sdir.name,
-                        ignore=lambda _s, names: {n for n in names if n.startswith('.')})
+                        ignore=lambda s, names, _root=str(sdir): {n for n in names if n.startswith('.') or (s == _root and n == 'tests')})
     # non-block top-level files (INVENTORY etc. handled by sync separately)
     return blocks
 

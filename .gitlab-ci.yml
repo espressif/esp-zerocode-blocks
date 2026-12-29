@@ -58,6 +58,7 @@ validate:blocks:
     - npm run build
     - python3 scripts/check.py           # structural
     - node scripts/validate.mjs          # semantic, via the in-repo engine
+    - node scripts/block-tests.mjs check # every block test's manifest and cases
     - npm test                           # the engine suite
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
@@ -205,6 +206,41 @@ build:affected:
         scripts/test-product.sh "$p" --build "$chip" || rc=1
       done
       exit $rc
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+
+# Block tests (tests/emu/README.md): the test firmware of each block the MR
+# reaches, built for the chips its manifest lists and run in esp-emu. A test of
+# a real service runs only when its own block changed, and reads its
+# credentials from CI variables its manifest names. Those must be masked and
+# NOT protected (an MR branch is not), and a fork's pipeline has none: there
+# the test is skipped; anywhere else a missing one fails it.
+test:blocks:
+  stage: build
+  tags:
+    - pn_firmware_build
+  needs: [validate:blocks]
+  <<: *build-common
+  timeout: 2h
+  # Three lanes, as build:affected: each builds and runs every third firmware
+  # of what the change reaches, and a lane with no share exits in seconds.
+  parallel: 3
+  script:
+    - |
+      git fetch --depth 20 origin "$CI_MERGE_REQUEST_TARGET_BRANCH_NAME" || true
+      python -m pip install -q pytest pytest-rerunfailures
+      EMU_DIR="$(scripts/ci-esp-emu.sh)" || exit 1
+      export PATH="$EMU_DIR:$PATH"
+      if [ "$CI_MERGE_REQUEST_SOURCE_PROJECT_ID" = "$CI_MERGE_REQUEST_PROJECT_ID" ]; then export ZC_TEST_REQUIRE_SECRETS=1; fi
+      scripts/test-block.sh --changed-since "origin/$CI_MERGE_REQUEST_TARGET_BRANCH_NAME" --lane "${CI_NODE_INDEX:-1}/${CI_NODE_TOTAL:-1}"
+  artifacts:
+    when: always
+    expire_in: 1 week
+    paths:
+      - _generated/block-tests/logs/
+      - _generated/block-tests/junit.xml
+    reports:
+      junit: _generated/block-tests/junit.xml
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
 

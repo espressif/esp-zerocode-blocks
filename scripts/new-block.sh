@@ -81,6 +81,42 @@ cat > "$dir/slots/logic_init.c" <<'C'
 }
 C
 
+id="${path#*/}"
+mkdir -p "$dir/tests"
+
+cat > "$dir/tests/test.yml" <<YML
+# The product this block is tested in; tests/emu/README.md is the contract.
+schema: zc-block-test/1
+product:
+  frameworks: []
+  instances:
+    - block: $path
+      prefix: DUT
+      cfg: { value_param: APP_DRIVER_PARAM_VALUE }
+# The virtual part the block reads or drives, by its esp-virtual-parts id:
+# parts:
+#   sensor: { part: <part id>, pins: { <its pin name>: <gpio> } }
+YML
+
+cat > "$dir/tests/test_$id.c" <<'C'
+#include "app_driver.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "zc_test.h"
+
+/* One case per promise the block makes: "What to cover" in
+ * tests/emu/README.md. A case tagged [host] is run by tests/pytest_<id>.py,
+ * which checks at the part what the block did. */
+TEST_CASE("a value is published", "[block]")
+{
+    for (int i = 0; i < 30 && !app_driver_param_seen(APP_DRIVER_PARAM_VALUE); i++) {
+        vTaskDelay(pdMS_TO_TICKS(100));
+    }
+    TEST_ASSERT_TRUE(app_driver_param_seen(APP_DRIVER_PARAM_VALUE));
+}
+C
+
 echo "scaffolded $dir"
-echo "next: edit the files, then validate:"
+echo "next: edit the files and tests/, then validate:"
+echo "  scripts/test-block.sh $path                    (its own tests, in esp-emu)"
 echo "  scripts/test-product.sh <a-product-using-it>   (add --build for a real IDF build)"

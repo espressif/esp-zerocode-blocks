@@ -1,0 +1,20 @@
+# SPDX-FileCopyrightText: 2026 Espressif Systems (Shanghai) CO LTD
+#
+# SPDX-License-Identifier: Apache-2.0
+
+schema: zc-block-test/1
+product:
+  frameworks: []
+  instances:
+    - block: peripherals/i2c_bus
+      prefix: BUS
+      cfg: { port: 0, sda_gpio: 6, scl_gpio: 7 }
+    - block: drivers/sht3x
+      prefix: ROOM
+      cfg:
+        i2c_port: 0
+        poll_interval_ms: 500
+        temp_param: APP_DRIVER_PARAM_ROOM_TEMP
+        humidity_param: APP_DRIVER_PARAM_ROOM_HUMIDITY
+parts:
+  sensor: { part: sht31, pins: { SDA: 6, SCL: 7 } }
