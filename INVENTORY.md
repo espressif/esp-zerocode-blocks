@@ -332,7 +332,7 @@ block on its own route, zero generator change. Chips:
 esp32s3 and esp32p4.
 
 ### WebRTC (1)
-`webrtc-camera` — `frameworks: [vision, webrtc]`: the one camera streamed as
+`webrtc-camera` (internal for now) — `frameworks: [vision, webrtc]`: the one camera streamed as
 H.264 to a browser viewer over AWS Kinesis Video Streams WebRTC. The device
 signs in with an AWS IoT certificate flashed as device data (`zc_webrtc` in
 `fctry`); Wi-Fi is onboarded over the console (`webrtc-setup`). Video only on
