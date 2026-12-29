@@ -5,6 +5,13 @@ description: Real ADC oneshot read for ambient light (photodiode / photoresistor
 # lux and does the Matter/Zigbee log encoding). The exact mapping from raw ADC to lux
 # depends on the photodiode + amplifier circuit — replace the simple linear scale
 # below with whatever your sensor datasheet recommends.
+#
+# WHICH WAY THE PIN MOVES is the board's, not the cell's. A photoresistor is
+# one leg of a divider: on the supply side the pin RISES with light, on the
+# ground side it FALLS. The common LM393 light module (AO/DO) and M5's Unit
+# Light put the cell on the ground side under a 10k pull-up, so they fall;
+# a photodiode amplifier and the Grove light sensor rise. falls_with_light
+# turns the reading over so the published value always rises with light.
 
 params:
   adc_unit:
@@ -34,6 +41,15 @@ params:
     type: int
     default: 50000
     description: Output u16 = raw * value_scale / raw_max (tune for your sensor)
+  falls_with_light:
+    type: int
+    default: 0
+    description: >-
+      1 when the pin's voltage FALLS as the light rises: a photoresistor on the
+      ground side of its divider, as on the common LM393 light module and M5's
+      Unit Light. The reading is then taken as raw_max - raw. 0 (the pin rises
+      with light) for a photodiode amplifier, the Grove light sensor, or a
+      photoresistor on the supply side.
 
 driver_params:
   value_param:
@@ -41,4 +57,5 @@ driver_params:
     required: true
 
 facts:
+  light_direction: "The published value rises with light only when falls_with_light matches the board: 1 for a photoresistor on the ground side of its divider (the common LM393 light module, M5's Unit Light), where the pin's voltage falls as it gets brighter, 0 for a sensor whose voltage rises with light."
   adc_unit_shared: "The ADC unit belongs to the block, which publishes the reading on its param; product code reads that param (or sets poll_interval_ms for a faster cadence) and never calls adc_oneshot_new_unit on the same unit — the second claim fails."
