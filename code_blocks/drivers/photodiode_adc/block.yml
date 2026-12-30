@@ -47,9 +47,17 @@ params:
     description: >-
       1 when the pin's voltage FALLS as the light rises: a photoresistor on the
       ground side of its divider, as on the common LM393 light module and M5's
-      Unit Light. The reading is then taken as raw_max - raw. 0 (the pin rises
-      with light) for a photodiode amplifier, the Grove light sensor, or a
-      photoresistor on the supply side.
+      Unit Light. The reading is then counted down from the pin at supply_mv
+      (darkness), which the chip's ADC calibration places: raw_max on most
+      chips, about 3600 on an ESP32-C6 at 12 dB. 0 (the pin rises with light)
+      for a photodiode amplifier, the Grove light sensor, or a photoresistor
+      on the supply side.
+  supply_mv:
+    type: int
+    default: 3300
+    description: >-
+      With falls_with_light, the voltage the sensor's divider is powered from,
+      in mV: the pin's level in the dark, published as 0.
 
 driver_params:
   value_param:
@@ -58,4 +66,5 @@ driver_params:
 
 facts:
   light_direction: "The published value rises with light only when falls_with_light matches the board: 1 for a photoresistor on the ground side of its divider (the common LM393 light module, M5's Unit Light), where the pin's voltage falls as it gets brighter, 0 for a sensor whose voltage rises with light."
+  dark_is_the_supply: "With falls_with_light the block publishes 0 for the pin at supply_mv (3300 by default), using the chip's ADC calibration to find that count, so product code compares the published value and never works from raw_max or re-reads the pin itself."
   adc_unit_shared: "The ADC unit belongs to the block, which publishes the reading on its param; product code reads that param (or sets poll_interval_ms for a faster cadence) and never calls adc_oneshot_new_unit on the same unit — the second claim fails."
