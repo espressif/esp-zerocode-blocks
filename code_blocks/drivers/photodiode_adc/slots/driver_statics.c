@@ -27,3 +27,27 @@ static esp_err_t zc_adc_unit_acquire(adc_unit_t unit, adc_oneshot_unit_handle_t 
 #endif
 
 adc_oneshot_unit_handle_t s_{{prefix_lc}}_adc = NULL;
+{{#if cfg.falls_with_light}}
+/* The count this pin gives at the sensor's supply: where "dark" is. On a chip
+ * whose converter spans more than the supply (ESP32-C6 at 12 dB reads about
+ * 3.7 V at 4095) a pin at 3.3 V stops near 3600, and raw_max - raw would
+ * leave darkness an eighth of the way up the scale. Found once at init from
+ * the chip's own calibration; raw_max where the chip has none, or where the
+ * converter tops out below the supply. */
+int s_{{prefix_lc}}_adc_top = {{prefix}}_ADC_RAW_MAX;
+
+static int {{prefix_lc}}_adc_top_count(adc_cali_handle_t cali)
+{
+    int mv = 0;
+    if (adc_cali_raw_to_voltage(cali, {{prefix}}_ADC_RAW_MAX, &mv) != ESP_OK || mv <= {{prefix}}_ADC_SUPPLY_MV) {
+        return {{prefix}}_ADC_RAW_MAX;
+    }
+    int lo = 0, hi = {{prefix}}_ADC_RAW_MAX;  /* the highest count that reads at most the supply */
+    while (lo < hi) {
+        int mid = (lo + hi + 1) / 2;
+        if (adc_cali_raw_to_voltage(cali, mid, &mv) == ESP_OK && mv <= {{prefix}}_ADC_SUPPLY_MV) lo = mid;
+        else hi = mid - 1;
+    }
+    return lo > 0 ? lo : {{prefix}}_ADC_RAW_MAX;
+}
+{{/if}}
