@@ -93,6 +93,10 @@ on its I2C bus, as its manual asks, with its readings logged. The AHT10 has a
 block of its own because `drivers/aht21` (AHT20/AHT21) fails every reading on
 one: another init command, and no CRC byte.
 
+`light-module-sample` (internal) is where `drivers/photodiode_adc` is built,
+with `falls_with_light`: the LM393 light module's AO on an ADC pin, its light
+level logged.
+
 `thread-contact-sensor` is `contact-sensor` carried over **Thread** instead of
 Wi-Fi — same driver and device type, plus `sdkconfig_fragments:
 [matter_thread]`, and no `baseline-connectivity` (that group is Wi-Fi-coupled).

@@ -1,0 +1,28 @@
+id: light-module-sample
+name: Light Module Sample
+description: >-
+  Bench fixture: the common LM393 light module (a photoresistor under a 10k
+  pull-up, so its AO pin falls as the light rises) on an ADC pin, its light
+  level logged on every change, so CI builds drivers/photodiode_adc with
+  falls_with_light. No catalog product carries the block.
+keywords: [light sensor, ldr, photoresistor, fixture]
+internal: true
+
+frameworks: []
+
+# ADC1 channel 3 is GPIO3 on these chips; a channel is not a pin elsewhere.
+ci_chips: [esp32c6, esp32c3]
+
+instances:
+  - block: drivers/photodiode_adc
+    prefix: LDR
+    cfg:
+      adc_unit: 0
+      adc_channel: 3
+      attenuation: 3
+      poll_interval_ms: 500
+      falls_with_light: 1
+      value_param: APP_DRIVER_PARAM_LIGHT_LEVEL
+
+  - block: behaviors/param_log_on_change
+    prefix: PLOG
